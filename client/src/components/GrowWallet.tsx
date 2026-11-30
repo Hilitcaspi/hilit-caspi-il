@@ -1488,15 +1488,13 @@ export default function GrowWallet({
                 {couponApplied.fixedPrice
                   ? ` — מחיר לתשלום: ₪${couponApplied.fixedPrice}`
                   : ""}
-                {product === "guide" &&
-                  couponApplied.code === "CHOOSE50" &&
-                  couponApplied.fixedPrice !== undefined && (
-                    <span
-                      className="mt-2 flex items-baseline gap-3"
-                      aria-label={`במקום ${PRODUCT_CONFIGS.guide.sum} שקלים, מחיר המבצע ${couponApplied.fixedPrice.toFixed(2)} שקלים`}
-                    >
+                {couponApplied.fixedPrice !== undefined && (
+                      <span
+                        className="mt-2 flex items-baseline gap-3"
+                        aria-label={`במקום ${PRODUCT_CONFIGS[product]?.sum ?? "המחיר הרגיל"} שקלים, מחיר המבצע ${couponApplied.fixedPrice.toFixed(2)} שקלים`}
+                      >
                       <del className="text-sm font-normal text-gray-500">
-                        ₪{PRODUCT_CONFIGS.guide.sum}
+                        ₪{PRODUCT_CONFIGS[product]?.sum ?? "—"}
                       </del>
                       <span className="text-xl font-extrabold text-[#191265]">
                         ₪{couponApplied.fixedPrice.toFixed(2)}
@@ -1633,9 +1631,7 @@ export default function GrowWallet({
           <span>
             {couponApplied?.code === "TEST1"
               ? "תשלום בדיקה — 1 ₪"
-              : product === "guide" &&
-            couponApplied?.code === "CHOOSE50" &&
-            couponApplied.fixedPrice !== undefined
+              : couponApplied?.fixedPrice !== undefined
               ? `לרכישה המאובטחת ₪${couponApplied.fixedPrice.toFixed(2)} ←`
               : buttonLabel}
           </span>
