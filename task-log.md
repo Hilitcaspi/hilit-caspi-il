@@ -6906,4 +6906,8 @@ TEST1 תוקן ממצב שפג תוקפו ושאפשר רק שני מוצרים,
 **Trigger:** reactive/production issue
 **Continuation of:** קופון השלמת הטבת נובמבר לקורס ב־49 ש״ח
 **Before:** המשתמשת ביקשה להסיר את באנר הטבת נובמבר מהאתר. נדרש לאתר את רכיב הבאנר ולהסיר רק אותו, בלי לפגוע בניווט, בקופון COURSE49 או בתכנים אחרים.
+**After (completed 2026-11-30 18:36 Asia/Jerusalem, duration כ־6 דקות):** הוסר `<NovemberPromotion />` מ־`client/src/App.tsx`, ולכן הוסרו באנר נובמבר והחלונית האוטומטית מהאתר בעברית. מסלולי המכירה, הקופון `COURSE49`, תמחור הקורס ומסד הנתונים לא שונו. `pnpm run check` ו־`pnpm run build` עברו בהצלחה.
+**Status:** resolved
+**Cost:** לא זמין ברמת המשימה
+**Notes:** רכיב `client/src/components/NovemberPromotion.tsx` נשמר בקוד אך אינו מורכב באתר; כך ניתן להחזיר קמפיין עתידי בצורה מבוקרת, בלי להציג את הטבת נובמבר כעת. נשמר checkpoint `36c09338`; יש לדחוף את השינוי ואת היומן ל־GitHub.
 ---
