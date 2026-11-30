@@ -2,128 +2,118 @@ import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { track } from "@/lib/track";
 import { trackLead, trackViewContent } from "@/lib/metaPixel";
+import DatabaseTestimonials from "@/components/DatabaseTestimonials";
 
 const HERO_IMG =
   "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-hero_30e4b53c.png";
 const ABOUT_IMG =
   "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-about_1da3754a.jpg";
+const PROFILE_IMG =
+  "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-profile_6821862b.jpg";
 const CAMPAIGN = "personal_matchmaking_3m5matches";
 const WHATSAPP_URL =
   "https://wa.me/972552442334?text=" +
   encodeURIComponent(
-    "היי הילית, הגעתי למסלול האישי של עד 5 הצעות התאמה בתוך 3 חודשים. אשמח להשאיר פרטים ולבדוק אם זה מתאים לי."
+    "היי הילית, הגעתי למסלול השידוך האישי שלך. אני רוצה לשמוע על פגישה אישית, 5 התאמות לפחות בתוך 3 חודשים והכניסה למאגר."
   );
 
-const processSteps = [
-  {
-    number: "01",
-    title: "פגישה אישית 1:1",
-    text: "נכיר את האדם שמאחורי הפרופיל: הסיפור שלך, מה חשוב לך באמת, מה כבר ניסית ומה את או אתה מחפש בקשר.",
-  },
-  {
-    number: "02",
-    title: "מיפוי מדויק",
-    text: "נשלב היכרות עמוקה, פרטי חיים, העדפות, דפוסים ושאלוני התאמה כדי להבין מי יכול להתאים לך גם מעבר לרשימה על הנייר.",
-  },
-  {
-    number: "03",
-    title: "חיפוש בתוך המאגר",
-    text: "הילית עוברת על המועמדים הרלוונטיים במאגר ומפעילה שיקול דעת אנושי, מקצועי ואישי לפני שמציעים התאמה.",
-  },
-  {
-    number: "04",
-    title: "עד 5 הצעות בתוך 3 חודשים",
-    text: "במהלך התקופה תקבלו עד 5 הצעות התאמה שנראות רלוונטיות עבורכם, עם הסבר למה החיבור עשוי להתאים.",
-  },
+const steps = [
+  [
+    "01",
+    "נפגשים אישית עם הילית",
+    "פגישה אישית 1:1 איתי. אני מכירה אתכם, מקשיבה לסיפור שלכם ומבינה מה אתם באמת מחפשים, גם מעבר למה שנכנס לשאלון.",
+  ],
+  [
+    "02",
+    "אני בונה את תמונת ההתאמה",
+    "אני מחברת בין האישיות, שלב החיים, הערכים, הדפוסים, הרצונות והפרטים המעשיים שחשובים בקשר אמיתי.",
+  ],
+  [
+    "03",
+    "אני מחפשת עבורכם באופן אישי",
+    "אני עוברת על המאגר בעצמי, בודקת את שני הצדדים וחושבת מי באמת עשוי להתאים לכם. במידת הצורך אני מחפשת גם במעגלים שאינם במאגר.",
+  ],
+  [
+    "04",
+    "שולחים, מדייקים וממשיכים יחד",
+    "תקבלו לפחות 5 הצעות התאמה בתוך 3 חודשים, עם תקשורת אישית איתי גם בוואטסאפ כדי לדייק את ההצעות וללוות אתכם לאורך הדרך.",
+  ],
 ];
 
-const included = [
-  "פגישה אישית 1:1 עם הילית",
-  "מיפוי של האדם, הצרכים והכיוון הזוגי שלך",
-  "חיפוש אישי בתוך מאגר הרווקים והרווקות של הילית",
-  "עד 5 הצעות התאמה במהלך 3 חודשים",
-  "הסבר אישי על ההיגיון מאחורי כל הצעה",
-  "אפשרות לפגישה ברמת השרון, בתל אביב או דרך Zoom",
+const faq = [
+  [
+    "מה בדיוק כולל המסלול?",
+    "פגישה אישית 1:1 עם הילית, כניסה למאגר, חיפוש אישי אחר התאמות, לפחות 5 הצעות התאמה בתוך 3 חודשים, ותקשורת אישית איתי לאורך התהליך, כולל בוואטסאפ לצורך דיוק ההצעות.",
+  ],
+  [
+    "מה ההבדל בין המסלול הזה לבין הליווי?",
+    "במסלול הזה הפגישה וההתאמות הן איתי באופן אישי. זה מסלול שידוך ממוקד: אני מכירה אתכם, מחפשת עבורכם ושולחת התאמות. במסלול הליווי העבודה יכולה להיעשות גם עם איש או אשת צוות שעובדים בשיטה שלי.",
+  ],
+  [
+    "האם אני חייב או חייבת להיות במאגר?",
+    "הכניסה למאגר כלולה במסלול, ללא עלות נוספת. גם לאחר שלושת החודשים ממשיכים להיות חברים במאגר ללא תשלום נוסף, בהתאם לתנאי השירות.",
+  ],
+  [
+    "כבר רכשתי את המאגר. מה קורה במקרה כזה?",
+    "למי שכבר רכשו את המאגר תהיה אפשרות להזין קוד ייעודי ולקבל זיכוי של 299 ש״ח על עלות המאגר. הקוד ותנאי הזיכוי יוגדרו בעת פתיחת המכירה, לפני התשלום.",
+  ],
+  [
+    "האם ההתאמות מגיעות רק מתוך המאגר?",
+    "לא בהכרח. המאגר הוא נקודת הפתיחה המרכזית, אבל כאשר אני מזהה התאמה רלוונטית במעגלים נוספים, אפשר לבדוק גם אותה, בכפוף להסכמה ולתהליך המתאים.",
+  ],
+  [
+    "האם 5 התאמות מבטיחות זוגיות?",
+    "לא. 5 הצעות הן התחייבות לתהליך חיפוש ולהצעות שנראות לי רלוונטיות עבורכם. כל אדם בוחר בעצמו אם להתקדם, ואין הבטחה ששני הצדדים ירצו להמשיך או שתיווצר זוגיות.",
+  ],
 ];
 
-const faqs = [
-  {
-    question: "למי המסלול מתאים?",
-    answer:
-      "למי שרוצים להכיר בצורה רצינית ומדויקת יותר, מרגישים שהיכרות טכנית לא מספיקה להם, ומעוניינים בעין מקצועית שמכירה אותם לפני שמציעים להם אדם אחר.",
-  },
-  {
-    question: "מה המשמעות של עד 5 הצעות התאמה?",
-    answer:
-      "במהלך 3 חודשים ניתן לקבל עד 5 הצעות התאמה שהילית מצאה כרלוונטיות עבורך. זו התחייבות למספר הצעות חיפוש, לא הבטחה ששני הצדדים ירצו להמשיך, שיתפתח קשר או שתיווצר זוגיות.",
-  },
-  {
-    question: "איפה מתקיימת הפגישה?",
-    answer:
-      "לבחירתכם: פגישה אישית ברמת השרון, בתל אביב או דרך Zoom. את הבחירה עושים בתיאום לאחר השיחה הראשונית.",
-  },
-  {
-    question: "האם חייבים להיות חברים במאגר לפני שמצטרפים?",
-    answer:
-      "לא. במסלול הזה נבדוק יחד את הדרך הנכונה להצטרף למאגר ונסביר מה נדרש כדי שאפשר יהיה לחפש עבורך בצורה רצינית ומדויקת.",
-  },
-  {
-    question: "האם ההצעות כוללות פרטי קשר?",
-    answer:
-      "לא באופן אוטומטי. כל הצעה עוברת דרך תהליך ההיכרות והאישור המקובל, ורק כאשר יש רצון הדדי להתקדם ממשיכים לשלב הבא.",
-  },
-  {
-    question: "איך מקבלים פרטים על המחיר?",
-    answer:
-      "המסלול נמצא כעת בשלב התאמה אישית וקביעת הפרטים. השאירו הודעה בוואטסאפ ונשלח לכם את המחיר, התנאים והשלבים הבאים לפני כל רכישה.",
-  },
-];
-
-function scrollToContact() {
-  document.getElementById("personal-matchmaking-contact")?.scrollIntoView({
-    behavior: "smooth",
-    block: "center",
-  });
-}
-
-function handleContactClick(content: string) {
+function recordCta(placement: string) {
   track({
     eventType: "whatsapp_click",
     page: "/personal-matchmaking",
     utmCampaign: CAMPAIGN,
-    metadata: { placement: content, offer: "up_to_5_matches_3_months" },
+    metadata: { placement, offer: "personal_matchmaking_5_plus_matches" },
   });
-  trackLead({ content_name: "מסלול אישי עד 5 התאמות" });
+  trackLead({ content_name: "מסלול שידוך אישי עם הילית" });
+}
+
+function scrollToContact() {
+  document.getElementById("personal-matchmaking-contact")?.scrollIntoView({
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "auto"
+      : "smooth",
+    block: "center",
+  });
 }
 
 export default function PersonalMatchmakingSales() {
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
-    document.title = "מסלול אישי למציאת זוגיות | הילית כספי";
-    const description =
-      "מסלול אישי עם הילית כספי: פגישה 1:1 ועד 5 הצעות התאמה בתוך 3 חודשים, ברמת השרון, בתל אביב או דרך Zoom.";
+    document.title = "השידוך האישי עם הילית כספי | 5 התאמות לפחות";
     let meta = document.querySelector('meta[name="description"]');
     if (!meta) {
       meta = document.createElement("meta");
       meta.setAttribute("name", "description");
       document.head.appendChild(meta);
     }
-    meta.setAttribute("content", description);
+    meta.setAttribute(
+      "content",
+      "פגישה אישית עם הילית כספי, כניסה למאגר וליווי אישי עם לפחות 5 הצעות התאמה בתוך 3 חודשים."
+    );
     track({
       eventType: "product_click",
       page: "/personal-matchmaking",
       utmCampaign: CAMPAIGN,
       metadata: {
         product: "personal_matchmaking",
-        promise: "up_to_5_matches_3_months",
+        promise: "5_plus_matches_3_months",
       },
     });
     trackViewContent({
-      content_name: "מסלול אישי עד 5 התאמות",
+      content_name: "השידוך האישי עם הילית",
       content_category: "matchmaking",
     });
-
     const onScroll = () => setScrolled(window.scrollY > 24);
     window.addEventListener("scroll", onScroll);
     return () => window.removeEventListener("scroll", onScroll);
@@ -131,9 +121,16 @@ export default function PersonalMatchmakingSales() {
 
   return (
     <div
-      className="min-h-screen bg-[#f0eadc] font-rubik text-[#191265]"
+      className="personal-matchmaking min-h-screen bg-[#f6efe7] font-rubik text-[#191265]"
       dir="rtl"
     >
+      <style>{`
+        .personal-matchmaking section[id] { scroll-margin-top: 90px; }
+        .personal-matchmaking a:focus-visible, .personal-matchmaking button:focus-visible, .personal-matchmaking summary:focus-visible { outline: 3px solid #ba8e00; outline-offset: 5px; }
+        .personal-matchmaking a, .personal-matchmaking button { transition: transform 160ms ease-out, background-color 160ms ease-out; }
+        .personal-matchmaking button:active, .personal-matchmaking a:active { transform: scale(.98); }
+        @media(prefers-reduced-motion: reduce) { .personal-matchmaking * { scroll-behavior: auto !important; transition: none !important; } }
+      `}</style>
       <nav
         className={`fixed inset-x-0 top-0 z-50 transition-all duration-300 ${
           scrolled
@@ -144,86 +141,93 @@ export default function PersonalMatchmakingSales() {
         <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4 md:px-8">
           <Link
             href="/"
-            className="text-lg font-black text-white transition-colors hover:text-[#ffe27c]"
+            className="text-lg font-black text-white hover:text-[#ffe27c]"
           >
             הילית כספי
           </Link>
           <div className="hidden items-center gap-6 text-sm text-white/75 md:flex">
-            <a
-              href="#how-it-works"
-              className="transition-colors hover:text-white"
-            >
+            <a href="#promise" className="hover:text-white">
+              מה מקבלים
+            </a>
+            <a href="#process" className="hover:text-white">
               איך זה עובד
             </a>
-            <a href="#included" className="transition-colors hover:text-white">
-              מה כלול
+            <a href="#stories" className="hover:text-white">
+              מה אומרים
             </a>
-            <a href="#faq" className="transition-colors hover:text-white">
+            <a href="#faq" className="hover:text-white">
               שאלות נפוצות
             </a>
           </div>
           <button
             type="button"
             onClick={scrollToContact}
-            className="rounded-full bg-[#ffe27c] px-4 py-2 text-sm font-black text-[#191265] transition-transform hover:scale-105 hover:bg-white"
+            className="rounded-full bg-[#ffe27c] px-4 py-2 text-sm font-black text-[#191265] hover:bg-white"
           >
-            לבדוק התאמה למסלול
+            לדבר עם הילית
           </button>
         </div>
       </nav>
 
       <main>
-        <section className="overflow-hidden bg-[#191265] px-5 pb-20 pt-32 text-white md:px-8 md:pb-28 md:pt-40">
-          <div className="mx-auto grid max-w-6xl items-center gap-14 md:grid-cols-[0.9fr_1.1fr]">
-            <div className="order-2 text-right md:order-1">
-              <div className="mb-6 inline-flex rounded-full border border-[#ffe27c]/50 bg-[#ffe27c]/10 px-4 py-2 text-sm font-bold text-[#ffe27c]">
-                מסלול אישי עם הילית כספי
+        <section className="relative overflow-hidden bg-[#191265] px-5 pb-20 pt-32 text-white md:px-8 md:pb-28 md:pt-40">
+          <div className="absolute -left-24 top-28 h-72 w-72 rounded-full bg-[#6d43b5]/25 blur-3xl" />
+          <div className="absolute -right-20 bottom-0 h-80 w-80 rounded-full bg-[#ffe27c]/10 blur-3xl" />
+          <div className="relative mx-auto grid max-w-6xl items-center gap-14 md:grid-cols-[0.9fr_1.1fr]">
+            <div className="order-1 text-right">
+              <div className="mb-6 inline-flex rounded-full border border-[#ffe27c]/55 bg-[#ffe27c]/10 px-4 py-2 text-sm font-bold text-[#ffe27c]">
+                השירות האישי והחדש של הילית כספי
               </div>
-              <h1 className="max-w-3xl text-4xl font-black leading-[1.08] tracking-tight md:text-6xl">
-                לא עוד התאמה על הנייר.
-                <span className="mt-2 block text-[#ffe27c]">
-                  היכרות שמתחילה בהיכרות איתכם.
-                </span>
+              <h1 className="max-w-3xl text-4xl font-black leading-[1.07] tracking-tight md:text-6xl">
+                אני פוגשת אתכם.
+                <span className="mt-2 block text-[#ffe27c]">מכירה אתכם.</span>
+                <span className="mt-2 block">ומחפשת לכם אהבה.</span>
               </h1>
-              <p className="mt-7 max-w-2xl text-lg leading-8 text-white/78 md:text-xl">
-                פגישה אישית 1:1, היכרות עמוקה עם מי שאתם, וחיפוש מקצועי בתוך
-                המאגר של הילית. במהלך 3 חודשים תקבלו עד 5 הצעות התאמה שנבחרו
-                עבורכם ולא רק לפי נתונים טכניים.
+              <p className="mt-7 max-w-2xl text-lg leading-8 text-white/82 md:text-xl">
+                פגישה אישית 1:1 איתי, כניסה למאגר, וחיפוש אישי אחר האנשים שבאמת
+                יכולים להתאים לכם. בתוך 3 חודשים אשלח לכם{" "}
+                <strong className="text-[#ffe27c]">5 הצעות התאמה לפחות</strong>,
+                ואהיה איתכם לאורך הדרך כדי לדייק כל הצעה.
               </p>
-              <div className="mt-7 flex flex-wrap gap-2 text-sm text-white/90">
-                <span className="rounded-full border border-white/20 bg-white/10 px-4 py-2">
-                  פגישה ברמת השרון
-                </span>
-                <span className="rounded-full border border-white/20 bg-white/10 px-4 py-2">
-                  פגישה בתל אביב
-                </span>
-                <span className="rounded-full border border-white/20 bg-white/10 px-4 py-2">
-                  Zoom לבחירתכם
-                </span>
+              <div className="mt-7 grid max-w-xl gap-3 text-sm text-white/90 sm:grid-cols-2">
+                {[
+                  "פגישה אישית עם הילית",
+                  "5 התאמות לפחות בתוך 3 חודשים",
+                  "תקשורת אישית איתי גם בוואטסאפ",
+                  "כניסה למאגר ללא עלויות נוספות",
+                ].map(item => (
+                  <div
+                    key={item}
+                    className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/8 px-4 py-3"
+                  >
+                    <span className="text-[#ffe27c]">✓</span>
+                    {item}
+                  </div>
+                ))}
               </div>
               <div className="mt-9 flex flex-col items-start gap-4 sm:flex-row sm:items-center">
                 <a
                   href={WHATSAPP_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={() => handleContactClick("hero")}
-                  className="inline-flex w-full items-center justify-center rounded-2xl bg-[#ffe27c] px-7 py-4 text-base font-black text-[#191265] shadow-xl transition-all hover:scale-[1.02] hover:bg-white sm:w-auto"
+                  onClick={() => recordCta("hero")}
+                  className="inline-flex w-full items-center justify-center rounded-2xl bg-[#ffe27c] px-7 py-4 text-base font-black text-[#191265] shadow-xl hover:scale-[1.02] hover:bg-white sm:w-auto"
                 >
-                  רוצה לבדוק אם זה מתאים לי
+                  אני רוצה לדבר עם הילית
                 </a>
                 <a
-                  href="#how-it-works"
-                  className="text-sm font-bold text-white/70 underline underline-offset-4 hover:text-[#ffe27c]"
+                  href="#promise"
+                  className="text-sm font-bold text-white/72 underline underline-offset-4 hover:text-[#ffe27c]"
                 >
-                  לראות איך התהליך עובד
+                  להבין בדיוק מה כלול
                 </a>
               </div>
-              <p className="mt-5 text-xs leading-6 text-white/48">
-                השיחה הראשונית אינה מחייבת רכישה. קודם מכירים, מסבירים ובודקים
-                אם המסלול מתאים.
+              <p className="mt-5 text-xs leading-6 text-white/50">
+                השיחה הראשונית אינה מחייבת רכישה. קודם מכירים ובודקים התאמה
+                למסלול.
               </p>
             </div>
-            <div className="order-1 flex justify-center md:order-2">
+            <div className="order-2 flex justify-center">
               <div className="relative max-w-sm">
                 <div className="absolute -inset-8 rounded-[3rem] bg-[#ffe27c]/20 blur-3xl" />
                 <img
@@ -232,11 +236,11 @@ export default function PersonalMatchmakingSales() {
                   className="relative w-full rounded-[2.2rem] object-cover shadow-2xl"
                 />
                 <div className="absolute -bottom-5 -right-5 rounded-2xl bg-white px-5 py-4 text-center shadow-2xl">
-                  <div className="text-3xl font-black text-[#191265]">עד 5</div>
+                  <div className="text-3xl font-black text-[#191265]">5+</div>
                   <div className="text-xs font-bold text-[#727272]">
                     הצעות התאמה
                     <br />
-                    במהלך 3 חודשים
+                    שנבחרות אישית עבורך
                   </div>
                 </div>
               </div>
@@ -244,192 +248,184 @@ export default function PersonalMatchmakingSales() {
           </div>
         </section>
 
-        <section className="bg-[#ffe27c] px-5 py-6 md:px-8">
-          <div className="mx-auto grid max-w-5xl gap-4 text-center md:grid-cols-3 md:text-right">
-            <div>
-              <div className="text-sm font-black text-[#191265]">
-                היכרות אמיתית
+        <section id="promise" className="bg-[#ffe27c] px-5 py-8 md:px-8">
+          <div className="mx-auto grid max-w-6xl gap-5 md:grid-cols-4">
+            {[
+              ["איתך בחדר", "פגישה אישית איתי, לא עם איש צוות"],
+              ["איתך בחיפוש", "אני עוברת, בודקת ומחברת"],
+              ["איתך בדרך", "אפשר לדייק איתי גם בוואטסאפ"],
+              ["איתך גם אחר כך", "נשארים במאגר ללא עלות נוספת"],
+            ].map(([title, text]) => (
+              <div key={title} className="text-center md:text-right">
+                <div className="text-base font-black text-[#191265]">
+                  {title}
+                </div>
+                <div className="mt-1 text-sm leading-6 text-[#191265]/72">
+                  {text}
+                </div>
               </div>
-              <div className="mt-1 text-sm text-[#191265]/70">
-                מכירים את מי שאתם, לא רק את מה שכתוב בטופס
-              </div>
-            </div>
-            <div>
-              <div className="text-sm font-black text-[#191265]">
-                בחירה מקצועית
-              </div>
-              <div className="mt-1 text-sm text-[#191265]/70">
-                הצעות שנבדקות גם דרך עין אנושית ושיקול דעת
-              </div>
-            </div>
-            <div>
-              <div className="text-sm font-black text-[#191265]">קצב אישי</div>
-              <div className="mt-1 text-sm text-[#191265]/70">
-                חלון של 3 חודשים במקום מרדף אחרי התאמות
-              </div>
-            </div>
+            ))}
           </div>
         </section>
 
         <section className="bg-white px-5 py-20 md:px-8 md:py-28">
-          <div className="mx-auto max-w-4xl text-center">
-            <p className="text-sm font-bold uppercase tracking-[0.2em] text-[#1800ad]">
-              למה המסלול הזה קיים
-            </p>
-            <h2 className="mt-4 text-3xl font-black leading-tight md:text-5xl">
-              כי התאמה טובה מתחילה בהבנה של האדם
-            </h2>
-            <p className="mx-auto mt-6 max-w-3xl text-base leading-8 text-[#727272] md:text-lg">
-              מאגר גדול יכול לפתוח אפשרויות, אבל הוא לא מחליף היכרות. במסלול הזה
-              הילית פוגשת אתכם, מקשיבה למה שלא תמיד נכנס לשאלון, ומחברת בין
-              מידע, ניסיון מקצועי והיכרות אנושית.
-            </p>
-            <div className="mt-12 grid gap-5 text-right md:grid-cols-3">
-              {[
-                [
-                  "לא רק גיל ומגורים",
-                  "מתייחסים גם לאופי, לזמינות רגשית, לאורח החיים ולדברים שחשובים לכם בקשר.",
-                ],
-                [
-                  "לא רק אלגוריתם",
-                  "הנתונים עוזרים למקד את החיפוש, אבל ההצעה עוברת דרך שיקול דעת אנושי.",
-                ],
-                [
-                  "לא עוד ניסיון אקראי",
-                  "מקבלים תהליך עם התחלה ברורה, חלון זמן והבנה של מה מחפשים עבורכם.",
-                ],
-              ].map(([title, text]) => (
-                <div
-                  key={title}
-                  className="rounded-3xl border border-[#191265]/10 bg-[#f0eadc] p-6"
-                >
-                  <div className="mb-3 h-2 w-12 rounded-full bg-[#ffe27c]" />
-                  <h3 className="text-lg font-black">{title}</h3>
-                  <p className="mt-3 text-sm leading-7 text-[#727272]">
-                    {text}
-                  </p>
+          <div className="mx-auto max-w-5xl">
+            <div className="grid gap-12 md:grid-cols-[1fr_0.9fr] md:items-center">
+              <div>
+                <p className="text-sm font-bold uppercase tracking-[0.2em] text-[#1800ad]">
+                  למה יצרתי את המסלול הזה
+                </p>
+                <h2 className="mt-4 text-3xl font-black leading-tight md:text-5xl">
+                  כי לפעמים אתם לא צריכים עוד אפליקציה. אתם צריכים שמישהו יכיר
+                  אתכם באמת.
+                </h2>
+                <p className="mt-6 text-base leading-8 text-[#727272] md:text-lg">
+                  מאגר גדול פותח דלתות, אבל רק היכרות עמוקה מאפשרת לבחור את הדלת
+                  הנכונה. במסלול הזה אני לא מקבלת אתכם רק כפרופיל. אני פוגשת
+                  אתכם, שומעת את מה שלא תמיד כותבים, ומבינה מי יכול להיכנס לחיים
+                  שלכם בצורה נכונה.
+                </p>
+                <p className="mt-4 text-base leading-8 text-[#727272] md:text-lg">
+                  אני מכירה את שני הצדדים של ההתאמה. לכן אני לא שולחת לכם רשימה,
+                  אלא בודקת התאמה ומסבירה למה אני חושבת שכדאי לתת לה הזדמנות.
+                </p>
+              </div>
+              <div className="rounded-[2rem] bg-[#191265] p-8 text-white shadow-xl">
+                <div className="text-6xl font-black text-[#ffe27c]">5+</div>
+                <h3 className="mt-3 text-2xl font-black">הצעות התאמה אישיות</h3>
+                <p className="mt-4 text-sm leading-7 text-white/72">
+                  לא הצעות אקראיות, לא התאמות אוטומטיות, ולא הבטחה שכל אדם
+                  יתאים. חיפוש אישי, בדיקה של שני הצדדים והצעות שנשלחות כי אני
+                  באמת רואה בהן פוטנציאל.
+                </p>
+                <div className="mt-6 border-t border-white/15 pt-5 text-sm font-bold text-[#ffe27c]">
+                  ואם עדיין לא נמצאו 5 התאמות בתוך התקופה, ממשיכים לחפש ולשלוח
+                  עד שמגיעים ל־5 הצעות, בכפוף לתנאי השירות.
                 </div>
-              ))}
+              </div>
             </div>
           </div>
         </section>
 
         <section
-          id="how-it-works"
-          className="bg-[#f0eadc] px-5 py-20 md:px-8 md:py-28"
+          id="process"
+          className="bg-[#f6efe7] px-5 py-20 md:px-8 md:py-28"
         >
-          <div className="mx-auto max-w-5xl">
-            <div className="max-w-2xl text-right">
+          <div className="mx-auto max-w-6xl">
+            <div className="max-w-3xl">
               <p className="text-sm font-bold uppercase tracking-[0.2em] text-[#1800ad]">
                 איך זה עובד
               </p>
               <h2 className="mt-4 text-3xl font-black leading-tight md:text-5xl">
-                ארבעה שלבים בדרך להצעה מדויקת יותר
+                השידוך מתחיל בפגישה איתי, לא בלחיצה על כפתור
               </h2>
+              <p className="mt-5 text-lg leading-8 text-[#727272]">
+                אני רוצה להבין אתכם לפני שאני מציעה לכם מישהו. זו בדיוק הסיבה
+                שהמסלול הזה נבנה סביב קשר אישי איתי.
+              </p>
             </div>
             <div className="mt-12 grid gap-5 md:grid-cols-2">
-              {processSteps.map(step => (
-                <div
-                  key={step.number}
+              {steps.map(([number, title, text]) => (
+                <article
+                  key={number}
                   className="flex gap-5 rounded-3xl bg-white p-7 shadow-sm"
                 >
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#191265] text-lg font-black text-[#ffe27c]">
-                    {step.number}
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[#191265] text-lg font-black text-[#ffe27c]">
+                    {number}
                   </div>
                   <div>
-                    <h3 className="text-xl font-black">{step.title}</h3>
-                    <p className="mt-2 text-sm leading-7 text-[#727272]">
-                      {step.text}
+                    <h3 className="text-xl font-black">{title}</h3>
+                    <p className="mt-3 text-sm leading-7 text-[#727272]">
+                      {text}
                     </p>
                   </div>
-                </div>
+                </article>
               ))}
             </div>
           </div>
         </section>
 
-        <section
-          id="included"
-          className="bg-[#191265] px-5 py-20 text-white md:px-8 md:py-28"
-        >
-          <div className="mx-auto grid max-w-5xl gap-14 md:grid-cols-[1fr_0.85fr] md:items-center">
+        <section className="bg-[#191265] px-5 py-20 text-white md:px-8 md:py-28">
+          <div className="mx-auto grid max-w-6xl gap-14 md:grid-cols-[0.85fr_1.15fr] md:items-center">
+            <div className="relative mx-auto max-w-sm">
+              <div className="absolute -inset-5 rounded-[2.5rem] bg-[#ffe27c]/20 blur-2xl" />
+              <img
+                src={ABOUT_IMG}
+                alt="הילית כספי בפגישה אישית"
+                className="relative w-full rounded-[2rem] object-cover shadow-2xl"
+              />
+            </div>
             <div>
               <p className="text-sm font-bold uppercase tracking-[0.2em] text-[#ffe27c]">
-                מה כלול במסלול
+                מה כלול
               </p>
               <h2 className="mt-4 text-3xl font-black leading-tight md:text-5xl">
-                מסלול אחד שמחזיק את התמונה המלאה
+                אתם מקבלים אותי בתוך התהליך
               </h2>
-              <div className="mt-8 space-y-4">
-                {included.map(item => (
-                  <div key={item} className="flex items-start gap-3">
-                    <span className="mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#ffe27c] text-xs font-black text-[#191265]">
-                      ✓
-                    </span>
-                    <p className="text-base leading-7 text-white/80">{item}</p>
+              <div className="mt-8 grid gap-4 sm:grid-cols-2">
+                {[
+                  "פגישה אישית 1:1 עם הילית",
+                  "כניסה למאגר הרווקים והרווקות",
+                  "לפחות 5 הצעות התאמה בתוך 3 חודשים",
+                  "הסבר אישי על כל התאמה",
+                  "תקשורת אישית עם הילית בוואטסאפ",
+                  "התאמות גם מתוך מעגלים נוספים",
+                  "אין עלויות נוספות במהלך המסלול",
+                  "ממשיכים להיות במאגר גם לאחר 3 החודשים",
+                ].map(item => (
+                  <div
+                    key={item}
+                    className="flex items-start gap-3 rounded-2xl border border-white/12 bg-white/7 p-4 text-sm leading-6 text-white/85"
+                  >
+                    <span className="mt-0.5 text-[#ffe27c]">✓</span>
+                    {item}
                   </div>
                 ))}
               </div>
-            </div>
-            <div className="rounded-[2rem] border border-white/15 bg-white/10 p-8">
-              <div className="text-sm font-bold text-[#ffe27c]">
-                מה חשוב לדעת
-              </div>
-              <p className="mt-4 text-lg font-bold leading-8">
-                5 הצעות הן 5 הזדמנויות שנבחנות עבורך. הן לא הבטחה לתוצאה, אלא
-                התחייבות לתהליך חיפוש אישי ומסודר.
+              <p className="mt-7 text-sm leading-7 text-white/58">
+                המפגש יכול להתקיים ברמת השרון, בתל אביב או דרך Zoom, לפי
+                בחירתכם.
               </p>
-              <p className="mt-5 text-sm leading-7 text-white/65">
-                ההצעה נשלחת רק כאשר הילית חושבת שיש בסיס רלוונטי להיכרות. כל צד
-                בוחר בעצמו אם להתקדם, ואין חשיפה של פרטי קשר ללא רצון הדדי.
-              </p>
-              <a
-                href={WHATSAPP_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => handleContactClick("included")}
-                className="mt-8 inline-flex w-full items-center justify-center rounded-2xl bg-[#ffe27c] px-6 py-4 text-center font-black text-[#191265] transition-transform hover:scale-[1.02] hover:bg-white"
-              >
-                לקבלת פרטי המסלול
-              </a>
             </div>
           </div>
         </section>
 
         <section className="bg-white px-5 py-20 md:px-8 md:py-28">
-          <div className="mx-auto grid max-w-5xl gap-12 md:grid-cols-[0.8fr_1.2fr] md:items-center">
-            <div className="relative mx-auto max-w-sm">
-              <div className="absolute -inset-5 rounded-[2.5rem] bg-[#ffe27c]/35 blur-2xl" />
-              <img
-                src={ABOUT_IMG}
-                alt="הילית כספי"
-                className="relative w-full rounded-[2rem] object-cover shadow-xl"
-              />
+          <div className="mx-auto grid max-w-5xl gap-12 md:grid-cols-[0.75fr_1.25fr] md:items-center">
+            <div className="flex justify-center">
+              <div className="relative">
+                <div className="absolute -inset-4 rounded-full bg-[#ffe27c]/45 blur-2xl" />
+                <img
+                  src={PROFILE_IMG}
+                  alt="הילית כספי"
+                  className="relative h-56 w-56 rounded-full object-cover shadow-xl md:h-72 md:w-72"
+                />
+              </div>
             </div>
             <div>
               <p className="text-sm font-bold uppercase tracking-[0.2em] text-[#1800ad]">
-                מי עומדת מאחורי המסלול
+                למה אני
               </p>
               <h2 className="mt-4 text-3xl font-black md:text-5xl">
-                הילית כספי
+                היכולת שלי היא לראות את שני האנשים
               </h2>
               <p className="mt-6 text-base leading-8 text-[#727272] md:text-lg">
-                שדכנית ומאמנת זוגיות שמביאה לתהליך שילוב של היכרות אנושית,
-                ניסיון מקצועי, שאלות עומק וכלים מעולמות הפסיכולוגיה של מערכות
-                יחסים.
+                אני מביאה לשידוך שילוב של ניסיון, אינטואיציה, שאלות עומק והיכרות
+                עם הדינמיקה שנוצרת בין אנשים. אני לא מחפשת רק מי עומד בדרישות.
+                אני מנסה להבין ליד מי אתם יכולים להיות אתם.
               </p>
               <p className="mt-4 text-base leading-8 text-[#727272] md:text-lg">
-                המטרה היא לא למצוא לכם מישהו שנראה מתאים רק בפרופיל, אלא להבין
-                עם מי יכול להיות לכם בסיס אמיתי להיכרות טובה.
+                במהלך השנים אנשים המליצו עליי בגלל האכפתיות, הדיוק והיכולת שלי
+                לחבר בין אנשים שלא תמיד היו מוצאים אחד את השני לבד.
               </p>
-              <div className="mt-8 flex flex-wrap gap-3">
-                <span className="rounded-full bg-[#f0eadc] px-4 py-2 text-sm font-bold">
-                  מעל 200 זוגות שחוברו
+              <div className="mt-7 flex flex-wrap gap-3">
+                <span className="rounded-full bg-[#f6efe7] px-4 py-2 text-sm font-bold">
+                  מעל 200 זוגות ששידכתי בשנה האחרונה
                 </span>
-                <span className="rounded-full bg-[#f0eadc] px-4 py-2 text-sm font-bold">
-                  שידוך עם עומק אנושי
+                <span className="rounded-full bg-[#f6efe7] px-4 py-2 text-sm font-bold">
+                  שידוך אישי ולא טכני
                 </span>
-                <span className="rounded-full bg-[#f0eadc] px-4 py-2 text-sm font-bold">
+                <span className="rounded-full bg-[#f6efe7] px-4 py-2 text-sm font-bold">
                   מאגר איכותי ופעיל
                 </span>
               </div>
@@ -437,25 +433,65 @@ export default function PersonalMatchmakingSales() {
           </div>
         </section>
 
-        <section id="faq" className="bg-[#f0eadc] px-5 py-20 md:px-8 md:py-28">
+        <section
+          id="stories"
+          className="bg-[#f6efe7] px-5 py-16 md:px-8 md:py-24"
+        >
+          <div className="mx-auto max-w-5xl text-center">
+            <p className="text-sm font-bold uppercase tracking-[0.2em] text-[#1800ad]">
+              מה אומרים אנשים שעברו את הדרך
+            </p>
+            <h2 className="mt-4 text-3xl font-black md:text-5xl">
+              החוויה האישית היא חלק מההתאמה
+            </h2>
+            <p className="mx-auto mt-5 max-w-2xl text-base leading-8 text-[#727272]">
+              לא מציגים כאן הבטחות. מציגים את מה שאנשים הרגישו בתהליך: אכפתיות,
+              הבנה, התאמות אחרות וחוויה אנושית יותר.
+            </p>
+          </div>
+          <div className="mx-auto mt-8 max-w-6xl overflow-hidden rounded-[2rem] bg-white shadow-sm">
+            <DatabaseTestimonials />
+          </div>
+          {/* Approved couple photos can be added here when supplied by the owner. */}
+        </section>
+
+        <section className="bg-[#fff8e8] px-5 py-14 md:px-8 md:py-20">
+          <div className="mx-auto grid max-w-5xl gap-6 md:grid-cols-2 md:items-center">
+            <div>
+              <p className="text-sm font-bold uppercase tracking-[0.2em] text-[#8a6500]">
+                כבר רכשתם את המאגר?
+              </p>
+              <h2 className="mt-3 text-3xl font-black">
+                המסלול האישי לא מתחיל מאפס
+              </h2>
+            </div>
+            <div className="rounded-3xl border border-[#e8c968] bg-white p-6 text-sm leading-7 text-[#65552a]">
+              בעת פתיחת המכירה יוגדר קוד ייעודי למי שכבר רכשו את המאגר. באמצעות
+              הקוד ניתן יהיה לקבל זיכוי של 299 ש״ח על עלות המאגר. הקוד, תנאי
+              הזיכוי ואופן המימוש יאושרו ויוצגו לפני התשלום.
+            </div>
+          </div>
+        </section>
+
+        <section id="faq" className="bg-white px-5 py-20 md:px-8 md:py-28">
           <div className="mx-auto max-w-4xl">
             <p className="text-center text-sm font-bold uppercase tracking-[0.2em] text-[#1800ad]">
               לפני שמתחילים
             </p>
             <h2 className="mt-4 text-center text-3xl font-black md:text-5xl">
-              שאלות נפוצות
+              כל מה שחשוב לדעת
             </h2>
             <div className="mt-10 space-y-4">
-              {faqs.map(faq => (
+              {faq.map(([question, answer]) => (
                 <details
-                  key={faq.question}
-                  className="group rounded-2xl bg-white p-6 shadow-sm"
+                  key={question}
+                  className="group rounded-2xl bg-[#f6efe7] p-6"
                 >
-                  <summary className="cursor-pointer list-none pr-8 text-lg font-black marker:hidden before:float-right before:-mr-7 before:text-2xl before:text-[#1800ad] before:content-['+'] group-open:before:content-['−']">
-                    {faq.question}
+                  <summary className="cursor-pointer list-none pr-8 text-lg font-black before:float-right before:-mr-7 before:text-2xl before:text-[#1800ad] before:content-['+'] group-open:before:content-['−']">
+                    {question}
                   </summary>
-                  <p className="mt-4 max-w-3xl text-sm leading-7 text-[#727272]">
-                    {faq.answer}
+                  <p className="mt-4 text-sm leading-7 text-[#727272]">
+                    {answer}
                   </p>
                 </details>
               ))}
@@ -468,22 +504,27 @@ export default function PersonalMatchmakingSales() {
           className="bg-[#191265] px-5 py-20 text-center text-white md:px-8 md:py-28"
         >
           <div className="mx-auto max-w-3xl">
-            <p className="text-sm font-bold uppercase tracking-[0.2em] text-[#ffe27c]">
-              הצעד הבא
+            <img
+              src={PROFILE_IMG}
+              alt="הילית כספי"
+              className="mx-auto h-20 w-20 rounded-full border-4 border-white/30 object-cover shadow-xl"
+            />
+            <p className="mt-5 text-sm font-bold uppercase tracking-[0.2em] text-[#ffe27c]">
+              הצעד הראשון הוא שיחה איתי
             </p>
             <h2 className="mt-4 text-3xl font-black leading-tight md:text-5xl">
-              רוצים לבדוק אם הילית יכולה לעזור לכם למצוא את החיבור הנכון?
+              רוצים שאכיר אתכם ואבדוק מי יכול להתאים לכם?
             </h2>
-            <p className="mx-auto mt-6 max-w-2xl text-base leading-8 text-white/70 md:text-lg">
-              שלחו הודעה קצרה. נחזור אליכם עם פרטי המסלול, המחיר והתהליך, ונבדוק
-              יחד אם זו הדרך המתאימה לכם.
+            <p className="mx-auto mt-6 max-w-2xl text-base leading-8 text-white/72 md:text-lg">
+              שלחו לי הודעה קצרה בוואטסאפ. אסביר לכם בדיוק איך המסלול עובד, מה
+              כלול ומה המחיר, לפני כל תשלום.
             </p>
             <a
               href={WHATSAPP_URL}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={() => handleContactClick("bottom")}
-              className="mt-9 inline-flex w-full max-w-md items-center justify-center rounded-2xl bg-[#ffe27c] px-8 py-5 text-lg font-black text-[#191265] shadow-2xl transition-all hover:scale-[1.02] hover:bg-white"
+              onClick={() => recordCta("bottom")}
+              className="mt-9 inline-flex w-full max-w-md items-center justify-center rounded-2xl bg-[#ffe27c] px-8 py-5 text-lg font-black text-[#191265] shadow-2xl hover:scale-[1.02] hover:bg-white"
             >
               לדבר עם הילית בוואטסאפ
             </a>
@@ -491,6 +532,16 @@ export default function PersonalMatchmakingSales() {
               הפנייה אינה מחייבת רכישה. המחיר והתנאים יימסרו לפני כל תשלום.
             </p>
           </div>
+        </section>
+
+        <section className="bg-[#f6efe7] px-5 py-8 text-center text-xs leading-6 text-[#72665e] md:px-8">
+          <p className="mx-auto max-w-4xl">
+            המסלול כולל התחייבות לחיפוש ולהצגת 5 הצעות התאמה לפחות, ובמקרה שלא
+            נמצאו 5 הצעות בתקופת 3 החודשים, יימשך החיפוש עד השלמתן, בהתאם לתנאי
+            השירות. אין התחייבות ששני הצדדים יאשרו את ההיכרות, ימשיכו בקשר או
+            שתיווצר זוגיות. פרטי המחיר, הזיכוי, תנאי החברות והביטול יפורטו
+            בתקנון המעודכן לפני הרכישה.
+          </p>
         </section>
       </main>
 
@@ -506,8 +557,8 @@ export default function PersonalMatchmakingSales() {
             <Link href="/privacy" className="hover:text-white">
               מדיניות פרטיות
             </Link>
-            <Link href="/terms/single-session" className="hover:text-white">
-              תקנון האתר
+            <Link href="/terms/database" className="hover:text-white">
+              תקנון המאגר
             </Link>
           </div>
         </div>
