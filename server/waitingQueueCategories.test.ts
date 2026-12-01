@@ -10,11 +10,19 @@ const evidence = (extra = {}) => ({ lastAcceptedDeliveryBySingle: new Map<number
 
 describe("waiting category policy (actual API helper, synthetic data only)", () => {
   it("uses independent overlapping categories and counts each person once per category", () => {
-    const profiles = [profile(1, 25, { photoUrl: " ", isMatchingDifficult: true }), profile(2, 1, { isMatchingDifficult: true }), profile(3, 2)];
+    const profiles = [profile(1, 25, { photoUrl: " ", isMatchingDifficult: true, isPersonalMatchmaking: true, isVipWeekly: true }), profile(2, 1, { isMatchingDifficult: true }), profile(3, 2)];
     const facts = evidence({ feedbackAttentionIds: new Set([1, 2]), blockingIds: new Set([1]) });
-    const expected = { over14: 1, neverDelivered: 3, fromFeedback: 2, missingPhoto: 1, blocked: 1, difficulty: 2 };
+    const expected = { over14: 1, neverDelivered: 3, fromFeedback: 2, missingPhoto: 1, blocked: 1, difficulty: 2, personalMatchmaking: 1, vipWeekly: 1 };
     for (const category of WAITING_QUEUE_CATEGORIES) expect(selectWaitingQueueCategory(profiles, facts, { category, now }).summary).toEqual(expected);
     for (const category of WAITING_QUEUE_CATEGORIES) expect(selectWaitingQueueCategory(profiles, facts, { category, now }).items.some(p => p.id === 1)).toBe(true);
+  });
+
+  it("keeps personal matchmaking and VIP as independent overlapping categories", () => {
+    const profiles = [profile(1, 20, { isPersonalMatchmaking: true, isVipWeekly: true }), profile(2, 20, { isVipWeekly: true })];
+    const facts = evidence();
+    expect(selectWaitingQueueCategory(profiles, facts, { now, category: "personalMatchmaking" }).items.map(p => p.id)).toEqual([1]);
+    expect(selectWaitingQueueCategory(profiles, facts, { now, category: "vipWeekly" }).items.map(p => p.id)).toEqual([1, 2]);
+    expect(selectWaitingQueueCategory(profiles, facts, { now }).summary).toMatchObject({ personalMatchmaking: 1, vipWeekly: 2 });
   });
 
   it("neverDelivered includes new eligible profiles while overdue uses a strict 14-day cutoff", () => {

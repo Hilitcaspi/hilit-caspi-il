@@ -351,6 +351,13 @@
       "when": 1795367423021,
       "tag": "0049_absurd_vector",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "5",
+      "when": 1796146185732,
+      "tag": "0050_bored_vivisector",
+      "breakpoints": true
     }
   ]
 }

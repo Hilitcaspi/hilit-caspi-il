@@ -22,6 +22,7 @@ export type QueueHistoryMatch = {
   tokenBUsedAt?: number | null;
   singleAConsentAt?: number | null;
   singleBConsentAt?: number | null;
+  proposalSource?: "regular" | "boost" | null;
 };
 
 export type QueueHistoryOpponent = {
@@ -154,7 +155,9 @@ export function buildRecipientMatchHistory(
         sentAt,
         status: match.status,
         score: match.score ?? null,
-        sourceLabel: acceptedAt ? ACCEPTED_DELIVERY_SOURCE_LABEL : LEGACY_PERSONAL_EVIDENCE_SOURCE_LABEL,
+        sourceLabel: match.proposalSource === "boost"
+          ? "התאמת Boost"
+          : acceptedAt ? ACCEPTED_DELIVERY_SOURCE_LABEL : LEGACY_PERSONAL_EVIDENCE_SOURCE_LABEL,
       };
       const history = historyByRecipient.get(recipientId) ?? [];
       history.push(entry);

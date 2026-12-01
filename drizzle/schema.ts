@@ -157,6 +157,10 @@ export const singles = mysqlTable("singles", {
   isNotBasic: boolean("isNotBasic").default(false).notNull(), // "דורש תשומת לב" flag
   isMatchingDifficult: boolean("isMatchingDifficult").default(false).notNull(), // independent staff-only matching difficulty
   matchingDifficultyNote: text("matchingDifficultyNote"), // private staff note; never customer/email/public data
+  isPersonalMatchmaking: boolean("isPersonalMatchmaking").default(false).notNull(), // staff queue for the personal matchmaking service
+  personalMatchmakingStartedAt: bigint("personalMatchmakingStartedAt", { mode: "number" }), // when staff moved the profile into the service queue
+  isVipWeekly: boolean("isVipWeekly").default(false).notNull(), // staff queue for weekly VIP matching
+  vipWeeklyStartedAt: bigint("vipWeeklyStartedAt", { mode: "number" }), // when staff moved the profile into the VIP queue
   adminNotes: text("adminNotes"), // internal notes visible only to admin/team
 
   createdAt: bigint("createdAt", { mode: "number" }).notNull().default(0),

@@ -5492,6 +5492,10 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         isNotBasic: singles.isNotBasic,
         isMatchingDifficult: singles.isMatchingDifficult,
         matchingDifficultyNote: singles.matchingDifficultyNote,
+        isPersonalMatchmaking: singles.isPersonalMatchmaking,
+        personalMatchmakingStartedAt: singles.personalMatchmakingStartedAt,
+        isVipWeekly: singles.isVipWeekly,
+        vipWeeklyStartedAt: singles.vipWeeklyStartedAt,
         createdAt: singles.createdAt,
       }).from(singles)
         .where(and(
@@ -5516,7 +5520,14 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           isNotNull(feedbackFollowups.singleId),
         )),
       ]);
-      const sentMatchRows = allMatchRows.filter(wasMatchProposalSent);
+      const historyMatchRows = allMatchRows.map(match => ({
+        ...match,
+        proposalSource: String(match.autoExplanation || "").startsWith("[BOOST]") || String(match.notes || "").startsWith("[BOOST_SENT]") ? "boost" as const : "regular" as const,
+      }));
+      const sentMatchRows = allMatchRows.filter(wasMatchProposalSent).map(match => ({
+        ...match,
+        proposalSource: String(match.autoExplanation || "").startsWith("[BOOST]") || String(match.notes || "").startsWith("[BOOST_SENT]") ? "boost" as const : "regular" as const,
+      }));
       const queueNow = Date.now();
       const blockingProposalIds = new Set<number>();
       const blockingMatchStatusBySingle = new Map<number, "proposed" | "matched">();
@@ -5588,7 +5599,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           : Promise.resolve([]),
       ]);
       const matchHistoryBySingle = buildRecipientMatchHistory(
-        allMatchRows,
+        historyMatchRows,
         acceptedDeliveries,
         new Map(historicalOpponents.map(opponent => [opponent.id, opponent])),
         pagedSingleIds,
@@ -5623,6 +5634,10 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           isNotBasic: s.isNotBasic,
           isMatchingDifficult: s.isMatchingDifficult,
           matchingDifficultyNote: s.matchingDifficultyNote,
+          isPersonalMatchmaking: s.isPersonalMatchmaking,
+          personalMatchmakingStartedAt: s.personalMatchmakingStartedAt,
+          isVipWeekly: s.isVipWeekly,
+          vipWeeklyStartedAt: s.vipWeeklyStartedAt,
           createdAt: s.createdAt,
           waitingFrom,
           waitingDays,
@@ -6479,6 +6494,44 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         const newVal = !current.isNotBasic;
         await db.update(singles).set({ isNotBasic: newVal, updatedAt: Date.now() }).where(eq(singles.id, input.id));
         return { success: true, isNotBasic: newVal };
+      }),
+
+    setPersonalMatchmaking: teamProcedure
+      .input(z.object({ id: z.number().int().positive(), enabled: z.boolean() }))
+      .mutation(async ({ ctx, input }) => {
+        if (!ctx.user && !ctx.teamMember) throw new TRPCError({ code: "FORBIDDEN" });
+        if (ctx.user && ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const [current] = await db.select({ isPersonalMatchmaking: singles.isPersonalMatchmaking, startedAt: singles.personalMatchmakingStartedAt })
+          .from(singles).where(eq(singles.id, input.id)).limit(1);
+        if (!current) throw new TRPCError({ code: "NOT_FOUND" });
+        const now = Date.now();
+        await db.update(singles).set({
+          isPersonalMatchmaking: input.enabled,
+          personalMatchmakingStartedAt: input.enabled ? (current.isPersonalMatchmaking ? current.startedAt : now) : null,
+          updatedAt: now,
+        }).where(eq(singles.id, input.id));
+        return { success: true, isPersonalMatchmaking: input.enabled, personalMatchmakingStartedAt: input.enabled ? (current.isPersonalMatchmaking ? current.startedAt : now) : null };
+      }),
+
+    setVipWeekly: teamProcedure
+      .input(z.object({ id: z.number().int().positive(), enabled: z.boolean() }))
+      .mutation(async ({ ctx, input }) => {
+        if (!ctx.user && !ctx.teamMember) throw new TRPCError({ code: "FORBIDDEN" });
+        if (ctx.user && ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const [current] = await db.select({ isVipWeekly: singles.isVipWeekly, startedAt: singles.vipWeeklyStartedAt })
+          .from(singles).where(eq(singles.id, input.id)).limit(1);
+        if (!current) throw new TRPCError({ code: "NOT_FOUND" });
+        const now = Date.now();
+        await db.update(singles).set({
+          isVipWeekly: input.enabled,
+          vipWeeklyStartedAt: input.enabled ? (current.isVipWeekly ? current.startedAt : now) : null,
+          updatedAt: now,
+        }).where(eq(singles.id, input.id));
+        return { success: true, isVipWeekly: input.enabled, vipWeeklyStartedAt: input.enabled ? (current.isVipWeekly ? current.startedAt : now) : null };
       }),
 
     // Compatibility endpoint: current consecutive unanswered deliveries, not declines.

@@ -6,6 +6,7 @@ import { getDb } from "./db";
 import { sendEmail } from "./brevo";
 import { sendSMS } from "./vibrate";
 import { buildMatchProposalEmail } from "./emailTemplates";
+import { recordProposalEmailResults } from "./matchDeliveryLog";
 
 // All external effects are mocked. Run the existing payment -> Boost dispatch
 // -> shared SMS helper path against synthetic in-memory state only.
@@ -18,6 +19,7 @@ vi.mock("./emailTemplates", () => ({
 vi.mock("./matchDeliveryLog", () => ({
   recordMatchDelivery: vi.fn().mockResolvedValue(undefined),
   matchDeliveryEventKey: vi.fn().mockReturnValue("synthetic-delivery"),
+  recordProposalEmailResults: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("./matchmakingMetrics", () => ({ getMissingProfileFields: vi.fn().mockReturnValue([]) }));
 vi.mock("./compatibility", () => ({
@@ -126,6 +128,13 @@ describe("Boost dispatch integration with mocked providers and DB", () => {
     expect(calls[1 - requesterIndex][1]).toContain("בספאם ובתיקיית השיווק");
     expect(vi.mocked(buildMatchProposalEmail).mock.calls.map(call => call[0].boostRole))
       .toEqual(side === "A" ? ["sender", "recipient"] : ["recipient", "sender"]);
+    expect(vi.mocked(recordProposalEmailResults)).toHaveBeenCalledWith(f.db, expect.objectContaining({
+      matchId: f.match.id,
+      attemptType: "initial",
+      attemptRef: f.request.id,
+      recipientA: { singleId: f.partyA.id, result: accepted },
+      recipientB: { singleId: f.partyB.id, result: accepted },
+    }));
     expect(f.request.status).toBe("approved");
   });
 
@@ -139,6 +148,10 @@ describe("Boost dispatch integration with mocked providers and DB", () => {
     expect(f.request.status).toBe("refunded");
     expect(f.match.status).toBe("pending");
     expect(f.match.waSentAt).toBeNull();
+    expect(vi.mocked(recordProposalEmailResults)).toHaveBeenCalledWith(f.db, expect.objectContaining({
+      recipientA: expect.objectContaining({ result: expect.any(Object) }),
+      recipientB: expect.objectContaining({ result: expect.any(Object) }),
+    }));
   });
 
   it.each(["A", "B"] as const)("preserves requester %s SMS fallback while accepted recipient gets service notification", async side => {

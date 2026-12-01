@@ -1,10 +1,12 @@
 import React from "react";
-import { Heart, Puzzle, Star } from "lucide-react";
+import { Heart, Puzzle, Star, HeartHandshake, Sun } from "lucide-react";
 
 export type ProfileStaffFlags = {
   isCoachingClient?: boolean | null;
   isNotBasic?: boolean | null;
   isMatchingDifficult?: boolean | null;
+  isPersonalMatchmaking?: boolean | null;
+  isVipWeekly?: boolean | null;
 };
 
 export function profileStaffSurface(profile?: ProfileStaffFlags | null, fallback = "bg-white"): string {
@@ -23,8 +25,10 @@ export default function ProfileStaffMarkers({
   const coaching = profile?.isCoachingClient === true;
   const specialAttention = profile?.isNotBasic === true;
   const matchingDifficult = profile?.isMatchingDifficult === true;
+  const personalMatchmaking = profile?.isPersonalMatchmaking === true;
+  const vipWeekly = profile?.isVipWeekly === true;
 
-  if (!coaching && !specialAttention && !matchingDifficult) return null;
+  if (!coaching && !specialAttention && !matchingDifficult && !personalMatchmaking && !vipWeekly) return null;
 
   const badgeClass = compact
     ? "gap-1 px-1.5 py-0.5 text-[9px]"
@@ -65,6 +69,18 @@ export default function ProfileStaffMarkers({
         >
           <Puzzle className={iconClass} aria-hidden="true" />
           <span>קשה להתאמה</span>
+        </span>
+      )}
+      {personalMatchmaking && (
+        <span className={`inline-flex items-center rounded-full bg-violet-100 text-violet-900 ${badgeClass}`} data-profile-personal-matchmaking="true" aria-label="דוך שידוך">
+          <HeartHandshake className={iconClass} aria-hidden="true" />
+          <span>דוך שידוך</span>
+        </span>
+      )}
+      {vipWeekly && (
+        <span className={`inline-flex items-center rounded-full bg-yellow-100 text-yellow-900 ${badgeClass}`} data-profile-vip-weekly="true" aria-label="התאמות VIP">
+          <Sun className={iconClass} fill="currentColor" aria-hidden="true" />
+          <span>VIP שבועי</span>
         </span>
       )}
     </span>

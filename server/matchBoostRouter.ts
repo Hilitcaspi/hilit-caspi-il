@@ -22,6 +22,7 @@ import { buildMatchProposalEmail } from "./emailTemplates";
 import { normalizeEmail, normalizedEmailEquals } from "./emailNormalization";
 import { getMissingProfileFields } from "./matchmakingMetrics";
 import { sendInitialMatchSmsOnce } from "./matchSms";
+import { recordProposalEmailResults } from "./matchDeliveryLog";
 import { isBoostExcludedProfile, loadBoostExclusionAnchors, type BoostExclusionAnchors } from "./boostExclusions";
 import { BOOST_CANDIDATE_NOTE_MARKER, REGULAR_REVIEW_NOTE_MARKER, isBoostCandidate, isBoostScore, isRegularReviewScore, regularReviewNotes } from "../shared/boostScorePolicy";
 import { resolvePlusServiceCycle } from "../shared/plusServiceCycle";
@@ -968,6 +969,17 @@ async function dispatchAlgorithmicBoostProposal(db: any, requestId: number) {
     sendEmail({ to: { email: partyA.email, name: partyA.firstName }, subject: emailA.subject, htmlContent: emailA.htmlBody, textContent: emailA.textBody }),
     sendEmail({ to: { email: partyB.email, name: partyB.firstName }, subject: emailB.subject, htmlContent: emailB.htmlBody, textContent: emailB.textBody }),
   ]);
+  await recordProposalEmailResults(db, {
+    matchId: match.id,
+    recipientA: { singleId: partyA.id, result: emailAResult },
+    recipientB: { singleId: partyB.id, result: emailBResult },
+    attemptType: "initial",
+    attemptRef: request.id,
+  }).catch(error => {
+    // Delivery logging must never turn a successful provider submission into a
+    // second send or prevent the existing rollback decision from running.
+    console.error(`[Boost] Failed to record email delivery for match ${match.id}:`, error);
+  });
   const smsResult = await sendInitialMatchSmsOnce(db, {
     matchId: match.id,
     score,

@@ -6,13 +6,15 @@ import {
   type WaitingQueueSortOrder,
 } from "./unmatchedQueuePresentation";
 
-export const WAITING_QUEUE_CATEGORIES = ["over14", "neverDelivered", "feedback", "missingPhoto", "blocked", "difficulty"] as const;
+export const WAITING_QUEUE_CATEGORIES = ["over14", "personalMatchmaking", "vipWeekly", "neverDelivered", "feedback", "missingPhoto", "blocked", "difficulty"] as const;
 export type WaitingQueueCategory = typeof WAITING_QUEUE_CATEGORIES[number];
 export type WaitingCategoryProfile = WaitingQueueProfile & {
   firstName?: string | null;
   lastName?: string | null;
   photoUrl?: string | null;
   isMatchingDifficult?: boolean | null;
+  isPersonalMatchmaking?: boolean | null;
+  isVipWeekly?: boolean | null;
 };
 export type WaitingQueueSummary = {
   over14: number;
@@ -21,9 +23,11 @@ export type WaitingQueueSummary = {
   blocked: number;
   missingPhoto: number;
   difficulty: number;
+  personalMatchmaking: number;
+  vipWeekly: number;
 };
 export function emptyWaitingQueueSummary(): WaitingQueueSummary {
-  return { over14: 0, fromFeedback: 0, neverDelivered: 0, blocked: 0, missingPhoto: 0, difficulty: 0 };
+  return { over14: 0, fromFeedback: 0, neverDelivered: 0, blocked: 0, missingPhoto: 0, difficulty: 0, personalMatchmaking: 0, vipWeekly: 0 };
 }
 
 /**
@@ -66,6 +70,8 @@ export function selectWaitingQueueCategory<T extends WaitingCategoryProfile>(
       missingPhoto: !profile.photoUrl?.trim(),
       blocked: evidence.blockingIds.has(profile.id),
       difficulty: profile.isMatchingDifficult === true,
+      personalMatchmaking: profile.isPersonalMatchmaking === true,
+      vipWeekly: profile.isVipWeekly === true,
     };
     for (const key of WAITING_QUEUE_CATEGORIES) {
       if (flags[key]) summary[key === "feedback" ? "fromFeedback" : key]++;

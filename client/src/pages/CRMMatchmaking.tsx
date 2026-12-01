@@ -34,7 +34,7 @@ import { getLoginUrl } from "@/const";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { AlarmClock, AlertTriangle, Users, Heart, Zap, Copy, RefreshCw, CheckCircle, Clock, XCircle, Send, Gift, Search, X, ChevronDown, BarChart3, Sparkles, MessageSquareText, Command } from "lucide-react";
+import { AlarmClock, AlertTriangle, Users, Heart, Zap, Copy, RefreshCw, CheckCircle, Clock, XCircle, Send, Gift, Search, X, ChevronDown, BarChart3, Sparkles, MessageSquareText, Command, HeartHandshake, Sun } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { getMatchTrackingSummary, hasMutualYes, isUnsuccessfulMatch, isWaitingForMatchResponses } from "@shared/matchLifecycle";
 import { wasMatchProposalSent } from "@shared/matchDelivery";
@@ -84,6 +84,21 @@ const GENDER_LABELS: Record<string, string> = {
 };
 // Helper: display age safely, 0 means unknown
 const displayAge = (age: number | null | undefined) => (!age || age === 0) ? "?" : age;
+const elapsedSince = (timestamp: number | null | undefined) => {
+  const ms = Date.now() - Number(timestamp || 0);
+  if (!timestamp || !Number.isFinite(ms) || ms < 0) return "רגעים ספורים";
+  const days = Math.floor(ms / 86400000);
+  if (days > 0) return `${days} ימים`;
+  const hours = Math.floor(ms / 3600000);
+  return `${Math.max(1, hours)} שעות`;
+};
+const startOfCurrentWeek = () => {
+  const date = new Date();
+  const day = date.getDay();
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() - (day === 0 ? 6 : day - 1));
+  return date.getTime();
+};
 
 function buildWhatsAppUrl(phone: string | null | undefined, message: string) {
   let digits = String(phone || "").replace(/\D/g, "");
@@ -520,7 +535,7 @@ export default function CRMMatchmaking() {
     refetchOnWindowFocus: false,
     trpc: { context: { skipBatch: true } },
   });
-  const { data: unmatchedResult = { items: [], total: 0, page: 1, limit: 40, summary: { over14: 0, fromFeedback: 0, neverDelivered: 0, blocked: 0, missingPhoto: 0, difficulty: 0 } }, refetch: refetchUnmatched, isLoading: unmatchedLoading, isFetching: unmatchedFetching, isError: unmatchedError } = (trpc.matchmaking as any).getSinglesWithoutMatches.useQuery({ page: unmatchedPage, limit: 40, search: debouncedUnmatchedNameSearch || undefined, sortOrder: unmatchedSortOrder, category: unmatchedView === "nonresponse" ? "over14" : unmatchedView }, {
+  const { data: unmatchedResult = { items: [], total: 0, page: 1, limit: 40, summary: { over14: 0, fromFeedback: 0, neverDelivered: 0, blocked: 0, missingPhoto: 0, difficulty: 0, personalMatchmaking: 0, vipWeekly: 0 } }, refetch: refetchUnmatched, isLoading: unmatchedLoading, isFetching: unmatchedFetching, isError: unmatchedError } = (trpc.matchmaking as any).getSinglesWithoutMatches.useQuery({ page: unmatchedPage, limit: 40, search: debouncedUnmatchedNameSearch || undefined, sortOrder: unmatchedSortOrder, category: unmatchedView === "nonresponse" ? "over14" : unmatchedView }, {
     enabled: !!user && user.role === "admin" && activeTab === "unmatched",
     staleTime: 30_000,
     refetchOnWindowFocus: false,
@@ -864,6 +879,14 @@ export default function CRMMatchmaking() {
   const toggleNotBasic = (trpc.matchmaking as any).toggleNotBasic.useMutation({
     onSuccess: () => { void refreshScoringData(); toast.success('עודכן!'); },
     onError: () => toast.error('שגיאה'),
+  });
+  const setPersonalMatchmaking = (trpc.matchmaking as any).setPersonalMatchmaking.useMutation({
+    onSuccess: () => { void refreshScoringData(); toast.success('מסלול דוך שידוך עודכן'); },
+    onError: (err: any) => toast.error(err?.message || 'שגיאה בעדכון דוך שידוך'),
+  });
+  const setVipWeekly = (trpc.matchmaking as any).setVipWeekly.useMutation({
+    onSuccess: () => { void refreshScoringData(); toast.success('מסלול VIP שבועי עודכן'); },
+    onError: (err: any) => toast.error(err?.message || 'שגיאה בעדכון VIP'),
   });
 
   const refreshAfterProfileClosure = async () => {
@@ -2021,6 +2044,12 @@ export default function CRMMatchmaking() {
                       title={(single as any).isNotBasic ? "הסר סימון דורש תשומת לב" : "סמן כדורש תשומת לב"}
                     >
                       {(single as any).isNotBasic ? "⭐ דורש תשומת לב" : "⭐"}
+                    </button>
+                    <button type="button" onClick={(e) => { e.stopPropagation(); setPersonalMatchmaking.mutate({ id: single.id, enabled: !(single as any).isPersonalMatchmaking }); }} disabled={setPersonalMatchmaking.isPending} className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold transition-all ${(single as any).isPersonalMatchmaking ? "bg-violet-200 text-violet-900" : "bg-gray-100 text-gray-500 hover:bg-violet-100 hover:text-violet-800"}`} title={(single as any).isPersonalMatchmaking ? "הסר מדוך שידוך" : "העבר לדוך שידוך"}>
+                      <HeartHandshake size={12} />{(single as any).isPersonalMatchmaking ? "דוך שידוך" : "דוך"}
+                    </button>
+                    <button type="button" onClick={(e) => { e.stopPropagation(); setVipWeekly.mutate({ id: single.id, enabled: !(single as any).isVipWeekly }); }} disabled={setVipWeekly.isPending} className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold transition-all ${(single as any).isVipWeekly ? "bg-yellow-200 text-yellow-900" : "bg-gray-100 text-gray-500 hover:bg-yellow-100 hover:text-yellow-800"}`} title={(single as any).isVipWeekly ? "הסר מהתאמות VIP" : "העבר להתאמות VIP"}>
+                      <Sun size={12} fill="currentColor" />{(single as any).isVipWeekly ? "VIP" : "VIP"}
                     </button>
                     <ProfileMatchingDifficultyControl profile={single} compact />
                     {single.isActive ? (
@@ -3284,6 +3313,9 @@ export default function CRMMatchmaking() {
                 const missing = waitingProfileMissingFields(profile);
                 const isExpanded = waitingExpandedId === s.id;
                 const sentHistory = s.matchHistory || [];
+                const receivedThisWeek = sentHistory.some((entry: any) => Number(entry.sentAt || 0) >= startOfCurrentWeek());
+                const isPersonalQueue = unmatchedView === "personalMatchmaking";
+                const isVipQueue = unmatchedView === "vipWeekly";
                 return <section key={s.id} data-waiting-member={s.id} className={`rounded-xl shadow-sm overflow-hidden ${profile.isCoachingClient ? "bg-pink-50 border border-pink-200" : "bg-white border border-orange-100"}`}>
                   <div className="p-4">
                     <div className="flex flex-col sm:flex-row items-start gap-3">
@@ -3292,6 +3324,8 @@ export default function CRMMatchmaking() {
                         <div className="flex flex-wrap gap-2 items-center">
                           <h3 className="font-bold text-[#191265]">{s.firstName} {s.lastName || ""}</h3><ProfileStaffMarkers profile={profile} compact />
                           <span className="rounded-full bg-orange-100 px-2 py-1 text-xs font-bold text-orange-800">{s.waitingDays} ימים ללא התאמה שנשלחה</span>
+                          {isPersonalQueue && <span className="rounded-full bg-violet-100 px-2 py-1 text-xs font-bold text-violet-900">💘 {Math.min(sentHistory.length, 5)}/5 התאמות · נכנס לפני {elapsedSince(s.personalMatchmakingStartedAt)}</span>}
+                          {isVipQueue && <span className={`rounded-full px-2 py-1 text-xs font-bold ${receivedThisWeek ? "bg-green-100 text-green-800" : "bg-yellow-100 text-yellow-900"}`}>{receivedThisWeek ? "✓ קיבל/ה התאמה השבוע" : `☀️ נכנס/ה לפני ${elapsedSince(s.vipWeeklyStartedAt)} · נדרשת התאמה השבוע`}</span>}
                           {!s.lastMatchAt && <span className="rounded-full bg-red-50 px-2 py-1 text-xs text-red-700">טרם תועדה שליחה</span>}
                           {profile.plusStatus === "active" && profile.plusBillingStatus === "active" && <span className="rounded-full bg-[#191265] text-[#ffe27c] px-2 py-1 text-xs font-bold">Plus פעיל</span>}
                           {profile.boostStatus === "active" && <span className="rounded-full bg-fuchsia-100 text-fuchsia-800 px-2 py-1 text-xs font-bold">אישור Boost פעיל</span>}
@@ -3306,6 +3340,8 @@ export default function CRMMatchmaking() {
                       </div>
                       <div className="flex flex-wrap gap-2 shrink-0">
                         <ProfileMatchingDifficultyControl profile={profile} compact />
+                        <button type="button" onClick={() => setPersonalMatchmaking.mutate({ id: s.id, enabled: !s.isPersonalMatchmaking })} disabled={setPersonalMatchmaking.isPending} className={`rounded-lg px-3 py-2 text-xs font-bold ${s.isPersonalMatchmaking ? "bg-violet-200 text-violet-900" : "border border-violet-200 text-violet-800"}`}><HeartHandshake size={14} className="inline ml-1" />{s.isPersonalMatchmaking ? "הסר מדוך" : "לדוך שידוך"}</button>
+                        <button type="button" onClick={() => setVipWeekly.mutate({ id: s.id, enabled: !s.isVipWeekly })} disabled={setVipWeekly.isPending} className={`rounded-lg px-3 py-2 text-xs font-bold ${s.isVipWeekly ? "bg-yellow-200 text-yellow-900" : "border border-yellow-300 text-yellow-900"}`}><Sun size={14} className="inline ml-1" fill="currentColor" />{s.isVipWeekly ? "הסר מ־VIP" : "ל־VIP שבועי"}</button>
                         <button type="button" disabled={!full} aria-expanded={isExpanded} onClick={() => setWaitingExpandedId(isExpanded ? null : s.id)} className="rounded-lg border border-[#191265]/20 px-3 py-2 text-xs font-bold text-[#191265] disabled:opacity-40">{isExpanded ? "סגור פרופיל" : "פרופיל מלא והיסטוריה"}</button>
                         <button type="button" onClick={() => openAdvancedForUnmatched(profile)} disabled={s.hasBlockingProposal || !s.photoUrl || !full} className="rounded-lg bg-[#191265] px-3 py-2 text-xs font-bold text-white disabled:opacity-40">חיפוש מתקדם להתאמה</button>
                       </div>
