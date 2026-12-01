@@ -229,7 +229,7 @@ function checkoutScope(product: string, boostMatchId: string | number | undefine
     scope = { scopeKind: "course", aliases: ["course", "course_249"], repeatable: false, oneTime: true };
   } else if (product === "match_boost") {
     scope = { scopeKind: `match_boost:${normalizeMatchId(boostMatchId)}`, aliases: ["match_boost"], repeatable: false, oneTime: false };
-  } else if (product === "session" || product === "coaching" || product === "coaching_mas" || product === "plus") {
+  } else if (product === "session" || product === "coaching" || product === "coaching_mas" || product === "personal_matchmaking" || product === "plus") {
     scope = { scopeKind: product, aliases: [product], repeatable: true, oneTime: false };
   } else {
     // Unknown products are conservatively one-time until intentionally classified.

@@ -213,6 +213,7 @@ export function detectProductByDesc(desc: string): string | null {
   if (d.includes("חבילת שנה חדשה") || d.includes("bundle_new_year") || (d.includes("מאגר") && d.includes("מדריך") && d.includes("קורס"))) return "bundle_new_year";
   // IMPORTANT: bundle_tubav MUST be checked before guide/database because its description contains both "מדריך" and "מאגר"
   if (d.includes("חבילת טו באב") || d.includes("bundle_tubav") || (d.includes("מאגר") && d.includes("מדריך"))) return "bundle_tubav";
+  if (d.includes("דוך שידוך") || d.includes("personal_matchmaking") || d.includes("מסלול השידוכים האישי")) return "personal_matchmaking";
   // This canonical product wording wins over generic coaching vocabulary.
   if (d.includes("פגישת היכרות") || d.includes("פגישת הכרות")) return "session";
   if (d.includes("המסע") && (d.includes("ליווי") || d.includes("12"))) return "coaching_mas";
@@ -1328,6 +1329,7 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
       case "coaching":     await handleCoaching(email, name); break;
       case "coaching_mas": await handleCoachingMas(email, name, accountingInput.amountAgorot / 100); break;
       case "session":  await handleSession(email, name); break;
+      case "personal_matchmaking": await handleSession(email, name); break;
       case "database": {
         if (verifiedLiveTier !== "database_live_test") {
           await handleDatabase(email, name, phone, transactionId, purchaseTracking?.couponCode);

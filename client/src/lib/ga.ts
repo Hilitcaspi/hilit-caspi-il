@@ -137,6 +137,13 @@ export const GA_PRODUCTS = {
     price: 99,
     currency: "ILS",
   },
+  personal_matchmaking: {
+    item_id: "personal_matchmaking_2550",
+    item_name: "דוך שידוך — מסלול שידוכים אישי",
+    item_category: "matchmaking",
+    price: 2550,
+    currency: "ILS",
+  },
 } as const;
 
 export type ProductKey = keyof typeof GA_PRODUCTS;

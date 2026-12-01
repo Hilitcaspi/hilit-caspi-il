@@ -8122,7 +8122,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
     }),
     createProcess: publicProcedure
       .input(z.object({
-        product: z.enum(["database", "guide", "course", "coaching", "coaching_mas", "session", "bundle_tubav", "bundle_new_year", "bundle_november", "match_boost", "plus", "live_october"]),
+        product: z.enum(["database", "guide", "course", "coaching", "coaching_mas", "personal_matchmaking", "session", "bundle_tubav", "bundle_new_year", "bundle_november", "match_boost", "plus", "live_october"]),
         fullName: z.string().min(2),
         email: z.string().email(),
         phone: z.string().optional().transform((value, ctx) => {

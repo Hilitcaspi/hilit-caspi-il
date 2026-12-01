@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { track } from "@/lib/track";
 import { trackLead, trackViewContent } from "@/lib/metaPixel";
 import DatabaseTestimonials from "@/components/DatabaseTestimonials";
+import GrowWallet from "@/components/GrowWallet";
 
 const HERO_IMG =
   "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-hero_30e4b53c.png";
@@ -11,6 +12,8 @@ const ABOUT_IMG =
 const PROFILE_IMG =
   "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-profile_6821862b.jpg";
 const CAMPAIGN = "personal_matchmaking_3m5matches";
+const BASE_PRICE = 2550;
+const DATABASE_COUPON = "DATABASE299";
 const WHATSAPP_URL =
   "https://wa.me/972552442334?text=" +
   encodeURIComponent(
@@ -88,9 +91,11 @@ function scrollToContact() {
 
 export default function PersonalMatchmakingSales() {
   const [scrolled, setScrolled] = useState(false);
+  const requestedCoupon = new URLSearchParams(window.location.search).get("coupon")?.toUpperCase();
+  const prefillCoupon = requestedCoupon === DATABASE_COUPON ? DATABASE_COUPON : undefined;
 
   useEffect(() => {
-    document.title = "השידוך האישי עם הילית כספי | 5 התאמות לפחות";
+    document.title = "דוך שידוך | השידוך האישי והחדשני עם הילית כספי";
     let meta = document.querySelector('meta[name="description"]');
     if (!meta) {
       meta = document.createElement("meta");
@@ -99,7 +104,7 @@ export default function PersonalMatchmakingSales() {
     }
     meta.setAttribute(
       "content",
-      "פגישה אישית עם הילית כספי, כניסה למאגר וליווי אישי עם לפחות 5 הצעות התאמה בתוך 3 חודשים."
+      "דוך שידוך — מסלול השידוכים האישי והחדשני של הילית כספי: פגישה של 60 דקות, חיפוש אישי ולפחות 5 הצעות התאמה בתוך 3 חודשים."
     );
     track({
       eventType: "product_click",
@@ -176,25 +181,26 @@ export default function PersonalMatchmakingSales() {
           <div className="relative mx-auto grid max-w-6xl items-center gap-14 md:grid-cols-[0.9fr_1.1fr]">
             <div className="order-1 text-right">
               <div className="mb-6 inline-flex rounded-full border border-[#ffe27c]/55 bg-[#ffe27c]/10 px-4 py-2 text-sm font-bold text-[#ffe27c]">
-                השירות האישי והחדש של הילית כספי
+                דוך שידוך · מסלול השידוכים האישי והחדשני של הילית כספי
               </div>
               <h1 className="max-w-3xl text-4xl font-black leading-[1.07] tracking-tight md:text-6xl">
                 אני פוגשת אתכם.
-                <span className="mt-2 block text-[#ffe27c]">מכירה אתכם.</span>
-                <span className="mt-2 block">ומחפשת לכם אהבה.</span>
+                <span className="mt-2 block text-[#ffe27c]">מכירה אתכם לעומק.</span>
+                <span className="mt-2 block">ומחברת אתכם לאהבה — גם מעבר למסך.</span>
               </h1>
               <p className="mt-7 max-w-2xl text-lg leading-8 text-white/82 md:text-xl">
-                פגישה אישית 1:1 איתי, כניסה למאגר, וחיפוש אישי אחר האנשים שבאמת
-                יכולים להתאים לכם. בתוך 3 חודשים אשלח לכם{" "}
+                פגישה אישית של 60 דקות איתי, כניסה למאגר הגדול והחכם שבניתי,
+                וחיפוש אישי אחר האנשים שבאמת יכולים להתאים לכם — מתוך המאגר וגם
+                דרך החיבורים שאני מייצרת מהשטח. בתוך 3 חודשים אשלח לכם{" "}
                 <strong className="text-[#ffe27c]">5 הצעות התאמה לפחות</strong>,
                 ואהיה איתכם לאורך הדרך כדי לדייק כל הצעה.
               </p>
               <div className="mt-7 grid max-w-xl gap-3 text-sm text-white/90 sm:grid-cols-2">
                 {[
-                  "פגישה אישית עם הילית",
+                  "פגישה אישית של 60 דקות עם הילית",
                   "5 התאמות לפחות בתוך 3 חודשים",
                   "תקשורת אישית איתי גם בוואטסאפ",
-                  "כניסה למאגר ללא עלויות נוספות",
+                  "המאגר הוא בסיס — לא הגבול",
                 ].map(item => (
                   <div
                     key={item}
@@ -226,6 +232,27 @@ export default function PersonalMatchmakingSales() {
                 השיחה הראשונית אינה מחייבת רכישה. קודם מכירים ובודקים התאמה
                 למסלול.
               </p>
+              <div className="mt-7 rounded-3xl border border-[#ffe27c]/35 bg-white/10 p-5 text-right backdrop-blur-sm">
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-white/65">מסלול דוך שידוך · תשלום חד־פעמי</p>
+                    <p className="mt-1 text-4xl font-black text-[#ffe27c]">₪{BASE_PRICE.toLocaleString("he-IL")}</p>
+                  </div>
+                  <p className="max-w-[13rem] text-xs leading-5 text-white/65">
+                    למי שכבר במאגר: קוד <strong className="text-white">database299</strong> מזכה ב־₪299 על עלות המאגר.
+                  </p>
+                </div>
+                <div className="mt-4 rounded-2xl bg-white p-3 text-[#191265]">
+                  <GrowWallet
+                    product="personal_matchmaking"
+                    buttonLabel="להתחיל את הדוך שידוך שלי"
+                    termsPath="/terms/single-session"
+                    prefillCoupon={prefillCoupon}
+                    onSuccess={() => { window.location.href = "/thank-you/session"; }}
+                  />
+                </div>
+                <p className="mt-3 text-center text-xs leading-5 text-white/55">הפגישה והמסלול מתקיימים לאחר השלמת התשלום ובהתאם לתנאי השירות.</p>
+              </div>
             </div>
             <div className="order-2 flex justify-center">
               <div className="relative max-w-sm">
@@ -280,10 +307,10 @@ export default function PersonalMatchmakingSales() {
                   אתכם באמת.
                 </h2>
                 <p className="mt-6 text-base leading-8 text-[#727272] md:text-lg">
-                  מאגר גדול פותח דלתות, אבל רק היכרות עמוקה מאפשרת לבחור את הדלת
-                  הנכונה. במסלול הזה אני לא מקבלת אתכם רק כפרופיל. אני פוגשת
-                  אתכם, שומעת את מה שלא תמיד כותבים, ומבינה מי יכול להיכנס לחיים
-                  שלכם בצורה נכונה.
+                  המאגר הוא בסיס מדהים ורחב, אבל הוא לא כל הסיפור. במסלול הזה אני
+                  לא מקבלת אתכם רק כפרופיל: אני פוגשת אתכם, שומעת את מה שלא תמיד
+                  כותבים, ומביאה לחיפוש גם את ההיכרות, האינטואיציה והחיבורים שלי
+                  מהשטח.
                 </p>
                 <p className="mt-4 text-base leading-8 text-[#727272] md:text-lg">
                   אני מכירה את שני הצדדים של ההתאמה. לכן אני לא שולחת לכם רשימה,
@@ -364,12 +391,12 @@ export default function PersonalMatchmakingSales() {
               </h2>
               <div className="mt-8 grid gap-4 sm:grid-cols-2">
                 {[
-                  "פגישה אישית 1:1 עם הילית",
-                  "כניסה למאגר הרווקים והרווקות",
+                  "פגישה אישית של 60 דקות עם הילית",
+                  "כניסה למאגר הגדול והחכם של הילית",
                   "לפחות 5 הצעות התאמה בתוך 3 חודשים",
                   "הסבר אישי על כל התאמה",
                   "תקשורת אישית עם הילית בוואטסאפ",
-                  "התאמות גם מתוך מעגלים נוספים",
+                  "חיבורים גם מחוץ למאגר, כשיש התאמה רלוונטית",
                   "אין עלויות נוספות במהלך המסלול",
                   "ממשיכים להיות במאגר גם לאחר 3 החודשים",
                 ].map(item => (
@@ -383,8 +410,7 @@ export default function PersonalMatchmakingSales() {
                 ))}
               </div>
               <p className="mt-7 text-sm leading-7 text-white/58">
-                המפגש יכול להתקיים ברמת השרון, בתל אביב או דרך Zoom, לפי
-                בחירתכם.
+                הפגישה אורכת 60 דקות ויכולה להתקיים ברמת השרון, בתל אביב או דרך Zoom, לפי בחירתכם.
               </p>
             </div>
           </div>
@@ -420,7 +446,7 @@ export default function PersonalMatchmakingSales() {
               </p>
               <div className="mt-7 flex flex-wrap gap-3">
                 <span className="rounded-full bg-[#f6efe7] px-4 py-2 text-sm font-bold">
-                  מעל 200 זוגות ששידכתי בשנה האחרונה
+                  400 זוגות שיצרתי ביניהם חיבור בשנה האחרונה
                 </span>
                 <span className="rounded-full bg-[#f6efe7] px-4 py-2 text-sm font-bold">
                   שידוך אישי ולא טכני
@@ -466,9 +492,8 @@ export default function PersonalMatchmakingSales() {
               </h2>
             </div>
             <div className="rounded-3xl border border-[#e8c968] bg-white p-6 text-sm leading-7 text-[#65552a]">
-              בעת פתיחת המכירה יוגדר קוד ייעודי למי שכבר רכשו את המאגר. באמצעות
-              הקוד ניתן יהיה לקבל זיכוי של 299 ש״ח על עלות המאגר. הקוד, תנאי
-              הזיכוי ואופן המימוש יאושרו ויוצגו לפני התשלום.
+              למי שכבר רכשו את המאגר: מזינים בקופה את הקוד <strong>database299</strong>
+              ומקבלים זיכוי של 299 ש״ח על עלות המאגר. הקוד תקף למסלול הזה בלבד.
             </div>
           </div>
         </section>
@@ -516,8 +541,8 @@ export default function PersonalMatchmakingSales() {
               רוצים שאכיר אתכם ואבדוק מי יכול להתאים לכם?
             </h2>
             <p className="mx-auto mt-6 max-w-2xl text-base leading-8 text-white/72 md:text-lg">
-              שלחו לי הודעה קצרה בוואטסאפ. אסביר לכם בדיוק איך המסלול עובד, מה
-              כלול ומה המחיר, לפני כל תשלום.
+              אפשר להתחיל עכשיו בתשלום המאובטח, או לשלוח לי הודעה קצרה בוואטסאפ
+              אם תרצו לשאול שאלה לפני שמתחילים.
             </p>
             <a
               href={WHATSAPP_URL}
@@ -526,10 +551,10 @@ export default function PersonalMatchmakingSales() {
               onClick={() => recordCta("bottom")}
               className="mt-9 inline-flex w-full max-w-md items-center justify-center rounded-2xl bg-[#ffe27c] px-8 py-5 text-lg font-black text-[#191265] shadow-2xl hover:scale-[1.02] hover:bg-white"
             >
-              לדבר עם הילית בוואטסאפ
+              יש לי שאלה לפני שמתחילים
             </a>
             <p className="mt-5 text-xs text-white/45">
-              הפנייה אינה מחייבת רכישה. המחיר והתנאים יימסרו לפני כל תשלום.
+              המחיר: ₪2,550 בתשלום חד־פעמי. קוד database299 מיועד רק למי שכבר רכשו את המאגר.
             </p>
           </div>
         </section>

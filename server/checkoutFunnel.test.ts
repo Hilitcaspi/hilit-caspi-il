@@ -117,6 +117,6 @@ describe("checkout funnel client wiring", () => {
     for (const s of ["wallet_opened", "sdk_success", "sdk_closed", "sdk_failure", "sdk_timeout", "validation_error"]) {
       expect(wallet).toContain(`stage("${s}"`);
     }
-    expect(wallet).toMatch(/stage\(expectedRejection \? "rejected" : "error", classifyCheckoutErrorReason\(technicalMessage\)\)/);
+    expect(wallet).toMatch(/stage\(expectedRejection \|\| safeInputRejection \? "rejected" : "error", classifyCheckoutErrorReason\(technicalMessage\)\)/);
   });
 });

@@ -15,6 +15,7 @@ vi.mock("./growPayment", () => ({
   PRODUCT_CONFIGS: {
     database: { sum: 299 }, guide: { sum: 149 }, course: { sum: 249 },
     coaching: { sum: 2960 }, coaching_mas: { sum: 4200 }, session: { sum: 500 },
+    personal_matchmaking: { sum: 2550 },
     bundle_new_year: { sum: 399 },
   },
   getPlusCheckoutConfig: () => ({ configured: true, mode: "production", checkoutAmount: 99, displayAmount: 99 }),
@@ -33,6 +34,7 @@ import { appRouter } from "./routers";
 
 const now = Date.parse("2026-11-15T12:00:00Z");
 const input = { product: "database" as const, fullName: "Synthetic Coupon", email: "coupon@example.test", phone: "0500000000" };
+const personalInput = { ...input, product: "personal_matchmaking" as const };
 const context = () => ({ user: null, req: { protocol: "https", headers: {} }, res: {} }) as TrpcContext;
 const coupon = {
   code: "SAVE10", isActive: true, discountPercent: 10, discountAmount: null,
@@ -161,6 +163,14 @@ describe("standard coupons fail closed at the public createProcess procedure", (
 });
 
 describe("existing special coupon and product guards remain intact", () => {
+  it("applies DATABASE299 only to personal matchmaking and produces 2251 NIS", async () => {
+    const stored = { ...coupon, code: "DATABASE299", product: "personal_matchmaking", discountAmount: 299, discountPercent: null };
+    const h = checkoutDb([[stored]]);
+    await appRouter.createCaller(context()).payment.createProcess({ ...personalInput, couponCode: "database299" });
+    expect(mocks.createPaymentProcess).toHaveBeenCalledWith(expect.objectContaining({ product: "personal_matchmaking", sum: 2251 }));
+    expect(h.db.update).toHaveBeenCalledOnce();
+  });
+
   it("keeps NOVEMBER10's existing whole-shekel discount", async () => {
     const stored = { ...coupon, code: "NOVEMBER10" };
     checkoutDb([[stored], [stored]]);

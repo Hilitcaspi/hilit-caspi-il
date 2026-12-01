@@ -62,13 +62,9 @@ describe("personal matchmaking landing page", () => {
   });
 
   it("includes database entry and ongoing membership without extra fees", () => {
-    expect(page).toContain("כניסה למאגר ללא עלויות נוספות");
-    expect(page).toContain("הכניסה למאגר כלולה במסלול, ללא עלות נוספת");
+    expect(page).toContain("כניסה למאגר הגדול והחכם של הילית");
     expect(page).toContain("אין עלויות נוספות במהלך המסלול");
     expect(page).toContain("ממשיכים להיות במאגר גם לאחר 3 החודשים");
-    expect(page).toContain(
-      "גם לאחר שלושת החודשים ממשיכים להיות חברים במאגר ללא תשלום נוסף, בהתאם לתנאי השירות"
-    );
   });
 
   it("includes personal WhatsApp communication and measured lead CTAs", () => {
@@ -89,39 +85,23 @@ describe("personal matchmaking landing page", () => {
 
   it("allows relevant matches from circles outside the database with consent", () => {
     expect(page).toContain("במידת הצורך אני מחפשת גם במעגלים שאינם במאגר");
-    expect(page).toContain("התאמות גם מתוך מעגלים נוספים");
+    expect(page).toContain("חיבורים גם מחוץ למאגר, כשיש התאמה רלוונטית");
     expect(page).toContain(
       "כאשר אני מזהה התאמה רלוונטית במעגלים נוספים, אפשר לבדוק גם אותה, בכפוף להסכמה ולתהליך המתאים"
     );
   });
 
-  it("describes the planned 299 NIS credit for existing database purchasers", () => {
+  it("describes the 299 NIS credit for existing database purchasers", () => {
     expect(page).toContain("כבר רכשתם את המאגר?");
-    expect(page).toContain(
-      "בעת פתיחת המכירה יוגדר קוד ייעודי למי שכבר רכשו את המאגר"
-    );
+    expect(page).toContain("database299");
     expect(page).toContain("זיכוי של 299 ש״ח על עלות המאגר");
-    expect(page).toContain(
-      "הקוד, תנאי הזיכוי ואופן המימוש יאושרו ויוצגו לפני התשלום"
-    );
-    expect(page).toContain(
-      "הקוד ותנאי הזיכוי יוגדרו בעת פתיחת המכירה, לפני התשלום"
-    );
   });
 
-  it("remains a non-binding lead page without checkout or coupon implementation", () => {
-    expect(page).toContain("השיחה הראשונית אינה מחייבת רכישה");
-    expect(page).toContain("הפנייה אינה מחייבת רכישה");
-    expect(page).toContain("המחיר והתנאים יימסרו לפני כל תשלום");
-    expect(page).not.toContain("₪2,600");
-    expect(page).not.toMatch(
-      /\b(?:GrowWallet|GrowPayment|createPayment|initiateCheckout|checkoutSession|couponCode|applyCoupon|validateCoupon|useMutation)\b/
-    );
-    expect(page).not.toMatch(/<(?:form|input|iframe)\b/);
-    expect(page).not.toMatch(
-      /(?:href|src)\s*=\s*["'][^"']*(?:checkout|payment|coupon)/i
-    );
-    expect(page).not.toMatch(/\btrack(?:Purchase|InitiateCheckout)\s*\(/);
+  it("offers the flagship checkout at 2550 NIS with the dedicated product", () => {
+    expect(page).toContain("BASE_PRICE = 2550");
+    expect(page).toContain('product="personal_matchmaking"');
+    expect(page).toContain("תשלום חד־פעמי");
+    expect(page).toContain("קוד database299 מיועד רק למי שכבר רכשו את המאגר");
   });
 
   it("reuses approved DatabaseTestimonials instead of adding unapproved quotes", () => {
@@ -151,7 +131,7 @@ describe("personal matchmaking landing page", () => {
 
   it("offers in-person meetings in Ramat Hasharon or Tel Aviv and remote Zoom meetings", () => {
     expect(page).toContain(
-      "המפגש יכול להתקיים ברמת השרון, בתל אביב או דרך Zoom, לפי בחירתכם"
+      "הפגישה אורכת 60 דקות ויכולה להתקיים ברמת השרון, בתל אביב או דרך Zoom, לפי בחירתכם"
     );
   });
 });

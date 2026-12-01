@@ -9,7 +9,7 @@ export const checkoutStatusInputSchema = z.object({
   trackingToken: z.string().regex(/^[a-f0-9]{64}$/),
   processToken: z.string().min(1).max(255),
   expectedProduct: z.enum([
-    "database", "guide", "course", "coaching", "coaching_mas", "session",
+    "database", "guide", "course", "coaching", "coaching_mas", "personal_matchmaking", "session",
     "bundle_tubav", "bundle_new_year", "bundle_november", "match_boost", "plus", "live_october",
   ]),
 });

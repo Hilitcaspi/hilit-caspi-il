@@ -74,6 +74,8 @@ const PAGE_CODES: Record<string, string> = {
   coaching: import.meta.env.VITE_GROW_PAGE_CODE_COACHING || PROD_PAGE_CODE,
   coaching_mas:
     import.meta.env.VITE_GROW_PAGE_CODE_COACHING_MAS || PROD_PAGE_CODE,
+  personal_matchmaking:
+    import.meta.env.VITE_GROW_PAGE_CODE_PERSONAL_MATCHMAKING || PROD_PAGE_CODE,
   session: import.meta.env.VITE_GROW_PAGE_CODE_SESSION || PROD_PAGE_CODE,
   bundle_tubav: import.meta.env.VITE_GROW_PAGE_CODE_DATABASE || PROD_PAGE_CODE,
   bundle_new_year:
@@ -120,6 +122,11 @@ const PRODUCT_CONFIGS: Record<
     description: "ליווי אישי - תהליך המסע (12 פגישות) עם הילית כספי",
     sum: 4200,
     maxPaymentNum: 10,
+  },
+  personal_matchmaking: {
+    description: "דוך שידוך - מסלול השידוכים האישי עם הילית כספי",
+    sum: 2550,
+    paymentNum: 1,
   },
   session: {
     description: "פגישה בודדת עם הילית כספי",
@@ -362,6 +369,7 @@ interface GrowWalletProps {
     | "course"
     | "coaching"
     | "coaching_mas"
+    | "personal_matchmaking"
     | "session"
     | "bundle_tubav"
     | "bundle_new_year"
@@ -1154,6 +1162,7 @@ export default function GrowWallet({
             | "course"
             | "coaching"
             | "coaching_mas"
+            | "personal_matchmaking"
             | "session"
             | "bundle_tubav"
             | "bundle_new_year"
