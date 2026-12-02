@@ -110,6 +110,7 @@ import { isInvalidMatchPlaceholder } from "./invalidMatchPlaceholder";
 import { requestRegistrationResumeLink } from "./registrationResumeLink";
 import { isSafeBlogCoverImage, sanitizeBlogContent } from "./blogContent";
 import { mergePersonalMatchmakingArticles, personalMatchmakingArticle } from "../shared/personalMatchmakingArticles";
+import { hanukkah80Price, isHanukkah80Code, isHanukkah80Product } from "../shared/hanukkah80Offer";
 
 // ─── Payment log ring buffer (in-memory, last 200 entries) ─────────────────────
 const PAYMENT_LOG_BUFFER: string[] = [];
@@ -8038,6 +8039,9 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         if (!code.isActive) return { valid: false as const, error: "קוד קופון אינו פעיל" };
         if (code.expiresAt && code.expiresAt < Date.now()) return { valid: false as const, error: "קוד הקופון פג תוקף" };
         if (code.maxUses !== null && code.maxUses !== undefined && code.usedCount >= code.maxUses) return { valid: false as const, error: "קוד הקופון מוצה" };
+        if (isHanukkah80Code(code.code) && (!isHanukkah80Product(input.product) || code.discountPercent !== 80 || code.discountAmount != null || code.fixedPrice != null)) {
+          return { valid: false as const, error: "הטבת חנוכה תקפה למדריך ולקורס בלבד" };
+        }
         // Support comma-separated product list (e.g. "guide,course")
         if (code.product && input.product) {
           const allowedProducts = code.product.split(",").map(p => p.trim());
@@ -8069,11 +8073,14 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
             return { valid: false as const, error: "קוד PLUS50 זמין לחברי Plus פעילים בלבד" };
           }
         }
+        const hanukkahPrice = isHanukkah80Code(code.code) && isHanukkah80Product(input.product)
+          ? hanukkah80Price((await import("./growPayment")).PRODUCT_CONFIGS[input.product].sum)
+          : undefined;
         return {
           valid: true as const,
           discountPercent: code.discountPercent ?? undefined,
           discountAmount: code.discountAmount ?? undefined,
-          fixedPrice: code.fixedPrice ?? undefined,
+          fixedPrice: hanukkahPrice ?? code.fixedPrice ?? undefined,
           code: code.code,
         };
       }),

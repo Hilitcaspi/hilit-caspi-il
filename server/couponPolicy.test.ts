@@ -37,4 +37,12 @@ describe("PLUS50 coupon policy", () => {
     expect(computeCouponPrice(149, { discountPercent: 50 })).toBe(75);
     expect(computeCouponPrice(249, { discountPercent: 50 })).toBe(125);
   });
+
+  it("keeps HANUKKAH80 at exactly 80 percent off in agorot without changing other offers", () => {
+    expect(computeCouponPrice(149, { code: "HANUKKAH80", discountPercent: 80 })).toBe(29.8);
+    expect(computeCouponPrice(249, { code: " hanukkah80 ", discountPercent: 80 })).toBe(49.8);
+    expect(computeCouponPrice(149, { code: "OTHER80", discountPercent: 80 })).toBe(30);
+    expect(computeCouponPrice(249, { code: "OTHER80", discountPercent: 80 })).toBe(50);
+    expect(computeCouponPrice(149, { code: "HANUKKAH80", fixedPrice: 49, discountPercent: 80 })).toBe(49);
+  });
 });

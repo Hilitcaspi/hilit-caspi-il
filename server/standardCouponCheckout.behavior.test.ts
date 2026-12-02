@@ -31,6 +31,7 @@ vi.mock("./acquisitionCapture", async importOriginal => ({
 }));
 
 import { appRouter } from "./routers";
+import { HANUKKAH80_EXPIRES_AT } from "../shared/hanukkah80Offer";
 
 const now = Date.parse("2026-11-15T12:00:00Z");
 const input = { product: "database" as const, fullName: "Synthetic Coupon", email: "coupon@example.test", phone: "0500000000" };
@@ -74,6 +75,29 @@ afterEach(() => {
 });
 
 describe("standard coupons fail closed at the public createProcess procedure", () => {
+  it.each([["guide", 29.8], ["course", 49.8]] as const)("validates and sends the exact HANUKKAH80 price for %s", async (product, price) => {
+    const stored = { ...coupon, code: "HANUKKAH80", product: "guide,course", discountPercent: 80, expiresAt: HANUKKAH80_EXPIRES_AT };
+    checkoutDb([[stored], [stored]]);
+    const caller = appRouter.createCaller(context());
+    await expect(caller.coupons.validate({ code: "hanukkah80", product })).resolves.toMatchObject({ valid: true, discountPercent: 80, fixedPrice: price });
+    await caller.payment.createProcess({ ...input, product, couponCode: "hanukkah80" });
+    expect(mocks.createPaymentProcess).toHaveBeenCalledWith(expect.objectContaining({ product, sum: price }));
+  });
+
+  it.each([undefined, "database", "session", "coaching", "personal_matchmaking", "plus", "match_boost"])("does not expose HANUKKAH80 as valid for %s", async product => {
+    checkoutDb([[{ ...coupon, code: "HANUKKAH80", product: "guide,course", discountPercent: 80 }]]);
+    await expect(appRouter.createCaller(context()).coupons.validate({ code: "HANUKKAH80", product })).resolves.toMatchObject({ valid: false });
+    expect(mocks.createPaymentProcess).not.toHaveBeenCalled();
+  });
+
+  it("rejects HANUKKAH80 checkout at the end-of-15-December boundary", async () => {
+    vi.mocked(Date.now).mockReturnValue(HANUKKAH80_EXPIRES_AT + 1);
+    const h = checkoutDb([[{ ...coupon, code: "HANUKKAH80", product: "guide,course", discountPercent: 80, expiresAt: HANUKKAH80_EXPIRES_AT }]]);
+    await expect(appRouter.createCaller(context()).payment.createProcess({ ...input, product: "course", couponCode: "HANUKKAH80" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(mocks.createPaymentProcess).not.toHaveBeenCalled();
+    expect(h.db.insert).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["unknown", null],
     ["inactive", { ...coupon, isActive: false }],
