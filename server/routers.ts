@@ -43,6 +43,7 @@ import { eq, and, ne, sql, desc, lt, gt, isNull, isNotNull, or, asc, inArray, no
 import { storagePut } from "./storage";
 import { TRPCError } from "@trpc/server";
 import { notifyOwner } from "./_core/notification";
+import { notifyRegistrationCompletionIfWatched } from "./registrationCompletionReminder";
 import { startJourney, getJourneyKey } from "./automation";
 import { ga4GenerateLead, ga4SignUp, clientIdFromEmail } from "./_core/ga4";
 import { EMAIL_SEQUENCES, renderTemplate, JourneyKey, buildMatchProposalEmail as buildMatchProposalEmailTemplate, buildContactRevealEmail as buildContactRevealEmailTemplate, buildMatchRejectionAckEmail, buildOwnerMatchApprovalEmail, buildConsolationEmail, WOMEN_MATCHMAKING_EMAIL_1, MEN_MATCHMAKING_EMAIL_1, DNA_PROFILES, buildMatchFollowUpEmail } from "./emailTemplates";
@@ -2797,6 +2798,8 @@ export const appRouter = router({
 
         if (Object.keys(patchData).length > 1) {
           await db.update(singles).set(patchData).where(eq(singles.id, profile.id));
+          await notifyRegistrationCompletionIfWatched(profile.id)
+            .catch(() => console.error("[updateMissingFields] Owner registration reminder failed"));
         }
 
         return { success: true, updatedFields: Object.keys(patchData).filter(k => k !== "updatedAt") };
@@ -2864,7 +2867,9 @@ export const appRouter = router({
           throw new TRPCError({ code: "FORBIDDEN", message: "התשלום טרם אושר. אנא צרו קשר עם הילית." });
         }
         if (profile.questionnaireCompletedAt) {
-          // Already completed - just return success
+          // Retry only an explicitly armed pending owner watch, never customer delivery.
+          await notifyRegistrationCompletionIfWatched(profile.id)
+            .catch(() => console.error("[completeQuestionnaire] Owner registration reminder failed"));
           return { singleId: profile.id, success: true, alreadyCompleted: true };
         }
 
@@ -2987,6 +2992,11 @@ export const appRouter = router({
           await autoLinkDnaType(db, profile.id, profile.email!, profile.phone ?? undefined)
             .catch(err => console.error("[completeQuestionnaire] autoLinkDnaType failed:", err));
         }
+
+        // Re-read persisted profile/photo/questionnaire/preferences after DNA linking.
+        // Only an owner-created, CRM-scoped watch can cause this owner-only reminder.
+        await notifyRegistrationCompletionIfWatched(profile.id)
+          .catch(() => console.error("[completeQuestionnaire] Owner registration reminder failed"));
 
         // Generate matches and notify owner in background (fire-and-forget)
         // This avoids LLM timeout blocking the user's response
@@ -6121,6 +6131,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         const key = `singles/${input.singleId}-photo-${Date.now()}.${ext}`;
         const result = await storagePut(key, buffer, input.photoMime);
         await db.update(singles).set({ photoUrl: result.url, updatedAt: Date.now() }).where(eq(singles.id, input.singleId));
+        await notifyRegistrationCompletionIfWatched(input.singleId)
+          .catch(() => console.error("[updateSinglePhoto] Owner registration reminder failed"));
         return { success: true, photoUrl: result.url };
       }),
 
@@ -6214,6 +6226,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           occurredAt: patch.updatedAt,
           metadata: { filterCount: Object.values(fields).filter(value => value !== undefined).length },
         });
+        await notifyRegistrationCompletionIfWatched(id)
+          .catch(() => console.error("[updateSingleInline] Owner registration reminder failed"));
         return { success: true };
       }),
 
@@ -7893,6 +7907,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           if (req.pendingPhotoUrl) updateData.photoUrl = req.pendingPhotoUrl;
           if (Object.keys(updateData).length > 0) {
             await db.update(singles).set(updateData).where(eq(singles.id, req.singleId));
+            await notifyRegistrationCompletionIfWatched(req.singleId)
+              .catch(() => console.error("[profileUpdates.review] Owner registration reminder failed"));
           }
         }
         await db.update(profileUpdateRequests).set({
@@ -9019,6 +9035,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         await db.update(singles)
           .set({ photoUrl: input.photoUrl, photoUploadToken: null, photoUploadTokenExpiresAt: null })
           .where(eq(singles.id, single.id));
+        await notifyRegistrationCompletionIfWatched(single.id)
+          .catch(() => console.error("[savePhoto] Owner registration reminder failed"));
         return { success: true };
       }),
   }),
