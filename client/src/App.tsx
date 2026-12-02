@@ -55,7 +55,9 @@ const GuideAccess = lazy(() => import("@/pages/GuideAccess"));
 const CourseView = lazy(() => import("@/pages/CourseView"));
 const SingleSessionSales = lazy(() => import("@/pages/SingleSessionSales"));
 const ThankYouSession = lazy(() => import("@/pages/ThankYouSession"));
+const ThankYouPersonalMatchmaking = lazy(() => import("@/pages/ThankYouPersonalMatchmaking"));
 const PersonalMatchmakingSales = lazy(() => import("@/pages/PersonalMatchmakingSales"));
+const TermsPersonalMatchmaking = lazy(() => import("@/pages/TermsPersonalMatchmaking"));
 const MatchRespond = lazy(() => import("@/pages/MatchRespond"));
 const MatchOutcomeFeedback = lazy(() => import("@/pages/MatchOutcomeFeedback"));
 const TestimonialFeedback = lazy(() => import("@/pages/TestimonialFeedback"));
@@ -290,13 +292,22 @@ function UsRouter() {
   );
 }
 
+function HePurchaseTracker() {
+  const [location] = useLocation();
+  // This receipt page uses SELECT-only exact-process verification. The legacy
+  // analytics tracker claims browserTrackedAt with a mutation, so exclude only
+  // this route while keeping every existing thank-you/session flow unchanged.
+  if (location.replace(/\/+$/, "") === "/thank-you/personal-matchmaking") return null;
+  return <VerifiedPurchaseTracker />;
+}
+
 function HeRouter() {
   return (
     <>
       <ClientSeoHead />
       <ReferrerDetector />
       <ScrollToTop />
-      <VerifiedPurchaseTracker />
+      <HePurchaseTracker />
       <Suspense fallback={<div className="min-h-screen bg-[#191265] flex items-center justify-center"><div className="w-8 h-8 border-4 border-[#ffe27c] border-t-transparent rounded-full animate-spin"></div></div>}>
         <Switch>
           <Route path={"/"} component={Home} />
@@ -360,8 +371,10 @@ function HeRouter() {
           <Route path={"/course/view"} component={CourseView} />
           <Route path={"/single-session"} component={SingleSessionSales} />
           <Route path={"/personal-matchmaking"} component={PersonalMatchmakingSales} />
+          <Route path={"/terms/personal-matchmaking"} component={TermsPersonalMatchmaking} />
           <Route path={"/terms/single-session"} component={TermsSingleSession} />
           <Route path={"/thank-you/session"} component={ThankYouSession} />
+          <Route path={"/thank-you/personal-matchmaking"} component={ThankYouPersonalMatchmaking} />
           <Route path={"/match/respond"} component={MatchRespond} />
           <Route path={"/match/outcome"} component={MatchOutcomeFeedback} />
           <Route path={"/testimonial/feedback"} component={TestimonialFeedback} />

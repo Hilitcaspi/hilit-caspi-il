@@ -11,6 +11,17 @@ import {
   parseEditorialTags,
 } from "../shared/editorialPaths";
 import { isNovemberBundleOfferActive } from "../shared/novemberBundleOffer";
+import {
+  BLOG_MATCHMAKING_CLASSES as matchmakingStyles,
+  BLOG_MATCHMAKING_COPY as matchmakingCopy,
+  isPersonalMatchmakingArticle,
+  personalMatchmakingBlogHref,
+} from "../shared/blogPersonalMatchmaking";
+import {
+  PERSONAL_MATCHMAKING_OFFER,
+  PERSONAL_MATCHMAKING_FAQ,
+  PERSONAL_MATCHMAKING_TERMS,
+} from "../shared/personalMatchmakingOffer";
 
 import {
   PUBLIC_ROUTE_META,
@@ -264,6 +275,12 @@ function renderEditorialNextStep(slug: string, now: number): string {
       : "";
   return `<section aria-label="המשך מהכתבה" class="mt-10 rounded-3xl bg-[#191265] p-6 text-white"><h2 class="text-2xl font-bold leading-snug">${escapeHtml(step.title)}</h2><p class="mt-3 leading-8 text-white/85">${escapeHtml(step.text)}</p><a class="mt-5 inline-flex rounded-xl bg-[#ffe27c] px-6 py-3 font-bold text-[#191265]" href="${escapeHtml(step.primaryHref)}">${escapeHtml(step.primaryLabel)}</a><div class="mt-5 flex flex-wrap gap-6 text-sm underline">${destinations.map(item => `<a href="${item.href}">${item.label}</a>`).join(" · ")}</div>${november}</section>`;
 }
+function renderBlogPersonalMatchmaking(post: BlogArticle): string {
+  if (!isPersonalMatchmakingArticle(post)) return "";
+  const copy = matchmakingCopy;
+  const styles = matchmakingStyles;
+  return `<aside aria-label="${escapeHtml(copy.ariaLabel)}" class="${styles.section}" dir="rtl" lang="he"><p class="${styles.eyebrow}">${escapeHtml(copy.eyebrow)}</p><h2 class="${styles.title}">${escapeHtml(copy.title)}</h2><p class="${styles.text}">${escapeHtml(copy.text)}</p><p class="${styles.process}">${escapeHtml(copy.process)}</p><p class="${styles.disclaimer}">${escapeHtml(copy.disclaimer)}</p><a href="${escapeHtml(personalMatchmakingBlogHref(post.slug))}" class="${styles.link}">${escapeHtml(copy.linkLabel)}</a></aside>`;
+}
 function renderBlogList(posts: BlogListRow[], now: number): string {
   const featured = FEATURED_EDITORIAL.map(
     item =>
@@ -301,7 +318,18 @@ function renderBlogArticle(post: BlogArticle, now: number): string {
   const cover = post.coverImage
     ? `<img src="${escapeHtml(safeImage(post.coverImage))}" alt="${escapeHtml(post.title)}" class="mx-auto max-h-96 w-full object-cover" width="1200" height="500" decoding="async" />`
     : "";
-  return `<div data-seo-prerender="true" dir="rtl" class="min-h-screen bg-[#f0eadc] font-rubik text-[#191265]"><nav class="bg-[#191265] px-6 py-4 text-white"><div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4"><a href="/" class="text-xl font-bold">הילית כספי</a><div class="flex flex-wrap gap-5 text-sm"><a href="/database">המאגר</a><a href="/single-session">פגישה אישית</a><a href="/blog">כל המאמרים</a></div></div></nav>${cover}<main class="mx-auto max-w-3xl px-6 py-10"><article><div class="mb-4 flex flex-wrap gap-2">${tags}</div><h1 class="mb-4 text-3xl font-bold leading-tight md:text-4xl">${escapeHtml(post.title)}</h1><p class="mb-8 border-b border-[#191265]/15 pb-6 text-sm text-[#605b6a]">הילית כספי · ${escapeHtml(formatDate(post.publishedAt))}</p>${notice}<div class="editorial-body max-w-none text-[#191265]">${sanitizeBlogContent(post.content)}</div>${renderEditorialNextStep(post.slug, now)}<section class="mt-8 border-t border-[#191265]/15 pt-6" aria-label="עוד לקריאה"><h2 class="mb-3 text-lg font-bold">להמשיך לקרוא</h2><div class="flex flex-wrap gap-6 text-sm underline"><a href="/signs">סימנים לעניין בתחילת קשר</a><a href="/attraction">על משיכה וחיזור</a><a href="/blog">כל המאמרים</a></div></section></article></main></div>`;
+  return `<div data-seo-prerender="true" dir="rtl" class="min-h-screen bg-[#f0eadc] font-rubik text-[#191265]"><nav class="bg-[#191265] px-6 py-4 text-white"><div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4"><a href="/" class="text-xl font-bold">הילית כספי</a><div class="flex flex-wrap gap-5 text-sm"><a href="/database">המאגר</a><a href="/single-session">פגישה אישית</a><a href="/blog">כל המאמרים</a></div></div></nav>${cover}<main class="mx-auto max-w-3xl px-6 py-10"><article><div class="mb-4 flex flex-wrap gap-2">${tags}</div><h1 class="mb-4 text-3xl font-bold leading-tight md:text-4xl">${escapeHtml(post.title)}</h1><p class="mb-8 border-b border-[#191265]/15 pb-6 text-sm text-[#605b6a]">הילית כספי · ${escapeHtml(formatDate(post.publishedAt))}</p>${notice}<div class="editorial-body max-w-none text-[#191265]">${sanitizeBlogContent(post.content)}</div>${renderBlogPersonalMatchmaking(post)}${renderEditorialNextStep(post.slug, now)}<section class="mt-8 border-t border-[#191265]/15 pt-6" aria-label="עוד לקריאה"><h2 class="mb-3 text-lg font-bold">להמשיך לקרוא</h2><div class="flex flex-wrap gap-6 text-sm underline"><a href="/signs">סימנים לעניין בתחילת קשר</a><a href="/attraction">על משיכה וחיזור</a><a href="/blog">כל המאמרים</a></div></section></article></main></div>`;
+}
+function renderPersonalMatchmakingPage(): string {
+  const offer = PERSONAL_MATCHMAKING_OFFER;
+  const faq = PERSONAL_MATCHMAKING_FAQ.map(item => `<details class="border-b border-[#191265]/15 py-5"><summary class="cursor-pointer text-base font-bold">${escapeHtml(item.question)}</summary><p class="mt-4 text-sm leading-7 text-[#625c6c]">${escapeHtml(item.answer)}</p></details>`).join("");
+  // Visible first response for every visitor, not bot-only or hidden SEO copy.
+  // React replaces this public summary with the full page and its existing wallet.
+  return `<div data-seo-prerender="true" dir="rtl" lang="he" class="min-h-screen bg-[#fbf8f2] font-rubik text-[#191265]"><nav aria-label="ניווט מסלול דוך שידוך" class="bg-[#191265] px-5 py-4 text-white"><div class="mx-auto flex max-w-6xl flex-wrap justify-between gap-4"><a href="/" class="text-lg font-bold">הילית כספי</a><div class="flex flex-wrap gap-5 text-sm"><a href="#faq">שאלות נפוצות</a><a href="#join">להצטרפות למסלול</a></div></div></nav><main><section class="bg-[#191265] px-5 py-14 text-white"><div class="mx-auto max-w-6xl"><p class="mb-5 text-sm text-[#ffe27c]">${escapeHtml(offer.name)} · השידוך האישי עם הילית כספי</p><h1 class="text-4xl font-bold leading-tight md:text-5xl">אהבה שמתאימה לך.<span class="mt-2 block text-[#ffe27c]">שידוך שמתחיל איתי.</span></h1><p class="mt-6 max-w-xl text-lg leading-8 text-white/85">נפגשים. מכירים באמת. ואז אני מחפשת עבורך חיבורים שאני מאמינה בהם. זו הדרך הכי אישית וממוקדת שלי לעזור לך למצוא אהבה.</p><p class="mt-5 max-w-xl leading-8 text-white/85">${escapeHtml(offer.description)}</p><p class="mt-5 text-xl font-bold">${offer.price.toLocaleString("he-IL")} ₪ · תשלום חד־פעמי</p><p class="mt-4 text-sm leading-7 text-white/75">${escapeHtml(offer.contactPromise)}</p><a href="#join" class="mt-6 inline-flex min-h-12 items-center rounded-full bg-[#ffe27c] px-7 py-3 font-bold text-[#191265]">אני רוצה להתחיל</a></div></section><section id="join" class="mx-auto max-w-6xl px-5 py-12"><h2 class="text-3xl font-bold">מכאן מתחילים</h2><p class="mt-4 leading-8 text-[#625c6c]">ממלאים פרטים ומשלימים תשלום מאובטח. ${escapeHtml(offer.contactPromise)}</p><p class="mt-4 leading-8">כבר שילמת על המאגר? קוד <b dir="ltr">${escapeHtml(offer.coupon.toLowerCase())}</b> מזכה ב־${offer.credit.toLocaleString("he-IL")} ₪. אחרי החלת הקוד בקופה משלמים ${offer.memberPrice.toLocaleString("he-IL")} ₪.</p><p class="mt-4 text-sm leading-7 text-[#625c6c]">החיפוש מתחיל לאחר הפגישה. היעד הוא לפחות 5 הצעות בתוך 3 חודשים; אם לא הושלמו, החיפוש נמשך עד השלמתן. אין התחייבות לדייט או לזוגיות. <a href="/terms/personal-matchmaking" class="underline underline-offset-4">לתנאי המסלול המלאים</a></p></section><section id="faq" class="bg-white px-5 py-12"><div class="mx-auto max-w-6xl"><h2 class="text-3xl font-bold">לפני שמתחילים</h2><p class="mt-4 text-sm leading-7 text-[#625c6c]">הדרך אישית. ההתחייבות ברורה. כאן התשובות למה שחשוב לדעת.</p><div class="mt-6">${faq}</div></div></section></main><footer class="bg-[#100c47] px-5 py-7 text-white/75"><div class="mx-auto flex max-w-6xl flex-wrap gap-5 text-sm"><a href="/">הילית כספי</a><a href="/terms/personal-matchmaking">תקנון דוך שידוך וביטול עסקה</a><a href="/terms/database">תקנון המאגר</a><a href="/privacy">פרטיות</a></div></footer></div>`;
+}
+function renderPersonalMatchmakingTerms(): string {
+  const sections = PERSONAL_MATCHMAKING_TERMS.map((section, index) => `<section><h2 class="text-lg font-bold">${index + 1}. ${escapeHtml(section.title)}</h2><p class="mt-3 text-sm leading-8 text-[#625c6c]">${escapeHtml(section.text)}</p></section>`).join("");
+  return `<main data-seo-prerender="true" dir="rtl" lang="he" class="min-h-screen bg-[#fbf8f2] px-5 py-10 font-rubik text-[#191265] md:py-16"><div class="mx-auto max-w-3xl"><a href="/personal-matchmaking" class="text-sm font-medium underline underline-offset-4">חזרה לדוך שידוך</a><p class="mt-8 text-sm text-[#706978]">עודכן: 2 בדצמבר 2026</p><h1 class="mt-3 text-3xl font-bold md:text-4xl">תקנון דוך שידוך</h1><p class="mt-4 text-base leading-7 text-[#625c6c]">מסלול השידוכים האישי עם הילית כספי. התנאים מפרטים מה כלול, איך נבחרות ההצעות ומה קורה אם נדרש זמן נוסף.</p><div class="mt-8 space-y-8 rounded-3xl border border-[#191265]/10 bg-white p-6 md:p-10">${sections}<div class="flex flex-wrap gap-4 border-t border-[#191265]/10 pt-6 text-sm"><a href="mailto:hilitcaspi@gmail.com" class="underline">פנייה ובקשת ביטול בדוא״ל</a><a href="tel:0552442334" class="underline">פנייה בטלפון</a><a href="https://wa.me/972552442334" target="_blank" rel="noopener noreferrer" class="underline">פנייה בוואטסאפ</a><a href="/privacy" class="underline">מדיניות פרטיות</a><a href="/terms/database" class="underline">תקנון המאגר</a></div></div></div></main>`;
 }
 function renderPrivacyPage(): string {
   const sections = PRIVACY_SECTIONS.map(section => `<section id="${escapeHtml(section.id)}" class="border-b border-[#191265]/10 py-7"><h2 class="mb-4 text-xl font-bold">${escapeHtml(section.title)}</h2>${section.paragraphs.map(p => `<p class="mt-3 leading-8 text-[#514d5c]">${escapeHtml(p)}</p>`).join("")}</section>`).join("");
@@ -341,6 +369,8 @@ export async function prepareSeoPage(
   if (!meta) return { html: template, status: 200, noindex: false };
   try {
     if (path === "/privacy") return { html: composeSeoHtml(template, meta, path, renderPrivacyPage()), status: 200, noindex: false };
+    if (path === "/personal-matchmaking") return { html: composeSeoHtml(template, meta, path, renderPersonalMatchmakingPage()), status: 200, noindex: false };
+    if (path === "/terms/personal-matchmaking") return { html: composeSeoHtml(template, meta, path, renderPersonalMatchmakingTerms()), status: 200, noindex: false };
     if (path === "/blog")
       return {
         html: composeSeoHtml(

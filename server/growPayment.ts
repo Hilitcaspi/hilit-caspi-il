@@ -382,6 +382,7 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
     coaching:     "/thank-you/coaching",
     coaching_mas: "/thank-you/coaching",
     session:      "/thank-you/session",
+    personal_matchmaking: "/thank-you/personal-matchmaking",
     bundle_tubav: "/thank-you/bundle",
     bundle_new_year: "/thank-you/new-year-love",
     [NOVEMBER_BUNDLE_PRODUCT]: "/thank-you/november-love",

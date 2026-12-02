@@ -4,6 +4,7 @@ import { Link, useParams } from "wouter";
 import { parseEditorialTags } from "@shared/editorialPaths";
 import { isNovemberBundleOfferActive } from "@shared/novemberBundleOffer";
 import EditorialNextStep from "@/components/EditorialNextStep";
+import BlogPersonalMatchmaking from "@/components/BlogPersonalMatchmaking";
 import { blogStructuredData, serializeStructuredData } from "@shared/blogStructuredData";
 
 function formatDate(ts: number) {
@@ -71,6 +72,7 @@ export default function BlogPost() {
           <div className="mb-8 flex items-center gap-4 border-b border-[#191265]/15 pb-6 text-sm text-[#605b6a]"><span>הילית כספי</span><time dateTime={new Date(post.publishedAt).toISOString()}>{formatDate(post.publishedAt)}</time></div>
           {novemberExpired && <aside className="mb-6 rounded-xl border border-[#191265]/20 bg-white p-5 leading-7"><strong>הטבת נובמבר 2026 הסתיימה.</strong><p>הכתבה נשמרת כתיעוד של ההצעה שהייתה. המחיר וההטבה המתוארים אינם הצעה פעילה. <Link href="/database" className="font-bold underline">לפרטי המאגר כיום</Link>.</p></aside>}
           <div className="editorial-body max-w-none text-[#191265]" dangerouslySetInnerHTML={{ __html: post.content }} />
+          <BlogPersonalMatchmaking article={post} />
           <EditorialNextStep slug={slug} />
           <section className="mt-8 border-t border-[#191265]/15 pt-6" aria-label="עוד לקריאה"><h2 className="mb-3 text-lg font-bold">להמשיך לקרוא</h2><div className="flex flex-wrap gap-x-6 gap-y-3 text-sm"><Link href="/signs" className="underline">סימנים לעניין בתחילת קשר</Link><Link href="/attraction" className="underline">על משיכה וחיזור</Link><Link href="/blog" className="underline">כל המאמרים</Link></div></section>
         </article>

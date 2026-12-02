@@ -1,3 +1,5 @@
+import { PERSONAL_MATCHMAKING_OFFER } from "./personalMatchmakingOffer";
+
 // Fixed first-party origin: never trust Host or forwarded headers for canonicals.
 export const SEO_ORIGIN = "https://hilitcaspi.com";
 
@@ -37,6 +39,14 @@ export const PUBLIC_ROUTE_META: Readonly<Record<string, SeoMeta>> = {
     title: "פגישת היכרות ואימון זוגיות אישי | הילית כספי",
     description:
       "פגישה אישית על הבחירות והכיוון בדרך לזוגיות. אפשרויות התיאום עם הילית ומלוות הצוות בעמוד הפגישה.",
+  },
+  "/personal-matchmaking": {
+    title: "שידוך אישי עם הילית כספי | דוך שידוך, בדרך לאהבה",
+    description: PERSONAL_MATCHMAKING_OFFER.description,
+  },
+  "/terms/personal-matchmaking": {
+    title: "תקנון דוך שידוך | שידוך אישי עם הילית כספי",
+    description: "תנאי מסלול השידוך האישי: פגישה עם הילית, חיפוש אישי, לפחות 5 הצעות, המשך חיפוש עד השלמתן, פרטיות, תשלום וזכויות ביטול. אין הבטחה לזוגיות.",
   },
   "/november-love": {
     title: "NOVEMBER SALE | מאגר זוגיות וקורס ב־349 ₪ | הילית כספי",

@@ -13,16 +13,21 @@ import * as paymentFailureClassification from "../shared/paymentFailureClassific
 const ATTEMPT_ID = "11111111-1111-4111-8111-111111111111";
 const EXPIRY = "התשלום נכשל: נגמר הזמן לתשלום. אנא רענן את הדף ונסה שנית";
 const walletSource = readFileSync(resolve(process.cwd(), "client/src/components/GrowWallet.tsx"), "utf8");
+const proofHelperSource = readFileSync(resolve(process.cwd(), "client/src/lib/personalMatchmakingCheckout.ts"), "utf8");
+type WalletProduct = "database" | "guide" | "course" | "coaching" | "coaching_mas" |
+  "personal_matchmaking" | "session" | "bundle_tubav" | "bundle_new_year" |
+  "bundle_november" | "match_boost" | "plus" | "live_october";
 
 /** Execute the real component with tiny hook/JSX/DOM mocks, not a browser. */
 function walletHarness(servicesLoaded = true, visible = true, withTrackingProof = false,
   opts: { showCoupon?: boolean; validateCoupon?: ReturnType<typeof vi.fn>;
-    applePay?: ReturnType<typeof vi.fn>; product?: "guide" | "plus"; prefillCoupon?: string;
-    keepDetailsVisible?: boolean } = {}) {
+    applePay?: ReturnType<typeof vi.fn>; product?: WalletProduct; prefillCoupon?: string;
+    prefillEmail?: string; keepDetailsVisible?: boolean } = {}) {
   const storage = new Map<string, string>();
   const sessionStorage = {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); },
   };
   const states: any[] = [];
   const refs: any[] = [];
@@ -128,6 +133,14 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
     },
     fetch: () => { throw new Error("Network forbidden"); },
   });
+  // Execute the real proof validator/storage helper against this VM's tab.
+  // The spy observes integration ordering without weakening production validation.
+  runInContext(transformSync(proofHelperSource, { loader: "ts", format: "cjs" }).code, context);
+  const proofHelpers = (context as any).module.exports as typeof import("../client/src/lib/personalMatchmakingCheckout");
+  const rememberPersonalMatchmakingCheckoutProof = vi.fn(proofHelpers.rememberPersonalMatchmakingCheckoutProof);
+  modules["@/lib/personalMatchmakingCheckout"] = { ...proofHelpers, rememberPersonalMatchmakingCheckoutProof };
+  (context as any).module = { exports: {} };
+  (context as any).exports = {};
   const compiled = transformSync(walletSource, {
     loader: "tsx", format: "cjs", jsx: "automatic", define: { "import.meta.env": "{}" },
   }).code;
@@ -140,7 +153,7 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
   }
   function render() {
     stateIndex = 0; refIndex = 0; effectIndex = 0;
-    const tree = Component({ product: opts.product ?? "guide", prefillCoupon: opts.prefillCoupon, prefillName: "Synthetic Buyer", prefillEmail: "synthetic@example.test", prefillPhone: "0500000000", showCoupon: opts.showCoupon ?? false, keepDetailsVisible: opts.keepDetailsVisible, onSuccess: success, onFailure: failure });
+    const tree = Component({ product: opts.product ?? "guide", prefillCoupon: opts.prefillCoupon, prefillName: "Synthetic Buyer", prefillEmail: opts.prefillEmail ?? "synthetic@example.test", prefillPhone: "0500000000", showCoupon: opts.showCoupon ?? false, keepDetailsVisible: opts.keepDetailsVisible, onSuccess: success, onFailure: failure });
     effects.splice(0).forEach(effect => effect());
     const all = nodes(tree);
     return { tree, button: all.find(node => node.type === "button" && node.props.onClick && node.props.className?.includes("bg-[#ffe27c]")) ?? all.find(node => node.type === "button" && node.props.onClick),
@@ -154,6 +167,7 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
   initial.age.props.onCheckedChange(true);
   return {
     render, createProcess, checkoutStatus, saveLead, renderPaymentOptions, init, applePay, reportFailure, logStep, toast, success, failure, root,
+    rememberPersonalMatchmakingCheckoutProof, proofHelpers,
     location: windowMock.location,
     storage, sessionStorage,
     unmount: () => { cleanups.forEach(cleanup => { if (typeof cleanup === "function") cleanup(); }); },
@@ -981,6 +995,208 @@ describe("Grow wallet payment timeout safety (isolated real component)", () => {
     expect(h.createProcess).toHaveBeenCalledOnce();
     expect(h.attempt().outcomeUnknown).toBe(true);
     expect(h.renderPaymentOptions).not.toHaveBeenCalled();
+  });
+});
+
+describe("personal-matchmaking late landing-offer prefill", () => {
+  it("shows a late prefill before email without validation or network, and still requires server acceptance", async () => {
+    const validateCoupon = vi.fn().mockResolvedValue({ valid: false, error: "Synthetic server rejection" });
+    const opts = { product: "personal_matchmaking" as const, showCoupon: true, prefillEmail: "", prefillCoupon: "", validateCoupon };
+    const h = walletHarness(true, true, false, opts);
+    expect(h.render().coupon.props.value).toBe("");
+    opts.prefillCoupon = "  personal100  ";
+    h.render();
+    expect(h.render().coupon.props.value).toBe("PERSONAL100");
+    expect(validateCoupon).not.toHaveBeenCalled();
+    expect(h.createProcess).not.toHaveBeenCalled();
+    expect(h.saveLead).not.toHaveBeenCalled();
+    expect(h.init).not.toHaveBeenCalled();
+    expect(h.renderPaymentOptions).not.toHaveBeenCalled();
+    expect(h.location.assign).not.toHaveBeenCalled();
+    expect(h.render().removeCoupon).toBeUndefined(); // displayed is not applied
+
+    h.render().email.props.onChange({ target: { value: "synthetic@example.test" } });
+    h.render(); await vi.advanceTimersByTimeAsync(0);
+    expect(validateCoupon).toHaveBeenCalledOnce();
+    expect(validateCoupon.mock.calls[0][0]).toMatchObject({ code: "PERSONAL100", product: "personal_matchmaking", email: "synthetic@example.test" });
+    expect(h.render().removeCoupon).toBeUndefined();
+    await h.pay();
+    await vi.advanceTimersByTimeAsync(700);
+    expect(h.createProcess).not.toHaveBeenCalled();
+    expect(h.saveLead).not.toHaveBeenCalled();
+    expect(h.init).not.toHaveBeenCalled();
+    expect(JSON.stringify(h.render().tree)).toContain("Synthetic server rejection");
+  });
+
+  it.each(["guide", "plus"] as const)("keeps %s late prefill behavior unchanged before email", async product => {
+    const validateCoupon = vi.fn();
+    const opts = { product, showCoupon: true, prefillEmail: "", prefillCoupon: "", validateCoupon };
+    const h = walletHarness(true, true, false, opts);
+    opts.prefillCoupon = "PERSONAL100";
+    h.render();
+    expect(h.render().coupon.props.value).toBe("");
+    expect(validateCoupon).not.toHaveBeenCalled();
+    expect(h.createProcess).not.toHaveBeenCalled();
+  });
+
+  it.each(["creating", "wallet open", "unknown outcome"] as const)("does not change coupon or trigger validation while %s", async phase => {
+    const validateCoupon = vi.fn();
+    const opts = { product: "personal_matchmaking" as const, showCoupon: true, prefillCoupon: "", validateCoupon };
+    const h = walletHarness(true, true, true, opts);
+    let finish!: (result: any) => void;
+    if (phase === "creating") h.createProcess.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    const paying = h.pay();
+    await vi.advanceTimersByTimeAsync(700);
+    if (phase !== "creating") await paying;
+    if (phase === "unknown outcome") h.events().onTimeout();
+    const original = h.attempt();
+    opts.prefillCoupon = "PERSONAL100";
+    h.render();
+    expect(h.render().coupon.props.value).toBe("");
+    expect(validateCoupon).not.toHaveBeenCalled();
+    expect(h.attempt()).toBe(original);
+    expect(original.couponCode).toBeUndefined();
+    expect(h.createProcess).toHaveBeenCalledOnce();
+    expect(h.createProcess.mock.calls[0][0].couponCode).toBeUndefined();
+    if (phase === "creating") {
+      finish({ authCode: "synthetic-auth", processToken: "synthetic-process", purchaseTrackingToken: "a".repeat(64) });
+      await vi.advanceTimersByTimeAsync(700); await paying;
+    }
+    expect(h.attempt().couponCode).toBeUndefined();
+  });
+});
+
+describe("personal-matchmaking wallet proof handoff (real component and helper, offline)", () => {
+  const exactReferences = {
+    trackingToken: "b".repeat(64),
+    processToken: "  Synthetic-Exact-Personal-Process  ",
+  };
+  const result = () => ({
+    authCode: "synthetic-personal-auth",
+    processToken: exactReferences.processToken,
+    purchaseTrackingToken: exactReferences.trackingToken,
+  });
+
+  it("captures the exact createProcess references before the first embedded draw, without claiming paid", async () => {
+    let ready!: () => void;
+    const applePay = vi.fn(() => new Promise<void>(resolve => { ready = resolve; }));
+    const h = walletHarness(true, true, true, { product: "personal_matchmaking", applePay });
+    h.createProcess.mockResolvedValue(result());
+    const paying = h.pay();
+    await vi.advanceTimersByTimeAsync(700);
+
+    expect(h.createProcess).toHaveBeenCalledWith(expect.objectContaining({ product: "personal_matchmaking" }));
+    expect(h.rememberPersonalMatchmakingCheckoutProof).toHaveBeenCalledOnce();
+    expect(h.rememberPersonalMatchmakingCheckoutProof).toHaveBeenCalledWith(exactReferences);
+    expect(h.rememberPersonalMatchmakingCheckoutProof.mock.results[0].value).toBe(true);
+    expect(h.proofHelpers.readPersonalMatchmakingCheckoutProof()).toEqual({
+      ...exactReferences, expectedProduct: "personal_matchmaking", storedAt: expect.any(Number),
+    });
+    expect(h.attempt()).toMatchObject({ processToken: exactReferences.processToken, purchaseTrackingToken: exactReferences.trackingToken });
+    expect(h.renderPaymentOptions).not.toHaveBeenCalled();
+    expect(h.location.assign).not.toHaveBeenCalled();
+    expect(h.success).not.toHaveBeenCalled();
+    expect(h.checkoutStatus).not.toHaveBeenCalled();
+    expect(safety.isCheckoutAttemptCompleted(ATTEMPT_ID, h.sessionStorage)).toBe(false);
+
+    h.renderPaymentOptions.mockImplementation(() => {
+      // The provider can redirect synchronously from its first draw.
+      expect(h.proofHelpers.readPersonalMatchmakingCheckoutProof()).toMatchObject(exactReferences);
+    });
+    ready();
+    await vi.advanceTimersByTimeAsync(400); await paying;
+    expect(h.renderPaymentOptions).toHaveBeenCalledOnce();
+    expect(h.renderPaymentOptions).toHaveBeenCalledWith("synthetic-personal-auth");
+    expect(h.rememberPersonalMatchmakingCheckoutProof.mock.invocationCallOrder[0])
+      .toBeLessThan(h.renderPaymentOptions.mock.invocationCallOrder[0]);
+    expect(h.success).not.toHaveBeenCalled();
+  });
+
+  it("persists exact proof before any hosted navigation and does not mistake the redirect for confirmation", async () => {
+    const h = walletHarness(true, true, true, { product: "personal_matchmaking" });
+    const url = "https://synthetic.example.test/personal-hosted-checkout";
+    h.createProcess.mockResolvedValue({ ...result(), url } as any);
+    h.location.assign.mockImplementation(() => {
+      expect(h.proofHelpers.readPersonalMatchmakingCheckoutProof()).toMatchObject(exactReferences);
+    });
+    const paying = h.pay();
+    await vi.advanceTimersByTimeAsync(700); await paying;
+    expect(h.rememberPersonalMatchmakingCheckoutProof).toHaveBeenCalledOnce();
+    expect(h.rememberPersonalMatchmakingCheckoutProof).toHaveBeenCalledWith(exactReferences);
+    expect(h.location.assign).toHaveBeenCalledOnce();
+    expect(h.location.assign).toHaveBeenCalledWith(url);
+    expect(h.rememberPersonalMatchmakingCheckoutProof.mock.invocationCallOrder[0])
+      .toBeLessThan(h.location.assign.mock.invocationCallOrder[0]);
+    expect(h.renderPaymentOptions).not.toHaveBeenCalled();
+    expect(h.success).not.toHaveBeenCalled();
+    expect(h.checkoutStatus).not.toHaveBeenCalled();
+    expect(safety.isCheckoutAttemptCompleted(ATTEMPT_ID, h.sessionStorage)).toBe(false);
+  });
+
+  it.each([
+    "database", "guide", "course", "coaching", "coaching_mas", "session",
+    "bundle_tubav", "bundle_new_year", "bundle_november", "match_boost", "plus", "live_october",
+  ] as const)("never calls or overwrites the personal proof handoff for %s", async product => {
+    const h = walletHarness(true, true, true, { product });
+    const existingProof = JSON.stringify({ ...exactReferences, expectedProduct: "personal_matchmaking", storedAt: Date.now() });
+    h.storage.set(h.proofHelpers.PERSONAL_MATCHMAKING_PROOF_KEY, existingProof);
+    if (product === "plus") h.createProcess.mockResolvedValue({ ...result(), url: "https://synthetic.example.test/hosted-plus" } as any);
+    const paying = h.pay();
+    await vi.advanceTimersByTimeAsync(700); await paying;
+    expect(h.createProcess).toHaveBeenCalledWith(expect.objectContaining({ product }));
+    expect(h.rememberPersonalMatchmakingCheckoutProof).not.toHaveBeenCalled();
+    expect(h.storage.get(h.proofHelpers.PERSONAL_MATCHMAKING_PROOF_KEY)).toBe(existingProof);
+    if (product === "plus") expect(h.location.assign).toHaveBeenCalledOnce();
+    else expect(h.renderPaymentOptions).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { purchaseTrackingToken: undefined }, { purchaseTrackingToken: "A".repeat(64) },
+    { purchaseTrackingToken: "b".repeat(63) }, { purchaseTrackingToken: {} },
+    { processToken: undefined }, { processToken: "" }, { processToken: "   " },
+    { processToken: {} }, { processToken: "x".repeat(256) },
+  ])("clears stale handoff and never manufactures confirmation for malformed references %j", async changed => {
+    const h = walletHarness(true, true, true, { product: "personal_matchmaking" });
+    // A previous valid checkout must not be reused when the current references fail.
+    h.proofHelpers.rememberPersonalMatchmakingCheckoutProof(exactReferences);
+    h.checkoutStatus.mockResolvedValue({ status: "invalid" });
+    h.createProcess.mockResolvedValue({ ...result(), ...changed } as any);
+    const paying = h.pay();
+    await vi.advanceTimersByTimeAsync(700); await paying;
+    expect(h.rememberPersonalMatchmakingCheckoutProof).toHaveBeenCalledOnce();
+    expect(h.rememberPersonalMatchmakingCheckoutProof.mock.results[0].value).toBe(false);
+    expect(h.proofHelpers.readPersonalMatchmakingCheckoutProof()).toBeUndefined();
+    expect(h.storage.has(h.proofHelpers.PERSONAL_MATCHMAKING_PROOF_KEY)).toBe(false);
+    // Flags are not payment proof, and cannot replace absent bearer references.
+    h.events().onSuccess({ status: 1, serverVerified: true, paid: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.success).not.toHaveBeenCalled();
+    expect(h.toast.success).not.toHaveBeenCalled();
+    expect(safety.isCheckoutAttemptCompleted(ATTEMPT_ID, h.sessionStorage)).toBe(false);
+    expect(h.location.assign).not.toHaveBeenCalled();
+    await h.pay();
+    expect(h.createProcess).toHaveBeenCalledOnce();
+  });
+
+  it("retains one exact handoff across a recoverable close and cached-process redraw", async () => {
+    const h = walletHarness(true, true, true, { product: "personal_matchmaking" });
+    h.createProcess.mockResolvedValue(result());
+    let paying = h.pay();
+    await vi.advanceTimersByTimeAsync(700); await paying;
+    const storedProof = h.storage.get(h.proofHelpers.PERSONAL_MATCHMAKING_PROOF_KEY);
+    h.events().onClose();
+    paying = h.pay();
+    await vi.advanceTimersByTimeAsync(700); await paying;
+    expect(h.createProcess).toHaveBeenCalledOnce();
+    expect(h.rememberPersonalMatchmakingCheckoutProof).toHaveBeenCalledOnce();
+    expect(h.renderPaymentOptions).toHaveBeenCalledTimes(2);
+    expect(h.storage.get(h.proofHelpers.PERSONAL_MATCHMAKING_PROOF_KEY)).toBe(storedProof);
+  });
+
+  it("imports only the dependency-free handoff library, never the receipt page", () => {
+    expect(walletSource).toContain('from "@/lib/personalMatchmakingCheckout"');
+    expect(walletSource).not.toContain("@/pages/ThankYouPersonalMatchmaking");
+    expect(proofHelperSource).not.toMatch(/^import\s/m);
   });
 });
 

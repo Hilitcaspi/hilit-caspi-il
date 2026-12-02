@@ -23,6 +23,7 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { gaBeginCheckout } from "@/lib/ga";
 import { trackInitiateCheckout } from "@/lib/metaPixel";
+import { rememberPersonalMatchmakingCheckoutProof } from "@/lib/personalMatchmakingCheckout";
 import { preloadApplePaySDKScript } from "@/lib/applePaySdk";
 import { track, trackCheckoutStage } from "@/lib/track";
 import { classifyCheckoutErrorReason, type CheckoutReason, type CheckoutStage } from "@shared/checkoutFunnel";
@@ -514,7 +515,19 @@ export default function GrowWallet({
     if (!identityTouchedRef.current.phone && prefillPhone !== undefined) setPhone(prefillPhone || "");
   }, [prefillName, prefillEmail, prefillPhone, customerInputFrozen]);
 
+  // The landing offer can arrive after mount, before an email is entered.
+  // Show the code only: the existing server validation below must still apply it.
   useEffect(() => {
+    if (product !== "personal_matchmaking" || checkoutAttemptRef.current ||
+        checkoutLockRef.current || customerInputFrozen) return;
+    const requestedCode = prefillCoupon?.trim().toUpperCase();
+    if (requestedCode) setCouponCode(requestedCode);
+  }, [prefillCoupon, product, customerInputFrozen]);
+
+  useEffect(() => {
+    // A late landing-offer click must not change an in-flight personal checkout.
+    if (product === "personal_matchmaking" && (checkoutAttemptRef.current ||
+        checkoutLockRef.current || customerInputFrozen)) return;
     const requestedCode = prefillCoupon?.trim().toUpperCase();
     const normalizedEmail = email.trim().toLowerCase();
     if (!requestedCode || !normalizedEmail) return;
@@ -1230,6 +1243,12 @@ export default function GrowWallet({
         attempt.purchaseTrackingToken = typeof result.purchaseTrackingToken === "string" && /^[a-f0-9]{64}$/.test(result.purchaseTrackingToken)
           ? result.purchaseTrackingToken : undefined;
         lastProcessTokenRef.current = attempt.processToken;
+        if (product === "personal_matchmaking") {
+          rememberPersonalMatchmakingCheckoutProof({
+            trackingToken: attempt.purchaseTrackingToken,
+            processToken: attempt.processToken,
+          });
+        }
 
         if (!isCurrentAttempt()) {
           // Closing during creation released the SDK, not the immutable proof.
@@ -1695,11 +1714,15 @@ export default function GrowWallet({
           <span>✓ חיוב חד־פעמי</span>
         ) : product === "live_october" ? (
           <span>✓ שובר אישי לאחר אישור התשלום</span>
+        ) : product === "personal_matchmaking" ? (
+          <span>תשלום חד־פעמי</span>
         ) : (
           <span>⚡ גישה מיידית</span>
         )}
         {product === "live_october" ? (
           <span>✓ קישור כניסה יישלח לקראת האירוע</span>
+        ) : product === "personal_matchmaking" ? (
+          <span>תיאום בתוך יום עסקים</span>
         ) : (
           product !== "match_boost" && <span>✓ תוכן מעשי וישים</span>
         )}

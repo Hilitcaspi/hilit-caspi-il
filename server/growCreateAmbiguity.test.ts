@@ -152,6 +152,36 @@ describe("Grow createPaymentProcess ambiguity safeguards", () => {
     expect(mocks.notifyPaymentFailure).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { product: "personal_matchmaking", diagnosticTest: false, successUrl: "https://hilitcaspi.com/thank-you/personal-matchmaking", sum: "2550" },
+    { product: "personal_matchmaking", diagnosticTest: true, successUrl: "https://hilitcaspi.com/?test_checkout=1", sum: "1" },
+    { product: "session", diagnosticTest: false, successUrl: "https://hilitcaspi.com/thank-you/session", sum: "500" },
+  ])("keeps the offline $product redirect product-specific (diagnostic: $diagnosticTest)", async ({ product, diagnosticTest, successUrl, sum }) => {
+    // Intercept every outbound request. No provider, DB, or delivery runs here.
+    const fetchMock = vi.fn().mockResolvedValue(reply(200, JSON.stringify({
+      status: 1,
+      data: { authCode: "auth-personal-redirect", processToken: "process-personal-redirect" },
+    })));
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    await expect(createPaymentProcess({
+      product, ...customer, diagnosticTest,
+      ...(diagnosticTest ? { sum: 1 } : {}),
+    })).resolves.toEqual({ authCode: "auth-personal-redirect", processToken: "process-personal-redirect" });
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][1]?.method).toBe("POST");
+    const body = new URLSearchParams(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body.get("successUrl")).toBe(successUrl);
+    expect(body.get("sum")).toBe(sum);
+    expect(body.get("paymentNum")).toBe("1");
+    expect(body.get("notifyUrl")).toBe("https://hilitcaspi.com/api/grow/webhook");
+    expect(body.get("cancelUrl")).toBe("https://hilitcaspi.com");
+    expect(new URL(body.get("successUrl")!).searchParams.has("email")).toBe(false);
+    expect(mocks.requirePlusDatabaseCheckout).not.toHaveBeenCalled();
+    expect(mocks.notifyPaymentFailure).not.toHaveBeenCalled();
+  });
+
   it("keeps Plus TEST1 on the normal one-time path without a duplicate POST", async () => {
     const fetchMock = vi.fn().mockResolvedValue(reply(200, JSON.stringify({
       status: 1,
