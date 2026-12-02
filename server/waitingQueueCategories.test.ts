@@ -37,6 +37,17 @@ describe("waiting category policy (actual API helper, synthetic data only)", () 
     expect(result.summary.vipWeekly).toBe(3);
   });
 
+  it("orders VIP profiles as coaching, special attention, then explicit VIP", () => {
+    const profiles = [
+      profile(1, 60, { isVipWeekly: true }),
+      profile(2, 1, { isNotBasic: true }),
+      profile(3, 30, { isCoachingClient: true }),
+      profile(4, 90, { isCoachingClient: true }),
+    ];
+    const result = selectWaitingQueueCategory(profiles, evidence(), { now, category: "vipWeekly" });
+    expect(result.items.map(p => p.id)).toEqual([4, 3, 2, 1]);
+  });
+
   it("neverDelivered includes new eligible profiles while overdue uses a strict 14-day cutoff", () => {
     const profiles = [profile(1, 1), profile(2, 14), profile(3, 14 + 1 / day)];
     expect(selectWaitingQueueCategory(profiles, evidence(), { category: "neverDelivered", now }).items.map(p => p.id)).toEqual([3, 2, 1]);

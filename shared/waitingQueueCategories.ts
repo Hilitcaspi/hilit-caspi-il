@@ -85,5 +85,13 @@ export function selectWaitingQueueCategory<T extends WaitingCategoryProfile>(
     if (flags[category]) selected.push(profile);
   }
   const sorted = sortWaitingProfilesByWaitingFrom(selected, evidence.lastAcceptedDeliveryBySingle, now, options.sortOrder);
+  if (category === "vipWeekly") {
+    const vipPriority = (profile: WaitingCategoryProfile) => {
+      if (profile.isCoachingClient === true) return 0;
+      if (profile.isNotBasic === true) return 1;
+      return 2;
+    };
+    sorted.sort((a, b) => vipPriority(a) - vipPriority(b));
+  }
   return { items: sorted.slice((page - 1) * limit, page * limit), total: sorted.length, page, limit, summary };
 }
