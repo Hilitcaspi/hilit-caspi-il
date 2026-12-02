@@ -36,12 +36,13 @@ describe("personal matchmaking brand and owner introduction", () => {
     expect(PERSONAL_MATCHMAKING_MEDIA.podcastImage).toContain("hilit-podcast_");
   });
   it("keeps verified article and social links secondary and opens a separate tab", () => {
-    expect(PERSONAL_MATCHMAKING_MEDIA.links).toHaveLength(3);
+    expect(PERSONAL_MATCHMAKING_MEDIA.links).toHaveLength(4);
     expect(PERSONAL_MATCHMAKING_MEDIA.links[0].label).toBe("לכתבה במגזין את");
     expect(PERSONAL_MATCHMAKING_MEDIA.links[0].href).toContain("atmag.co.il");
+    expect(PERSONAL_MATCHMAKING_MEDIA.links[1]).toEqual({ label: "לראיון בפותחים יום, ערוץ 13", href: "https://www.instagram.com/reel/Df4-8TasyeI/" });
     expect(page).toContain('target="_blank" rel="noopener noreferrer"');
     expect(page).not.toContain("לאישה");
-    expect(page).not.toContain("ערוץ 13");
+    expect(PERSONAL_MATCHMAKING_MEDIA.links[1].href).not.toContain("cnvx=");
   });
   it("keeps the same introduction available in crawlable initial HTML", () => {
     const seo = read("server/seoRoutes.ts");
