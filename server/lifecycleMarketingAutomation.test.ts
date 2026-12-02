@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { getSalesPromoCoupon } from "../client/src/lib/novemberPromoPolicy";
 import {
   CART_RECOVERY_COUPON,
   EMAIL_SEQUENCES,
@@ -85,13 +86,14 @@ describe("lifecycle marketing automation", () => {
   });
 
   it("prefills BACK10 on all supported recovery checkout pages", () => {
+    expect(getSalesPromoCoupon("?coupon=BACK10")).toBe("BACK10");
     for (const page of [
       "client/src/pages/GuideSales.tsx",
       "client/src/pages/CourseSales.tsx",
       "client/src/pages/CoachingSales.tsx",
       "client/src/pages/SingleSessionSales.tsx",
     ]) {
-      expect(read(page)).toContain("BACK10");
+      expect(read(page)).toMatch(/getSalesPromoCoupon\(query.toString\(\)\)|requestedCoupon === "BACK10"/);
       expect(read(page)).toContain("prefillCoupon");
     }
   });

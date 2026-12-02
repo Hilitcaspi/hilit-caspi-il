@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { transformSync } from "esbuild";
+import * as emailProductRecommendations from "./emailProductRecommendations";
 
 const source = readFileSync(resolve(process.cwd(), "server/emailTemplates.ts"), "utf8");
 const context = createContext({
@@ -10,6 +11,7 @@ const context = createContext({
   require: (name: string) => {
     if (name === "./emailImages") return { toEmailImageUrl: (url: string) => url };
     if (name === "./emailUnsubscribe") return { buildSignedUnsubscribeUrl: () => { throw new Error("No personalized email send allowed"); } };
+    if (name === "./emailProductRecommendations") return emailProductRecommendations;
     throw new Error(`Unmocked import forbidden: ${name}`);
   },
 });

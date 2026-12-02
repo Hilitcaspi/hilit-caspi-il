@@ -1,7 +1,7 @@
 /**
  * TermsSingleSession - תקנון פגישה אישית חד-פעמית
  * Route: /terms/single-session
- * Updated: June 2026 — Grow compliance: address, age limit, provider liability
+ * Updated: December 2026 - service scope clarified; existing cancellation policy unchanged
  */
 import { motion } from "framer-motion";
 import { Link } from "wouter";
@@ -31,14 +31,14 @@ export default function TermsSingleSession() {
       <div className="max-w-3xl mx-auto px-6 py-16">
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
           <h1 className="text-[#191265] font-black text-3xl mb-2">תקנון ומדיניות ביטול</h1>
-          <h2 className="text-[#727272] text-lg mb-8">פגישה אישית חד-פעמית עם הילית כספי | עודכן: יוני 2026</h2>
+          <h2 className="text-[#727272] text-lg mb-8">פגישה אישית חד-פעמית עם הילית כספי או צוות הליווי שלה | עודכן: 2 בדצמבר 2026</h2>
 
           <div className="bg-white rounded-3xl p-8 shadow-sm space-y-8 text-right">
 
             <section>
               <h2 className="text-[#191265] font-black text-lg mb-3">1. פרטי בית העסק</h2>
               <p className="text-[#727272] text-sm leading-relaxed">
-                <strong>שם בית העסק:</strong> הילית כספי — ייעוץ ואימון זוגי<br />
+                <strong>שם בית העסק:</strong> הילית כספי, ייעוץ ואימון זוגי<br />
                 <strong>כתובת:</strong> {BUSINESS_ADDRESS}<br />
                 <strong>דוא"ל:</strong> <a href={`mailto:${BUSINESS_EMAIL}`} className="text-[#1800ad] underline">{BUSINESS_EMAIL}</a><br />
                 <strong>טלפון:</strong> <a href={`tel:${BUSINESS_PHONE}`} className="text-[#1800ad] underline">{BUSINESS_PHONE}</a>
@@ -48,23 +48,25 @@ export default function TermsSingleSession() {
             <section>
               <h2 className="text-[#191265] font-black text-lg mb-3">2. כללי</h2>
               <p className="text-[#727272] text-sm leading-relaxed">
-                תקנון זה מסדיר את תנאי הרכישה, הביטול והשימוש בשירות הפגישה האישית החד-פעמית עם הילית כספי. הרכישה מהווה הסכמה לתנאים המפורטים להלן.
+                תקנון זה מסדיר את תנאי הרכישה, הביטול והשימוש בשירות הפגישה האישית החד-פעמית של הילית כספי. הפגישה מתקיימת עם הילית או עם צוות הליווי שלה. הרכישה מהווה הסכמה לתנאים המפורטים להלן.
               </p>
             </section>
 
             <section>
               <h2 className="text-[#191265] font-black text-lg mb-3">3. הגבלת גיל</h2>
               <p className="text-[#727272] text-sm leading-relaxed">
-                השירות מיועד לבני/בנות 18 ומעלה בלבד. ביצוע הרכישה מהווה הצהרה כי הרוכש/ת הינו/ה בגיר/ה בן/בת 18 שנה ומעלה.
+                השירות מיועד לגיל 18 ומעלה בלבד. ביצוע הרכישה מהווה הצהרה על גיל 18 ומעלה.
               </p>
             </section>
 
             <section>
               <h2 className="text-[#191265] font-black text-lg mb-3">4. תיאור השירות</h2>
               <ul className="text-[#727272] text-sm leading-relaxed space-y-2 list-disc list-inside">
-                <li>פגישה אישית חד-פעמית בת 60 דקות עם הילית כספי.</li>
-                <li>הפגישה מתקיימת בקליניקה ברמת השרון, בתל אביב, או בזום — לפי בחירת הלקוח/ה.</li>
-                <li>מחיר הפגישה: ₪500 (ניתן לקיזוז מחבילת ליווי מלאה בעתיד).</li>
+                <li>פגישת היכרות אישית חד-פעמית בת 60 דקות עם הילית כספי או עם צוות הליווי שלה. אין התחייבות שהפגישה תתקיים עם הילית עצמה.</li>
+                <li>הפגישה מתקיימת בקליניקה ברמת השרון, בתל אביב, או בזום, לפי בחירתך.</li>
+                <li>מחיר הפגישה הרגיל: ₪500. ההמשך לחבילת ליווי הוא בחירה בלבד, ללא התחייבות.</li>
+                <li>אם ממשיכים לליווי לאחר פגישה ששולמה במחיר הרגיל, ₪500 מתקזזים מהמחיר המלא של החבילה: תהליך "הבנה" כולל 8 פגישות ב-₪3,360 (₪420 לפגישה), והיתרה היא ₪2,860. תהליך "המסע" כולל 12 פגישות ב-₪4,800 (₪400 לפגישה), והיתרה היא ₪4,300.</li>
+                <li>הפגישה מיועדת למיפוי אישי ולבחינת כיוון להמשך, ואינה כוללת התחייבות להיכרויות. גם גישה למאגר אינה מבטיחה קבלת הצעות, מספר הצעות או תדירות, ואינה כוללת את ההתחייבות ל-5 הצעות במסלול "קליק אישי".</li>
                 <li>תיאום מועד הפגישה יתבצע בתוך יום עסקים לאחר השלמת התשלום.</li>
               </ul>
             </section>
@@ -108,7 +110,7 @@ export default function TermsSingleSession() {
             <section>
               <h2 className="text-[#191265] font-black text-lg mb-3">9. הגבלת אחריות</h2>
               <p className="text-[#727272] text-sm leading-relaxed">
-                הפגישה האישית מיועדת לתמיכה, העצמה ופיתוח אישי בתחום הזוגיות, ואינה מהווה טיפול פסיכולוגי, ייעוץ נפשי, או תחליף לטיפול מקצועי. התוצאות עשויות להשתנות בין אדם לאדם ואינן מובטחות.
+                הפגישה האישית מיועדת לתמיכה, העצמה ופיתוח אישי בתחום הזוגיות, ואינה מהווה טיפול פסיכולוגי, ייעוץ נפשי, או תחליף לטיפול מקצועי. התוצאות עשויות להשתנות בין אדם לאדם ואינן מובטחות. אין התחייבות למציאת זוגיות או לתוצאה בזמן קבוע.
               </p>
             </section>
 

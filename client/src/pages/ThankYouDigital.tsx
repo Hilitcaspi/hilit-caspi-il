@@ -132,15 +132,15 @@ export default function ThankYouDigital() {
               המדריך הוא חלק מהתמונה
             </p>
             <p className="text-white/80 text-sm leading-relaxed mb-4">
-              אני עובדת עם כלים שונים כדי להבין מי אתם ומה מתאים לכם. אם
-              תרגישו שיש משהו שעוצר אתכם בדרך לזוגיות, אשמח לשבת יחד, לעבוד
-              עם התוצרים שיצאו מהמדריך, ולהבין יחד מה הצעד הנכון.
+              בפגישת היכרות עם הילית או עם איש מקצוע מהצוות אפשר לעבוד עם
+              התובנות מהמדריך ולהבין מה הצעד הנכון עבורך. הפגישה נמשכת שעה
+              ועולה 500 ₪, שמתקזזים ממחיר חבילת ליווי אם ממשיכים.
             </p>
             <a
               href="/single-session"
               className="block w-full bg-[#ffe27c] text-[#191265] font-black text-base py-3 rounded-xl text-center hover:bg-white transition-all"
             >
-              לפגישת היכרות עם הילית
+              לפרטי פגישת ההיכרות
             </a>
           </div>
         </motion.div>

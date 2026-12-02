@@ -82,14 +82,14 @@ export default function CoachingSales() {
         <div className="max-w-5xl mx-auto grid md:grid-cols-2 gap-12 items-center">
           <motion.div initial={{ opacity: 0, x: 60 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.8 }} className="text-right order-2 md:order-1">
             <div className="inline-block bg-[#ffe27c]/20 border border-[#ffe27c]/40 text-[#ffe27c] text-sm font-medium px-4 py-2 rounded-full mb-5">
-              ליווי אישי 1:1 עם הילית כספי ✦
+              ליווי אישי 1:1 עם הילית כספי או צוות הליווי שלה
             </div>
             <h1 className="text-4xl md:text-5xl font-black text-white leading-tight mb-4">
               תוכנית מותאמת אישית<br />
               <span className="text-[#ffe27c]">לאהבה שמחפשים</span>
             </h1>
             <p className="text-white/75 text-lg leading-relaxed mb-6">
-              לא עוד לנחש למה זה לא עובד. בתהליך הזה נמפה יחד את הקוד האישי שלכם, נבין מה עוצר אתכם, ונבנה את הדרך המדויקת לזוגיות.
+              תהליך אישי להבנת דפוסים, לבניית כלים ולתרגול בתחום הזוגיות. הפגישות מתקיימות עם הילית או עם צוות הליווי שלה. זהו ליווי אישי, לא מסלול שמתחייב להיכרויות או למציאת זוגיות.
             </p>
             <div className="flex flex-wrap gap-2 mb-6">
               {["📍 קליניקה ברמת השרון", "📍 קליניקה בתל אביב", "💻 זום לבחירתכם"].map((loc) => (
@@ -142,7 +142,7 @@ export default function CoachingSales() {
             <motion.div variants={fadeUp} className="bg-[#191265]/8 border border-[#191265]/20 rounded-2xl p-6 text-right">
               <p className="text-[#191265] font-bold text-base mb-2">📌 איך מתחילים?</p>
               <p className="text-[#191265]/80 text-sm leading-relaxed">
-                כל תהליך מתחיל בפגישת היכרות בעלות של <strong>₪500</strong>. אם ממשיכים לתהליך, הסכום מתקזז מהמחיר המלא. בנוסף, שני התהליכים כוללים כניסה מלאה למאגר הרווקים הבלעדי ללא תשלום נוסף.
+                אפשר להתחיל בפגישת היכרות אישית בעלות של <strong>₪500</strong>, עם הילית או עם צוות הליווי שלה. ההמשך לליווי הוא בחירה בלבד, ללא התחייבות להמשך. אם ממשיכים לאחר פגישה ששולמה במחיר הרגיל, <strong>₪500 מתקזזים מהמחיר המלא של החבילה</strong>: היתרה היא ₪2,860 לתהליך "הבנה" או ₪4,300 לתהליך "המסע". שני התהליכים כוללים גישה למאגר ללא תשלום נוסף, אך לא התחייבות להצעות היכרות או לזוגיות.
               </p>
             </motion.div>
           </div>
@@ -155,7 +155,7 @@ export default function CoachingSales() {
           <div className="max-w-5xl mx-auto">
             <motion.p variants={fadeUp} className="text-[#1800ad] font-semibold text-sm uppercase tracking-widest text-center mb-3">בחרו את התהליך שלכם</motion.p>
             <motion.h2 variants={fadeUp} className="text-3xl font-black text-[#191265] text-center mb-3">
-              שני מסלולים. תוצאה אחת.
+              שני מסלולים לליווי אישי
             </motion.h2>
             <motion.p variants={fadeUp} className="text-[#727272] text-center mb-12 text-base">
               ההבדל הוא ברמת העומק, הפרקטיות, ומשך הליווי
@@ -169,7 +169,7 @@ export default function CoachingSales() {
                   <div className="inline-block bg-[#191265]/10 text-[#191265] text-xs font-bold px-3 py-1 rounded-full mb-3">8 פגישות · חודשיים</div>
                   <h3 className="text-2xl font-black text-[#191265] mb-3">תהליך "הבנה"</h3>
                   <p className="text-[#727272] text-sm leading-relaxed">
-                    תוכנית מותאמת אישית שמתחילה בשאלה הכי חשובה: מה עוצר אותך. לא מה אתה חושב שעוצר אותך, אלא מה באמת קורה שם. נבין יחד את הדפוסים שחוזרים, נגדיר מי באמת מתאים לך, ונבנה גישה חדשה לחלוטין לאיך נכנסים לקשר.
+                    תוכנית מותאמת אישית שמתחילה בשאלה: מה מעכב את הדרך לקשר. נבחן יחד את הדפוסים שחוזרים, נגדיר מה חשוב בהתאמה זוגית ונעבוד על גישה אחרת להיכרות ולקשר.
                   </p>
                 </div>
 
@@ -192,6 +192,7 @@ export default function CoachingSales() {
                     <span className="text-[#191265] font-black text-4xl">₪3,360</span>
                   </div>
                   <p className="text-[#727272] text-xs">₪420 לפגישה · אפשרות לתשלומים</p>
+                  <p className="text-[#727272] text-xs mt-2">המחיר המלא ל-8 פגישות. לאחר קיזוז פגישת היכרות ששולמה ב-₪500, היתרה לתשלום היא ₪2,860.</p>
                 </div>
 
                 <GrowWallet
@@ -239,6 +240,7 @@ export default function CoachingSales() {
                     <span className="text-[#ffe27c] font-black text-4xl">₪4,800</span>
                   </div>
                   <p className="text-white/50 text-xs">₪400 לפגישה · אפשרות לתשלומים</p>
+                  <p className="text-white/70 text-xs mt-2">המחיר המלא ל-12 פגישות. לאחר קיזוז פגישת היכרות ששולמה ב-₪500, היתרה לתשלום היא ₪4,300.</p>
                 </div>
 
                 <GrowWallet
@@ -286,9 +288,9 @@ export default function CoachingSales() {
                   <div className="inline-block bg-[#ffe27c] text-[#191265] text-xs font-black px-3 py-1 rounded-full mb-3">כלול בשני התהליכים</div>
                   <h3 className="text-2xl font-black text-white mb-3">גישה למאגר הרווקים הבלעדי</h3>
                   <p className="text-white/75 text-sm leading-relaxed mb-4">
-                    מאגר פעיל של חברים משלמים שעברו שאלונים ובדיקת פרופיל. לא אפליקציה ולא התאמה אקראית. המאגר נבנה על בסיס נתוני פרופיל, DNA זוגי ושאלון מדעי, וכל הצעה עוברת בדיקה לפני שליחה.
+                    הגישה למאגר כלולה במחיר שתי חבילות הליווי ותופעל לאחר הפגישה הראשונה ומילוי שאלון ה-DNA הזוגי, בהתאם לתנאי הליווי. בחינת התאמות מבוססת על המידע בפרופיל ובשאלון, ואין התחייבות לקבלת הצעות, למספרן או לתדירותן.
                     <br /><br />
-                    לאחר התשלום תקבלו הסבר מלא על הכניסה למאגר ואיך להפעיל את הגישה.
+                    הגישה למאגר אינה כוללת את ההתחייבות ל-5 הצעות במסלול "קליק אישי". חבילות הליווי אינן מבטיחות דייטים או זוגיות. לאחר התשלום יימסר הסבר על הפעלת הגישה.
                   </p>
                   <div className="flex items-center gap-3">
                     <span className="text-[#ffe27c] font-black text-xl">כלול במחיר התהליך, ללא תשלום נוסף</span>
@@ -344,6 +346,28 @@ export default function CoachingSales() {
                 </span>
               </Link>
             </motion.div>
+          </div>
+        </AnimatedSection>
+      </section>
+
+      <section className="py-16 px-6 bg-white">
+        <AnimatedSection>
+          <div className="max-w-3xl mx-auto">
+            <motion.h2 variants={fadeUp} className="text-3xl font-black text-[#191265] text-center mb-8">שאלות נפוצות על הליווי</motion.h2>
+            <div className="space-y-4">
+              {[
+                { q: "האם פגישת ההיכרות מחייבת להמשיך?", a: "לא. פגישת ההיכרות היא פגישה אישית חד-פעמית בעלות רגילה של ₪500. לאחריה אפשר לבחור אם להמשיך לליווי, ללא התחייבות." },
+                { q: "כמה עולה הליווי לאחר פגישת ההיכרות?", a: 'תהליך "הבנה" כולל 8 פגישות במחיר מלא של ₪3,360, שהם ₪420 לפגישה. תהליך "המסע" כולל 12 פגישות במחיר מלא של ₪4,800, שהם ₪400 לפגישה. לאחר קיזוז פגישת היכרות ששולמה ב-₪500, היתרה היא ₪2,860 או ₪4,300, בהתאמה.' },
+                { q: "האם כל הפגישות מתקיימות עם הילית?", a: "לא בהכרח. גם פגישת ההיכרות וגם פגישות הליווי יכולות להתקיים עם הילית או עם צוות הליווי שלה. אין התחייבות שכל הפגישות יתקיימו עם הילית עצמה." },
+                { q: "האם הגישה למאגר כוללת 5 הצעות?", a: 'לא. הגישה למאגר כלולה בשתי חבילות הליווי, אך אינה כוללת את ההתחייבות ל-5 הצעות של "קליק אישי". בליווי אין התחייבות לקבלת הצעות היכרות, למספרן או לתדירותן.' },
+                { q: "האם הליווי נמשך עד למציאת זוגיות?", a: "לא. הליווי כולל 8 או 12 פגישות, לפי החבילה שנבחרה. הוא נועד לעבודה אישית ולתרגול כלים ואינו מבטיח זוגיות או תוצאה בזמן קבוע." },
+              ].map(({ q, a }) => (
+                <motion.div key={q} variants={fadeUp} className="bg-[#f0eadc] rounded-2xl p-6 text-right">
+                  <h3 className="font-black text-[#191265] mb-2">{q}</h3>
+                  <p className="text-[#727272] text-sm leading-relaxed">{a}</p>
+                </motion.div>
+              ))}
+            </div>
           </div>
         </AnimatedSection>
       </section>

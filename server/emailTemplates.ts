@@ -5,6 +5,7 @@
  */
 
 import { toEmailImageUrl } from "./emailImages";
+import { COACHING_EMAIL_DETAILS, SESSION_EMAIL_DETAILS, personalMatchmakingEmailHtml, personalMatchmakingEmailText } from "./emailProductRecommendations";
 import { buildSignedUnsubscribeUrl } from "./emailUnsubscribe";
 
 export type EmailTemplate = {
@@ -13,7 +14,7 @@ export type EmailTemplate = {
   textBody: string;
 };
 
-const CALENDLY_15MIN = "https://hilitcaspi.com/single-session";
+const SESSION_PAGE = "https://hilitcaspi.com/single-session";
 
 // DNA profile descriptions for email personalization. Recipient-facing copy must be gendered as a unit.
 type DnaEmailProfile = {
@@ -109,12 +110,11 @@ function emailSignature(): string {
   <a href="${WHATSAPP_LINK}" style="color:#191265;">וואטסאפ</a></p>`;
 }
 
-// Urgency banner for database price increase - shown in all emails mentioning the database
-function urgencyBanner(): string {
-  return `<div style="background:linear-gradient(135deg,#7b0000 0%,#c0392b 100%); border-radius:12px; padding:16px 20px; margin:20px 0; text-align:center; border:2px solid #ff6b6b;">
-    <p style="color:#ffe27c; font-size:13px; font-weight:700; margin:0 0 6px; letter-spacing:1px;">⏳ התראת מחיר</p>
-    <p style="color:#fff; font-size:15px; font-weight:700; margin:0 0 6px;">ההטבה שלך: ₪299 במקום ₪499</p>
-    <p style="color:rgba(255,255,255,0.8); font-size:13px; margin:0;">הצטרפות עכשיו במחיר מועדף - לא יהיה מחיר כזה שוב</p>
+// Current database price only; seasonal campaigns keep their own historical copy.
+function databasePriceBanner(): string {
+  return `<div style="background:#f9f6f0;border-radius:12px;padding:16px 20px;margin:20px 0;text-align:center;">
+    <p style="color:#191265;font-size:15px;font-weight:700;margin:0;">הצטרפות למאגר: ₪299 בתשלום חד־פעמי, ללא דמי מנוי</p>
+    <p style="color:#555;font-size:13px;margin:6px 0 0;">המאגר אינו מבטיח מספר הצעות, תדירות קבועה או זוגיות.</p>
   </div>`;
 }
 
@@ -229,12 +229,12 @@ export const WOMEN_FIRST_STEP_EMAIL_2: EmailTemplate = {
       "שירה הגיעה אלי אחרי 4 שנים של דייטינג מתיש. בפגישה הראשונה הבנו יחד שהיא חוזרת על אותו דפוס בדיוק - רק עם שמות שונים. 3 חודשים אחרי שהבינה את הדפוס, היא פגשה את הבן זוג שלה."
     </div>
     <p>במדריך "לבחור נכון" אני מסבירה בדיוק איך לזהות את הדפוס שלך ולשנות אותו:</p>
-    <a href="${GUIDE_PURCHASE}" class="cta">לרכישת המדריך - ₪249 בלבד ←</a>
+    <a href="${GUIDE_PURCHASE}" class="cta">לרכישת המדריך - ₪149 בלבד ←</a>
     <p style="color:#727272; font-size:13px; text-align:center;"></p>
     <hr class="divider" />
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, שאלה אחת: "מה היה טוב בזוגיות האחרונה שלך?" כמעט אף אחת לא מזכירה גובה או מראה. זה המדע שקורא Miswanting. במדריך אני מסבירה איך לשנות את הדפוס.\n\nלרכישת המדריך ב-₪249: ${GUIDE_PURCHASE}\n\nבאהבה,\nהילית כספי\nמאמנת ומשדכת | Relationship Expert & Matchmaker`,
+  textBody: `{{firstName}}, שאלה אחת: "מה היה טוב בזוגיות האחרונה שלך?" כמעט אף אחת לא מזכירה גובה או מראה. זה המדע שקורא Miswanting. במדריך אני מסבירה איך לשנות את הדפוס.\n\nלרכישת המדריך ב-₪149: ${GUIDE_PURCHASE}\n\nבאהבה,\nהילית כספי\nמאמנת ומשדכת | Relationship Expert & Matchmaker`,
 };
 
 export const WOMEN_FIRST_STEP_EMAIL_3: EmailTemplate = {
@@ -249,23 +249,25 @@ export const WOMEN_FIRST_STEP_EMAIL_3: EmailTemplate = {
     ✦ מלכודת 3: השוואה חברתית, למה הסביבה שלך עיוורת אותך<br>
     ✦ מלכודת 4: נקודת ייחוס, למה את תמיד מרגישה שמגיע לך יותר<br>
     ✦ כלים פרקטיים לשבור כל דפוס ולבחור נכון</p>
-    <a href="${GUIDE_PURCHASE}" class="cta">♡ לרכישת המדריך - ₪249 בלבד ←</a>
+    <a href="${GUIDE_PURCHASE}" class="cta">♡ לרכישת המדריך - ₪149 בלבד ←</a>
     <div class="quote">
       "קראתי את המדריך בישיבה אחת. בכיתי פעמיים. הבנתי דברים שלא הבנתי אחרי שנים של טיפול." - נועה, 34
     </div>
     <p style="color:#727272; font-size:13px; text-align:center;"> · ערבות שביעות רצון מלאה</p>
-    ${urgencyBanner()}
+    ${databasePriceBanner()}
     <div style="background:#f0eadc; border-radius:12px; padding:20px; margin:20px 0; text-align:center;">
       <p style="font-weight:700; color:#191265; font-size:16px; margin:0 0 8px;">חבילת הליווי האישי - תהליך הבנה</p>
-      <p style="color:#444; font-size:14px; margin:0 0 12px;">8 פגישות ליווי אישי במחיר <strong>₪3,360</strong> (₪420 לפגישה), כולל כניסה למאגר הרווקים ללא תשלום נוסף</p>
+      <p style="color:#444; font-size:14px; margin:0 0 12px;">8 פגישות ליווי עם הילית או עם מלווה מהצוות במחיר <strong>₪3,360</strong> (₪420 לפגישה), כולל כניסה למאגר הרווקים ללא תשלום נוסף</p>
       <a href="${COACHING_PAGE}" style="background:#191265; color:#ffe27c; font-weight:700; padding:12px 24px; border-radius:8px; text-decoration:none; font-size:14px;">לפרטים על חבילת הליווי ←</a>
     </div>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${COACHING_EMAIL_DETAILS}</p>
+    ${personalMatchmakingEmailHtml("women_first_step_email_3")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, המדריך "לבחור נכון - המדריך המעשי לזוגיות" מחכה לך.\n\n₪249 בלבד, עם ערבות שביעות רצון מלאה.\n\nלרכישה: ${GUIDE_PURCHASE}\n\nחבילת ליווי 8 פגישות במחיר ₪3,360 (₪420 לפגישה), כולל מאגר רווקים ללא תשלום נוסף: ${COACHING_PAGE}\n\nבאהבה,
+  textBody: `{{firstName}}, המדריך "לבחור נכון - המדריך המעשי לזוגיות" מחכה לך.\n\n₪149 בלבד, עם ערבות שביעות רצון מלאה.\n\nלרכישה: ${GUIDE_PURCHASE}\n\nחבילת ליווי 8 פגישות במחיר ₪3,360 (₪420 לפגישה), כולל מאגר רווקים ללא תשלום נוסף: ${COACHING_PAGE}\n\nבאהבה,
 הילית כספי
-מאמנת ומשדכת | Relationship Expert & Matchmaker`,
+מאמנת ומשדכת | Relationship Expert & Matchmaker\n\n${COACHING_EMAIL_DETAILS}\n\n${personalMatchmakingEmailText("women_first_step_email_3")}`,
 };
 
 // ─── JOURNEY 1: Men - הצעד הראשון ───────────────────────────────────────────
@@ -321,12 +323,12 @@ export const MEN_FIRST_STEP_EMAIL_2: EmailTemplate = {
       "דניאל הגיע אלי אחרי 3 שנים של דייטינג. עשה הכל 'נכון' - ארוחות יפות, מתנות, מסרים מושלמים. אבל הוא לא הראה מי הוא באמת. 4 חודשים אחרי שעבדנו יחד - הוא בזוגיות."
     </div>
     <p>במדריך "לבחור נכון" אני מסבירה בדיוק איך לזהות את הדפוס ולשנות אותו:</p>
-    <a href="${GUIDE_PURCHASE}" class="cta">לרכישת המדריך - ₪249 בלבד ←</a>
+    <a href="${GUIDE_PURCHASE}" class="cta">לרכישת המדריך - ₪149 בלבד ←</a>
     <p style="color:#727272; font-size:13px; text-align:center;"></p>
     <hr class="divider" />
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, שאלה אחת: "מה היה טוב בזוגיות האחרונה שלך?" כמעט אף אחד לא מזכיר גובה או מראה. זה המדע שקורא Miswanting. במדריך אני מסבירה איך לשנות את הדפוס.\n\nלרכישת המדריך ב-₪249: ${GUIDE_PURCHASE}\n\nבאהבה,\nהילית כספי\nמאמנת ומשדכת | Relationship Expert & Matchmaker`,
+  textBody: `{{firstName}}, שאלה אחת: "מה היה טוב בזוגיות האחרונה שלך?" כמעט אף אחד לא מזכיר גובה או מראה. זה המדע שקורא Miswanting. במדריך אני מסבירה איך לשנות את הדפוס.\n\nלרכישת המדריך ב-₪149: ${GUIDE_PURCHASE}\n\nבאהבה,\nהילית כספי\nמאמנת ומשדכת | Relationship Expert & Matchmaker`,
 };
 
 export const MEN_FIRST_STEP_EMAIL_3: EmailTemplate = {
@@ -339,15 +341,16 @@ export const MEN_FIRST_STEP_EMAIL_3: EmailTemplate = {
     ✦ הסתגלות הדוניסטית: למה גם האשה המושלמת מתחילה להרגיש רגיל<br>
     ✦ השוואה חברתית: למה הסביבה שלך מעוורת אותך<br>
     ✦ כלים פרקטיים לשבור כל דפוס ולבחור נכון</p>
-    <a href="${GUIDE_PURCHASE}" class="cta">לרכישת המדריך - ₪249 ←</a>
+    <a href="${GUIDE_PURCHASE}" class="cta">לרכישת המדריך - ₪149 ←</a>
     <div class="quote">
       "קראתי את המדריך ויישמתי את הסוד השלישי בדייט הבא שלי. היא שלחה לי הודעה למחרת. אנחנו ביחד כבר 8 חודשים." - אורי, 36
     </div>
     <p style="color:#727272; font-size:13px; text-align:center;">ערבות שביעות רצון מלאה</p>
     <hr class="divider" />
+    ${personalMatchmakingEmailHtml("men_first_step_email_3")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, המדריך "לבחור נכון" מחכה לך.\n\n₪249, ערבות שביעות רצון.\n\nלרכישה: ${GUIDE_PURCHASE}\n\nבאהבה,\nהילית כספי\nמאמנת ומשדכת | Relationship Expert & Matchmaker`,
+  textBody: `{{firstName}}, המדריך "לבחור נכון" מחכה לך.\n\n₪149, ערבות שביעות רצון.\n\nלרכישה: ${GUIDE_PURCHASE}\n\nבאהבה,\nהילית כספי\nמאמנת ומשדכת | Relationship Expert & Matchmaker\n\n${personalMatchmakingEmailText("men_first_step_email_3")}`,
 };
 
 // ─── JOURNEY 2: Women - מדריך (אחרי רכישה) ──────────────────────────────────
@@ -361,15 +364,16 @@ export const WOMEN_GUIDE_PURCHASE_EMAIL_1: EmailTemplate = {
     <a href="{{guideLink}}" class="cta">♡ לקריאת המדריך ←</a>
     <p>טיפ אחד לפני שמתחילים: קראי אותו בשקט, בלי הסחות דעת. יש שם דברים שיגרמו לך לעצור ולחשוב.</p>
     <hr class="divider" />
-    <p>ואם תרצי להעמיק - אני כאן. שיחת היכרות של 15 דקות, חינם לגמרי:</p>
-    <a href="${CALENDLY_15MIN}" class="secondary-cta">♡ קביעת שיחת היכרות (15 דקות, חינם)</a>
-    <p style="color:#727272; font-size:13px; text-align:center;">ללא עלות, ללא התחייבות.</p>
+    <p>ואם תרצי להעמיק - אני כאן. פגישה אישית של 60 דקות בתשלום ₪500:</p>
+    <a href="${SESSION_PAGE}" class="secondary-cta">♡ קביעת פגישה אישית (60 דקות, ₪500)</a>
+    <p style="color:#727272; font-size:13px; text-align:center;">פגישה בתשלום, ללא חובה להמשיך לליווי.</p>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, ברוכה הבאה!\n\nהמדריך שלך מוכן: {{guideLink}}\n\nאם תרצי שיחת היכרות חינמית: ${CALENDLY_15MIN}\n\nבאהבה,
+  textBody: `{{firstName}}, ברוכה הבאה!\n\nהמדריך שלך מוכן: {{guideLink}}\n\nאם תרצי פגישה אישית בתשלום ₪500: ${SESSION_PAGE}\n\nבאהבה,
 הילית כספי
-מאמנת ומשדכת | Relationship Expert & Matchmaker`,
+מאמנת ומשדכת | Relationship Expert & Matchmaker\n\n${SESSION_EMAIL_DETAILS}`,
 };
 
 export const WOMEN_GUIDE_PURCHASE_EMAIL_REMINDER: EmailTemplate = {
@@ -401,14 +405,15 @@ export const WOMEN_GUIDE_PURCHASE_EMAIL_2: EmailTemplate = {
       "קראתי את הסוד הרביעי ופתאום הבנתי למה כל הגברים הטובים 'נעלמו' אחרי כמה פגישות. זה היה כמו מראה."
     </div>
     <p>אם יש לך שאלה, תובנה, או סתם רצית לשתף - אני כאן. פשוט כתבי לי בוואטסאפ.</p>
-    <p>ואם את מרגישה שאת רוצה ליווי אישי - הצעד הבא הוא שיחת היכרות קצרה:</p>
-    <a href="${CALENDLY_15MIN}" class="cta">♡ קביעת שיחת היכרות (15 דקות, חינם) ←</a>
+    <p>ואם את מרגישה שאת רוצה ליווי אישי - הצעד הבא הוא פגישה אישית של 60 דקות:</p>
+    <a href="${SESSION_PAGE}" class="cta">♡ קביעת פגישה אישית (60 דקות, ₪500) ←</a>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, עברו יומיים - מה הרגשת?\n\nאם את רוצה ליווי אישי, קבעי שיחה: ${CALENDLY_15MIN}\n\nבאהבה,
+  textBody: `{{firstName}}, עברו יומיים - מה הרגשת?\n\nאם את רוצה ליווי אישי, קבעי שיחה: ${SESSION_PAGE}\n\nבאהבה,
 הילית כספי
-מאמנת ומשדכת | Relationship Expert & Matchmaker`,
+מאמנת ומשדכת | Relationship Expert & Matchmaker\n\n${SESSION_EMAIL_DETAILS}`,
 };
 
 export const WOMEN_GUIDE_PURCHASE_EMAIL_3: EmailTemplate = {
@@ -420,11 +425,13 @@ export const WOMEN_GUIDE_PURCHASE_EMAIL_3: EmailTemplate = {
     <a href="${COURSE_PAGE}&utm_campaign=product_ladder_guide_to_course" class="cta">לפרטי הקורס הדיגיטלי ←</a>
     <p style="color:#727272; font-size:13px; text-align:center;">מוצר דיגיטלי, בקצב שלך, עם דרך ברורה ליישום</p>
     <hr class="divider" />
+    <p>מחיר הקורס הדיגיטלי: ₪249.</p>
+    ${personalMatchmakingEmailHtml("women_guide_purchase_email_3")}
     ${emailSignature()}
   `),
   textBody: `{{firstName}}, הצעד הבא אחרי המדריך הוא הקורס הדיגיטלי.\n\nלפרטים: ${COURSE_PAGE}&utm_campaign=product_ladder_guide_to_course\n\nבאהבה,
 הילית כספי
-מאמנת ומשדכת | Relationship Expert & Matchmaker`,
+מאמנת ומשדכת | Relationship Expert & Matchmaker\n\nמחיר הקורס הדיגיטלי: ₪249.\n\n${personalMatchmakingEmailText("women_guide_purchase_email_3")}`,
 };
 
 // ─── JOURNEY 2: Men - מדריך (אחרי רכישה) ────────────────────────────────────
@@ -438,11 +445,12 @@ export const MEN_GUIDE_PURCHASE_EMAIL_1: EmailTemplate = {
     <a href="{{guideLink}}" class="cta">לקריאת המדריך ←</a>
     <p>טיפ: קרא את הסוד השלישי פעמיים. זה הסוד שהכי משנה תוצאות בשטח.</p>
     <hr class="divider" />
-    <p>ואם תרצה שיחה קצרה על הסיטואציה שלך - אני זמינה:</p>
-    <a href="${CALENDLY_15MIN}" class="secondary-cta">קביעת שיחת היכרות (15 דקות, חינם)</a>
+    <p>ואם תרצה פגישה אישית של 60 דקות בתשלום — אפשר לקרוא את הפרטים:</p>
+    <a href="${SESSION_PAGE}" class="secondary-cta">קביעת פגישה אישית (60 דקות, ₪500)</a>
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, המדריך שלך מוכן: {{guideLink}}\n\nשיחת היכרות חינמית: ${CALENDLY_15MIN}\n\nהילית`,
+  textBody: `{{firstName}}, המדריך שלך מוכן: {{guideLink}}\n\nפגישה אישית בתשלום ₪500: ${SESSION_PAGE}\n\nהילית\n\n${SESSION_EMAIL_DETAILS}`,
 };
 
 export const MEN_GUIDE_PURCHASE_EMAIL_REMINDER: EmailTemplate = {
@@ -473,11 +481,12 @@ export const MEN_GUIDE_PURCHASE_EMAIL_2: EmailTemplate = {
       "יישמתי את הסוד השלישי בדייט הבא שלי. היא שלחה לי הודעה למחרת. אנחנו ביחד כבר 8 חודשים." - אורי, 36
     </div>
     <p>אם יש לך שאלה - כתוב לי בוואטסאפ. אני קוראת ועונה אישית.</p>
-    <p>ואם אתה מרגיש שאתה רוצה ליווי אישי - שיחה קצרה של 15 דקות יכולה לתת לך מפת דרכים:</p>
-    <a href="${CALENDLY_15MIN}" class="cta">קביעת שיחת היכרות (15 דקות, חינם) ←</a>
+    <p>ואם אתה מרגיש שאתה רוצה ליווי אישי - פגישה אישית של 60 דקות יכולה לעזור לך לחשוב על הצעד הבא:</p>
+    <a href="${SESSION_PAGE}" class="cta">קביעת פגישה אישית (60 דקות, ₪500) ←</a>
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, יישמת משהו מהמדריך?\n\nשיחת היכרות: ${CALENDLY_15MIN}\n\nהילית`,
+  textBody: `{{firstName}}, יישמת משהו מהמדריך?\n\nשיחת היכרות: ${SESSION_PAGE}\n\nהילית\n\n${SESSION_EMAIL_DETAILS}`,
 };
 
 export const MEN_GUIDE_PURCHASE_EMAIL_3: EmailTemplate = {
@@ -487,9 +496,11 @@ export const MEN_GUIDE_PURCHASE_EMAIL_3: EmailTemplate = {
     <p>המדריך נותן את המפה. הקורס הדיגיטלי נותן תהליך מלא שאפשר לעבור בקצב שלך, ליישם ולחזור לכל שלב.</p>
     <p>זה הצעד הבא המתאים למי שרוצה לעבוד לעומק לפני מעבר לליווי אישי.</p>
     <a href="${COURSE_PAGE}&utm_campaign=product_ladder_guide_to_course" class="cta">לפרטי הקורס הדיגיטלי ←</a>
+    <p>מחיר הקורס הדיגיטלי: ₪249.</p>
+    ${personalMatchmakingEmailHtml("men_guide_purchase_email_3")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, הצעד הבא אחרי המדריך הוא הקורס הדיגיטלי.\n\nלפרטים: ${COURSE_PAGE}&utm_campaign=product_ladder_guide_to_course\n\nהילית`,
+  textBody: `{{firstName}}, הצעד הבא אחרי המדריך הוא הקורס הדיגיטלי.\n\nלפרטים: ${COURSE_PAGE}&utm_campaign=product_ladder_guide_to_course\n\nהילית\n\nמחיר הקורס הדיגיטלי: ₪249.\n\n${personalMatchmakingEmailText("men_guide_purchase_email_3")}`,
 };
 
 // ─── JOURNEY 3: Women - מאגר (אחרי הצטרפות) ─────────────────────────────────
@@ -543,20 +554,22 @@ export const WOMEN_MATCHMAKING_EMAIL_2: EmailTemplate = {
 };
 
 export const WOMEN_MATCHMAKING_EMAIL_3: EmailTemplate = {
-  subject: "רוצה להגדיל את הסיכויים שלך?",
+  subject: "רוצה לעבוד על דפוסים ובחירות בדייטינג?",
   htmlBody: baseTemplate(`
-    <h2>{{firstName}}, יש דרך להאיץ את התהליך</h2>
+    <h2>{{firstName}}, אפשר לעבוד על הכלים האישיים שלך</h2>
     <p>אחרי שבועיים במאגר, אני רוצה להציע לך משהו.</p>
-    <p>האנשים שמוצאים התאמה הכי מהר הם אלו שמגיעים עם הבנה עמוקה של עצמם - מה הם מחפשים, מה הדפוסים שלהם, ואיך להציג את עצמם בצורה שמושכת את הצד הנכון.</p>
-    <p>זה בדיוק מה שהליווי האישי שלי עושה. ואם את רוצה לדעת אם זה מתאים לך - שיחה קצרה של 15 דקות תספיק:</p>
-    <a href="${CALENDLY_15MIN}" class="cta">♡ קביעת שיחת היכרות (15 דקות, חינם) ←</a>
-    <p style="color:#727272; font-size:13px; text-align:center;">ללא עלות, ללא התחייבות.</p>
+    <p>בפגישה או בליווי אפשר לעבוד על הבנה עצמית, דפוסים ותקשורת. זה אינו מסלול שידוכים ואינו מבטיח התאמה או זוגיות.</p>
+    <p>זה בדיוק מה שהליווי האישי שלי עושה. ואם את רוצה לדעת אם זה מתאים לך - אפשר לקרוא את פרטי הפגישה האישית בתשלום:</p>
+    <a href="${SESSION_PAGE}" class="cta">♡ קביעת פגישה אישית (60 דקות, ₪500) ←</a>
+    <p style="color:#727272; font-size:13px; text-align:center;">פגישה בתשלום, ללא חובה להמשיך לליווי.</p>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
+    ${personalMatchmakingEmailHtml("women_matchmaking_email_3")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, רוצה להאיץ את התהליך?\n\nשיחת היכרות חינמית: ${CALENDLY_15MIN}\n\nבאהבה,
+  textBody: `{{firstName}}, רוצה תמיכה אישית מעבר למאגר?\n\nפגישה אישית בתשלום ₪500: ${SESSION_PAGE}\n\nבאהבה,
 הילית כספי
-מאמנת ומשדכת | Relationship Expert & Matchmaker`,
+מאמנת ומשדכת | Relationship Expert & Matchmaker\n\n${SESSION_EMAIL_DETAILS}\n\n${personalMatchmakingEmailText("women_matchmaking_email_3")}`,
 };
 
 // ─── JOURNEY 3: Men - מאגר (אחרי הצטרפות) ───────────────────────────────────
@@ -600,16 +613,18 @@ export const MEN_MATCHMAKING_EMAIL_2: EmailTemplate = {
 };
 
 export const MEN_MATCHMAKING_EMAIL_3: EmailTemplate = {
-  subject: "רוצה להאיץ את התהליך?",
+  subject: "רוצה תמיכה אישית מעבר למאגר?",
   htmlBody: baseTemplate(`
-    <h2>{{firstName}}, יש דרך להגדיל את הסיכויים</h2>
-    <p>אחרי שבועיים במאגר - הגברים שמוצאים התאמה הכי מהר הם אלו שמגיעים עם הבנה ברורה של מה הם מחפשים.</p>
-    <p>שיחה קצרה של 15 דקות יכולה לתת לך את הכלים האלה:</p>
-    <a href="${CALENDLY_15MIN}" class="cta">קביעת שיחת היכרות (15 דקות, חינם) ←</a>
-    <p style="color:#727272; font-size:13px; text-align:center;">ללא עלות, ללא התחייבות.</p>
+    <h2>{{firstName}}, אפשר לעבוד על הכלים האישיים שלך</h2>
+    <p>אחרי שבועיים במאגר, אפשר לבדוק גם עבודה על הבנה עצמית, דפוסים ותקשורת. זו עבודה אישית, ללא הבטחה להתאמה או לזוגיות.</p>
+    <p>בפגישה אישית של 60 דקות אפשר לעבוד על הכלים האלה:</p>
+    <a href="${SESSION_PAGE}" class="cta">קביעת פגישה אישית (60 דקות, ₪500) ←</a>
+    <p style="color:#727272; font-size:13px; text-align:center;">פגישה בתשלום, ללא חובה להמשיך לליווי.</p>
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
+    ${personalMatchmakingEmailHtml("men_matchmaking_email_3")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, שיחת היכרות חינמית: ${CALENDLY_15MIN}\n\nהילית`,
+  textBody: `{{firstName}}, פגישה אישית בתשלום ₪500: ${SESSION_PAGE}\n\nהילית\n\n${SESSION_EMAIL_DETAILS}\n\n${personalMatchmakingEmailText("men_matchmaking_email_3")}`,
 };
 
 // ─── JOURNEY 4: Women - טרנספורמציה (אחרי שיחת היכרות) ─────────────────────
@@ -619,20 +634,21 @@ export const WOMEN_TRANSFORMATION_EMAIL_1: EmailTemplate = {
   htmlBody: baseTemplate(`
     <h2>{{firstName}}, שמחתי לדבר איתך</h2>
     <p>תודה על הפתיחות ועל הכנות בשיחה שלנו. זה לא קל לשתף - ואני מעריכה את זה מאוד.</p>
-    <p>כפי שדיברנו - הליווי האישי שלי הוא 8 פגישות שבהן נעבוד יחד על:</p>
+    <p>כפי שדיברנו - בתהליך הבנה יש 8 פגישות עם הילית או עם מלווה מהצוות, לפי ההצעה והתיאום, לעבודה על:</p>
     <p>✦ ה-DNA הזוגי שלך לעומק<br>
     ✦ הדפוסים שחוזרים ושוברים אותם<br>
-    ✦ בניית פרופיל שמושך את הגבר הנכון<br>
-    ✦ ליווי עד שאת בזוגיות שמגיעה לך</p>
+    ✦ דיוק הפרופיל והאופן שבו את מציגה את עצמך<br>
+    ✦ תרגול כלים לבחירה, תקשורת והתנהלות בדייטים</p>
     <p><strong>₪3,360</strong> (₪420 לפגישה, אפשרות לתשלומים) · כניסה למאגר ללא תשלום נוסף</p>
     <a href="${COACHING_PAGE}" class="cta">♡ אני רוצה להתחיל ←</a>
     <p>יש שאלות? כתבי לי בוואטסאפ - אני כאן:</p>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${COACHING_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
   textBody: `{{firstName}}, שמחתי לדבר איתך!\n\nלפרטים על הליווי האישי: ${COACHING_PAGE}\n\nבאהבה,
 הילית כספי
-מאמנת ומשדכת | Relationship Expert & Matchmaker`,
+מאמנת ומשדכת | Relationship Expert & Matchmaker\n\n${COACHING_EMAIL_DETAILS}`,
 };
 
 export const WOMEN_TRANSFORMATION_EMAIL_2: EmailTemplate = {
@@ -662,14 +678,15 @@ export const WOMEN_TRANSFORMATION_EMAIL_3: EmailTemplate = {
     <p>אבל לפני שאסגור את ההצעה - אני רוצה שתדעי:</p>
     <p>האנשים שמגיעים לליווי שלי מגיעים בדרך כלל אחרי שניסו הכל. אחרי שנים של דייטינג, אחרי ספרים ופודקאסטים ועצות מחברים. ואז הם מבינים שצריך מישהי שתלווה אותם אישית.</p>
     <p>אם את מרגישה שזה הזמן - קבעי שיחה נוספת:</p>
-    <a href="${CALENDLY_15MIN}" class="cta">♡ קביעת שיחה נוספת ←</a>
+    <a href="${SESSION_PAGE}" class="cta">♡ קביעת שיחה נוספת ←</a>
     <p>ואם לא - אני מאחלת לך את כל הטוב. הדרך שלך לאהבה קיימת - גם בלי הליווי שלי.</p>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, מייל אחרון.\n\nאם את רוצה לקבוע שיחה נוספת: ${CALENDLY_15MIN}\n\nבאהבה,
+  textBody: `{{firstName}}, מייל אחרון.\n\nאם את רוצה לקבוע שיחה נוספת: ${SESSION_PAGE}\n\nבאהבה,
 הילית כספי
-מאמנת ומשדכת | Relationship Expert & Matchmaker`,
+מאמנת ומשדכת | Relationship Expert & Matchmaker\n\n${SESSION_EMAIL_DETAILS}`,
 };
 
 // ─── JOURNEY 4: Men - טרנספורמציה (אחרי שיחת היכרות) ───────────────────────
@@ -678,17 +695,18 @@ export const MEN_TRANSFORMATION_EMAIL_1: EmailTemplate = {
   subject: "אחרי השיחה שלנו - הנה הצעד הבא",
   htmlBody: baseTemplate(`
     <h2>{{firstName}}, שמחתי לדבר איתך</h2>
-    <p>תודה על הפתיחות. כפי שדיברנו - הליווי האישי שלי הוא 8 פגישות שבהן נעבוד על:</p>
+    <p>תודה על הפתיחות. כפי שדיברנו - בתהליך הבנה יש 8 פגישות עם הילית או עם מלווה מהצוות, לפי ההצעה והתיאום, לעבודה על:</p>
     <p>✦ ה-DNA הזוגי שלך לעומק<br>
     ✦ מה עוצר אותך ואיך לשנות את זה<br>
-    ✦ כלים פרקטיים שמשנים תוצאות בשטח<br>
-    ✦ ליווי עד שאתה בזוגיות שמגיעה לך</p>
+    ✦ תרגול כלים פרקטיים לבחירה ולתקשורת<br>
+    ✦ תרגול כלים לבחירה, תקשורת והתנהלות בדייטים</p>
     <p><strong>₪3,360</strong> (₪420 לפגישה, אפשרות לתשלומים) · כניסה למאגר ללא תשלום נוסף</p>
     <a href="${COACHING_PAGE}" class="cta">אני רוצה להתחיל ←</a>
     <p>שאלות? <a href="https://wa.me/972552442334" class="secondary-cta">כתוב לי בוואטסאפ ←</a></p>
+    <p style="font-size:14px;color:#555;">${COACHING_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, שמחתי לדבר איתך!\n\nלפרטים על הליווי: ${COACHING_PAGE}\n\nהילית`,
+  textBody: `{{firstName}}, שמחתי לדבר איתך!\n\nלפרטים על הליווי: ${COACHING_PAGE}\n\nהילית\n\n${COACHING_EMAIL_DETAILS}`,
 };
 
 export const MEN_TRANSFORMATION_EMAIL_2: EmailTemplate = {
@@ -713,11 +731,12 @@ export const MEN_TRANSFORMATION_EMAIL_3: EmailTemplate = {
     <p>זה המייל האחרון על הנושא הזה.</p>
     <p>הגברים שמגיעים לליווי שלי מגיעים בדרך כלל אחרי שניסו הכל. ואז הם מבינים שצריך מישהי שתלווה אותם אישית - מישהי שמבינה גם את הצד הנשי.</p>
     <p>אם אתה מרגיש שזה הזמן:</p>
-    <a href="${CALENDLY_15MIN}" class="cta">קביעת שיחה נוספת ←</a>
+    <a href="${SESSION_PAGE}" class="cta">קביעת שיחה נוספת ←</a>
     <p>ואם לא - מאחלת לך את כל הטוב.</p>
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, מייל אחרון.\n\nשיחה נוספת: ${CALENDLY_15MIN}\n\nהילית`,
+  textBody: `{{firstName}}, מייל אחרון.\n\nשיחה נוספת: ${SESSION_PAGE}\n\nהילית\n\n${SESSION_EMAIL_DETAILS}`,
 };
 
 // ─── JOURNEY 5: נטישת עגלה - מדריך ─────────────────────────────────────────
@@ -801,9 +820,9 @@ export const ABANDONED_DATABASE_EMAIL_1: EmailTemplate = {
       <p style="font-size:28px; font-weight:900; color:#191265; letter-spacing:4px; margin:0 0 8px;">BACK10</p>
       <p style="font-size:13px; color:#727272; margin:0;">10% הנחה - נוצר במיוחד להשלמת התשלום</p>
     </div>
-    ${urgencyBanner()}
+    ${databasePriceBanner()}
     <a href="${GROW_DATABASE}" class="cta">♡ הצטרפות למאגר עם ההנחה ←</a>
-    <p style="color:#727272; font-size:13px; text-align:center;">₪269 במקום ₪299 · כניסה מיידית</p>
+    <p style="color:#727272; font-size:13px; text-align:center;">מחיר המאגר: ₪299 לפני הנחה · BACK10 מעניק 10% הנחה בקופה</p>
     <hr class="divider" />
     ${emailSignature()}
   `),
@@ -822,7 +841,7 @@ export const ABANDONED_DATABASE_EMAIL_2: EmailTemplate = {
       <p style="font-size:28px; font-weight:900; color:#191265; letter-spacing:4px; margin:0 0 8px;">BACK10</p>
       <p style="font-size:13px; color:#e53e3e; margin:0;">מחכה לך גם היום</p>
     </div>
-    ${urgencyBanner()}
+    ${databasePriceBanner()}
     <a href="${GROW_DATABASE}" class="cta">♡ להצטרפות למאגר ←</a>
     <hr class="divider" />
     ${emailSignature()}
@@ -837,7 +856,7 @@ export const ABANDONED_DATABASE_EMAIL_3: EmailTemplate = {
     <p>זו התזכורת האחרונה שלי בנושא הזה.</p>
     <p>שאלות? אני כאן:</p>
     <a href="${WHATSAPP_LINK}" class="secondary-cta">שלחו לי וואטסאפ ←</a>
-    ${urgencyBanner()}
+    ${databasePriceBanner()}
     <a href="${GROW_DATABASE}" class="cta">להצטרפות עם קוד BACK10 ←</a>   <hr class="divider" />
     ${emailSignature()}
   `),
@@ -851,7 +870,7 @@ export const ABANDONED_COURSE_EMAIL_1: EmailTemplate = {
   htmlBody: baseTemplate(`
     <h2>{{firstName}}, עמדת לעשות משהו גדול</h2>
     <p>ביקרת בדף הקורס שלי - ועצרת. אני מבינה.</p>
-    <p>הקורס הזה הוא לא עוד תוכן שמצטבר בלי לפתוח. זה תהליך מובנה שמלווה אותך צעד אחר צעד - מהבנת הדפוסים שלך ועד לפגישה עם האדם הנכון.</p>
+    <p>הקורס הזה הוא לא עוד תוכן שמצטבר בלי לפתוח. זה תהליך מובנה שמלווה אותך צעד אחר צעד - להבנת הדפוסים שלך ולתרגול בחירה ותקשורת בקשרים.</p>
     <div class="quote">
       "עשיתי את המודול הראשון בפיג'מה, בשעה 11 בלילה. בכיתי. הבנתי דברים שלא הבנתי אחרי שנים." - שירה, 34
     </div>
@@ -863,9 +882,10 @@ export const ABANDONED_COURSE_EMAIL_1: EmailTemplate = {
     </div>
     <a href="${GROW_COURSE}" class="cta">♡ לרכישת הקורס עם ההנחה ←</a>
     <hr class="divider" />
+    <p>מחיר הקורס הדיגיטלי: ₪249.</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, הקורס עדיין מחכה לך.\n\nקופון 10%: BACK10\n\nלרכישה: ${GROW_COURSE}\n\nהילית`,
+  textBody: `{{firstName}}, הקורס עדיין מחכה לך.\n\nקופון 10%: BACK10\n\nלרכישה: ${GROW_COURSE}\n\nהילית\n\nמחיר הקורס הדיגיטלי: ₪249.`,
 };
 
 export const ABANDONED_COURSE_EMAIL_2: EmailTemplate = {
@@ -909,8 +929,8 @@ export const ABANDONED_COACHING_EMAIL_1: EmailTemplate = {
     <h2>{{firstName}}, עמדת לשנות את החיים שלך</h2>
     <p>ביקרת בדף הליווי האישי שלי - ועצרת. ואני מבינה למה.</p>
     <p>זו לא החלטה קטנה. מחיר תהליך הבנה הוא ₪3,360 ל-8 פגישות (₪420 לפגישה). אני לא עובדת עם כולם; אני עובדת עם מי שיש בו נכונות לשינוי אמיתי.</p>
-    <p>אם יש שאלה, ספק או רצון לדבר - שיחה קצרה של 15 דקות יכולה לתת את כל התשובות:</p>
-    <a href="${CALENDLY_15MIN}" class="cta">♡ קביעת שיחת היכרות חינמית ←</a>
+    <p>אם יש שאלה, ספק או רצון לדבר - אפשר לכתוב לי בוואטסאפ, או לבדוק את פרטי הפגישה האישית בתשלום:</p>
+    <a href="${SESSION_PAGE}" class="cta">♡ קביעת פגישה אישית בתשלום ₪500 ←</a>
     <p>למי שהגיע הזמן - יש כאן קופון מיוחד:</p>
     <div style="background:#f0eadc; border-radius:12px; padding:20px; text-align:center; margin:20px 0;">
       <p style="font-size:13px; color:#727272; margin:0 0 8px;">קוד הקופון שלך:</p>
@@ -919,9 +939,11 @@ export const ABANDONED_COACHING_EMAIL_1: EmailTemplate = {
     </div>
     <a href="${GROW_COACHING}" class="secondary-cta">לרכישת חבילת הליווי עם ההנחה ←</a>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
+    <p style="font-size:14px;color:#555;">${COACHING_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, עמדת לעשות את הצעד הגדול.\n\nשיחת היכרות חינמית: ${CALENDLY_15MIN}\nקופון 10%: BACK10\nלרכישה: ${GROW_COACHING}\n\nהילית`,
+  textBody: `{{firstName}}, עמדת לעשות את הצעד הגדול.\n\nפגישה אישית בתשלום ₪500: ${SESSION_PAGE}\nקופון 10%: BACK10\nלרכישה: ${GROW_COACHING}\n\nהילית\n\n${SESSION_EMAIL_DETAILS}\n\n${COACHING_EMAIL_DETAILS}`,
 };
 
 export const ABANDONED_COACHING_EMAIL_2: EmailTemplate = {
@@ -932,17 +954,18 @@ export const ABANDONED_COACHING_EMAIL_2: EmailTemplate = {
     <div class="quote">
       "ישבתי עם ההצעה שלה שלושה ימים. הייתי בספק. בסוף אמרתי לעצמי: אני משקיעה בעצמי. זו ההחלטה הכי טובה שעשיתי." - מיכל, 38
     </div>
-    <p>ואם יש שאלה - שיחה קצרה של 15 דקות, חינם לגמרי:</p>
-    <a href="${CALENDLY_15MIN}" class="secondary-cta">♡ קביעת שיחת היכרות ←</a>
+    <p>ואם יש שאלה - אפשר לקרוא על פגישה אישית של 60 דקות בתשלום ₪500:</p>
+    <a href="${SESSION_PAGE}" class="secondary-cta">♡ לפרטי פגישה אישית בתשלום ←</a>
     <div style="background:#f0eadc; border-radius:12px; padding:20px; text-align:center; margin:20px 0;">
       <p style="font-size:28px; font-weight:900; color:#191265; letter-spacing:4px; margin:0 0 8px;">BACK10</p>
       <p style="font-size:13px; color:#e53e3e; margin:0;">10% הנחה · מחכה לך גם היום</p>
     </div>
     <a href="${GROW_COACHING}" class="cta">♡ לרכישת הליווי ←</a>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, קוד BACK10 מחכה לך גם היום.\n\nשיחה: ${CALENDLY_15MIN}\nלרכישה: ${GROW_COACHING}\n\nהילית`,
+  textBody: `{{firstName}}, קוד BACK10 מחכה לך גם היום.\n\nשיחה: ${SESSION_PAGE}\nלרכישה: ${GROW_COACHING}\n\nהילית\n\n${SESSION_EMAIL_DETAILS}`,
 };
 
 export const ABANDONED_COACHING_EMAIL_3: EmailTemplate = {
@@ -975,9 +998,10 @@ export const ABANDONED_SESSION_EMAIL_1: EmailTemplate = {
     <a href="${GROW_SESSION}" class="cta">להשלמת הזמנת הפגישה ←</a>
     <p style="color:#727272; font-size:13px; text-align:center;">הקוד כבר מחכה לך בקישור</p>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, הפגישה האישית עדיין מחכה לך.\n\nקופון 10%: BACK10\nלהשלמת התשלום: ${GROW_SESSION}\n\nהילית`,
+  textBody: `{{firstName}}, הפגישה האישית עדיין מחכה לך.\n\nקופון 10%: BACK10\nלהשלמת התשלום: ${GROW_SESSION}\n\nהילית\n\n${SESSION_EMAIL_DETAILS}`,
 };
 
 export const ABANDONED_SESSION_EMAIL_2: EmailTemplate = {
@@ -987,9 +1011,10 @@ export const ABANDONED_SESSION_EMAIL_2: EmailTemplate = {
     <p>קוד BACK10 להשלמת הזמנת הפגישה עדיין זמין לך.</p>
     <a href="${GROW_SESSION}" class="cta">להשלמת הזמנת הפגישה ←</a>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, קוד BACK10 מחכה לך גם היום.\n\nלהשלמת התשלום: ${GROW_SESSION}\n\nהילית`,
+  textBody: `{{firstName}}, קוד BACK10 מחכה לך גם היום.\n\nלהשלמת התשלום: ${GROW_SESSION}\n\nהילית\n\n${SESSION_EMAIL_DETAILS}`,
 };
 
 export const ABANDONED_SESSION_EMAIL_3: EmailTemplate = {
@@ -999,9 +1024,10 @@ export const ABANDONED_SESSION_EMAIL_3: EmailTemplate = {
     <p>זו התזכורת האחרונה שלי על ניסיון התשלום הזה.</p>
     <a href="${GROW_SESSION}" class="cta">להשלמת הזמנת הפגישה ←</a>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, תזכורת אחרונה בסבב הזה.\n\nלהשלמת התשלום: ${GROW_SESSION}\n\nהילית`,
+  textBody: `{{firstName}}, תזכורת אחרונה בסבב הזה.\n\nלהשלמת התשלום: ${GROW_SESSION}\n\nהילית\n\n${SESSION_EMAIL_DETAILS}`,
 };
 
 // ─── JOURNEY 6: רכישת קורס דיגיטלי ──────────────────────────────────────────
@@ -1048,11 +1074,13 @@ export const WOMEN_COURSE_PURCHASE_EMAIL_3: EmailTemplate = {
   htmlBody: baseTemplate(`
     <h2>{{firstName}}, שבוע לקורס - הצעד הבא</h2>
     <p>הקורס נותן את המודלים והכלים. בפגישה אישית אפשר לחבר אותם לסיטואציה שלך, לזהות את הצעד המדויק הבא ולצאת עם כיוון ברור.</p>
-    <a href="${CALENDLY_15MIN}?utm_source=email&utm_medium=lifecycle&utm_campaign=product_ladder_course_to_session" class="cta">לפרטי הפגישה האישית ←</a>
+    <a href="${SESSION_PAGE}?utm_source=email&utm_medium=lifecycle&utm_campaign=product_ladder_course_to_session" class="cta">לפרטי הפגישה האישית ←</a>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
+    ${personalMatchmakingEmailHtml("women_course_purchase_email_3")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, הצעד הבא אחרי הקורס הוא פגישה אישית שמחברת את הכל לסיטואציה שלך.\n\nלפרטים: ${CALENDLY_15MIN}?utm_source=email&utm_medium=lifecycle&utm_campaign=product_ladder_course_to_session\n\nבאהבה,\nהילית`,
+  textBody: `{{firstName}}, הצעד הבא אחרי הקורס הוא פגישה אישית שמחברת את הכל לסיטואציה שלך.\n\nלפרטים: ${SESSION_PAGE}?utm_source=email&utm_medium=lifecycle&utm_campaign=product_ladder_course_to_session\n\nבאהבה,\nהילית\n\n${SESSION_EMAIL_DETAILS}\n\n${personalMatchmakingEmailText("women_course_purchase_email_3")}`,
 };
 
 export const MEN_COURSE_PURCHASE_EMAIL_1: EmailTemplate = {
@@ -1088,10 +1116,12 @@ export const MEN_COURSE_PURCHASE_EMAIL_3: EmailTemplate = {
   htmlBody: baseTemplate(`
     <h2>{{firstName}}, שבוע לקורס - הצעד הבא</h2>
     <p>הקורס נותן את המודלים והכלים. בפגישה אישית אפשר לחבר אותם לסיטואציה שלך, לזהות את הצעד המדויק הבא ולצאת עם כיוון ברור.</p>
-    <a href="${CALENDLY_15MIN}?utm_source=email&utm_medium=lifecycle&utm_campaign=product_ladder_course_to_session" class="cta">לפרטי הפגישה האישית ←</a>
+    <a href="${SESSION_PAGE}?utm_source=email&utm_medium=lifecycle&utm_campaign=product_ladder_course_to_session" class="cta">לפרטי הפגישה האישית ←</a>
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
+    ${personalMatchmakingEmailHtml("men_course_purchase_email_3")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, הצעד הבא אחרי הקורס הוא פגישה אישית שמחברת את הכל לסיטואציה שלך.\n\nלפרטים: ${CALENDLY_15MIN}?utm_source=email&utm_medium=lifecycle&utm_campaign=product_ladder_course_to_session\n\nהילית`,
+  textBody: `{{firstName}}, הצעד הבא אחרי הקורס הוא פגישה אישית שמחברת את הכל לסיטואציה שלך.\n\nלפרטים: ${SESSION_PAGE}?utm_source=email&utm_medium=lifecycle&utm_campaign=product_ladder_course_to_session\n\nהילית\n\n${SESSION_EMAIL_DETAILS}\n\n${personalMatchmakingEmailText("men_course_purchase_email_3")}`,
 };
 
 // ─── Export map for easy lookup ───────────────────────────────────────────────
@@ -1124,7 +1154,6 @@ export type JourneyKey =
 // ─── JOURNEY: Free Guide Nurture ─────────────────────────────────────────────
 const WA_GROUP_LINK = "https://hilitcaspi.com/api/wa/email";
 const WHATSAPP_DIRECT = "https://wa.me/972552442334";
-const CALENDLY_15 = "https://hilitcaspi.com/single-session";
 const GUIDE_BUY = "https://hilitcaspi.com/guide";
 const DB_JOIN = "https://hilitcaspi.com/join";
 
@@ -1191,12 +1220,14 @@ const FREE_GUIDE_EMAIL_3: EmailTemplate = {
       <p style="margin:0 0 8px; font-size:24px; font-weight:900; color:#191265; letter-spacing:3px;">BRAIN99</p>
       <p style="margin:0; font-size:13px; color:#191265;">המחיר יירד ל-₪99 בקופה. בלעדי ולזמן מוגבל.</p>
     </div>
-    <p>לשיחה ישירה, אפשר לקבוע שיחת היכרות חינמית:</p>
-    <a href="${CALENDLY_15MIN}" class="secondary-cta">שיחת היכרות חינמית (15 דקות) ←</a>
+    <p>לשיחה ישירה, אפשר לקבוע פגישה אישית בתשלום ₪500:</p>
+    <a href="${SESSION_PAGE}" class="secondary-cta">פגישה אישית (60 דקות, ₪500) ←</a>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
+    ${personalMatchmakingEmailHtml("free_guide_email_3")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, סיפור שחשבתי עליך.\n\nמדריך לבחור נכון: https://hilitcaspi.com/guide\nקוד קופון מיוחד: BRAIN99 (מחיר ₪99)\nאו שיחת היכרות חינמית: ${CALENDLY_15MIN}\n\nהילית`,
+  textBody: `{{firstName}}, סיפור שחשבתי עליך.\n\nמדריך לבחור נכון: https://hilitcaspi.com/guide\nקוד קופון מיוחד: BRAIN99 (מחיר ₪99)\nאו פגישה אישית בתשלום ₪500: ${SESSION_PAGE}\n\nהילית\n\n${SESSION_EMAIL_DETAILS}\n\n${personalMatchmakingEmailText("free_guide_email_3")}`,
 };
 
 // ─── JOURNEY: Sales Call Lead ─────────────────────────────────────────────────
@@ -1233,11 +1264,12 @@ const SALES_CALL_EMAIL_2: EmailTemplate = {
       "3 חודשים אחרי שהתחלנו לעבוד ביחד, רחל בזוגיות. לא בגלל שמצאה מישהו 'מרגש יותר'. בגלל שהבינה מה היא באמת מחפשת ואיך לזהות את זה."
     </div>
     <p>בפגישה אישית אפשר לבחון את הדפוסים שלך ולחשוב יחד על הצעד הבא.</p>
-    <a href="${CALENDLY_15MIN}?utm_campaign=sales_call_lead" class="cta">לפרטי פגישה אישית (60 דקות, ₪500)</a>
+    <a href="${SESSION_PAGE}?utm_campaign=sales_call_lead" class="cta">לפרטי פגישה אישית (60 דקות, ₪500)</a>
     <p style="color:#727272; font-size:13px; text-align:center;">פגישה בתשלום עם הילית או עם מלווה מקצועי מהצוות. אין חובה להמשיך לתהליך ליווי.</p>
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}},\n\nרציתי לשתף אותך בסיפור של רחל - לקוחה שהגיעה אלי אחרי 3 שנים של תאריכים שלא הובילו לשום מקום.\n\n3 חודשים אחרי שהתחלנו לעבוד ביחד, היא בזוגיות.\n\nבפגישה אישית אפשר לבחון את הדפוסים שלך ולחשוב יחד על הצעד הבא.\n\nפגישה בתשלום עם הילית או עם מלווה מקצועי מהצוות: 60 דקות, ₪500. אין חובה להמשיך לתהליך ליווי.\nלפרטים: ${CALENDLY_15MIN}?utm_campaign=sales_call_lead\n\nהילית`,
+  textBody: `{{firstName}},\n\nרציתי לשתף אותך בסיפור של רחל - לקוחה שהגיעה אלי אחרי 3 שנים של תאריכים שלא הובילו לשום מקום.\n\n3 חודשים אחרי שהתחלנו לעבוד ביחד, היא בזוגיות.\n\nבפגישה אישית אפשר לבחון את הדפוסים שלך ולחשוב יחד על הצעד הבא.\n\nפגישה בתשלום עם הילית או עם מלווה מקצועי מהצוות: 60 דקות, ₪500. אין חובה להמשיך לתהליך ליווי.\nלפרטים: ${SESSION_PAGE}?utm_campaign=sales_call_lead\n\nהילית\n\n${SESSION_EMAIL_DETAILS}`,
 };
 
 // מייל 3 (48 שעות): פרטי הפגישה האישית בתשלום
@@ -1252,14 +1284,16 @@ const SALES_CALL_EMAIL_3: EmailTemplate = {
       <p style="font-size:15px; color:#191265; font-weight:700; margin:0 0 8px;">פגישה אישית עם הילית או עם מלווה מקצועי מהצוות</p>
       <p style="font-size:14px; color:#555; margin:0 0 20px;">60 דקות. ₪500. פגישה בתשלום, ללא חובה להמשיך לתהליך ליווי.</p>
       <p style="font-size:13px; color:#727272; margin:0 0 20px;">בפגישה נבחן יחד מה עוצר אותך ומה הצעד הבא שמתאים לך.</p>
-      <a href="${CALENDLY_15MIN}?utm_campaign=sales_call_lead" style="display:inline-block; background:#ffe27c; color:#191265; font-weight:700; font-size:16px; padding:14px 32px; border-radius:12px; text-decoration:none;">לפרטים ולקביעת פגישה</a>
+      <a href="${SESSION_PAGE}?utm_campaign=sales_call_lead" style="display:inline-block; background:#ffe27c; color:#191265; font-weight:700; font-size:16px; padding:14px 32px; border-radius:12px; text-decoration:none;">לפרטים ולקביעת פגישה</a>
     </div>
     <p>אפשר לקרוא את פרטי השירות ולבחור אם הפגישה מתאימה לך. לא נשמר מקום לפני תיאום.</p>
     <p>אם יש שאלה לפני הפגישה, אני כאן:</p>
     <a href="${WHATSAPP_LINK}" class="secondary-cta">אפשר לכתוב לי בוואטסאפ</a>
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
+    ${personalMatchmakingEmailHtml("sales_call_email_3")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}},\n\nאם מתאים לך לחשוב יחד על הצעד הבא, אפשר לבדוק את פרטי הפגישה האישית.\n\nפגישה בתשלום עם הילית או עם מלווה מקצועי מהצוות: 60 דקות, ₪500. אין חובה להמשיך לתהליך ליווי.\nלפרטים ולקביעת פגישה: ${CALENDLY_15MIN}?utm_campaign=sales_call_lead\n\nלא נשמר מקום לפני תיאום.\n\nשאלות? וואטסאפ: ${WHATSAPP_LINK}\n\nהילית`,
+  textBody: `{{firstName}},\n\nאם מתאים לך לחשוב יחד על הצעד הבא, אפשר לבדוק את פרטי הפגישה האישית.\n\nפגישה בתשלום עם הילית או עם מלווה מקצועי מהצוות: 60 דקות, ₪500. אין חובה להמשיך לתהליך ליווי.\nלפרטים ולקביעת פגישה: ${SESSION_PAGE}?utm_campaign=sales_call_lead\n\nלא נשמר מקום לפני תיאום.\n\nשאלות? וואטסאפ: ${WHATSAPP_LINK}\n\nהילית\n\n${SESSION_EMAIL_DETAILS}\n\n${personalMatchmakingEmailText("sales_call_email_3")}`,
 };
 
 // ─── JOURNEY: Meta Lead DNA ───────────────────────────────────────────────────
@@ -1277,9 +1311,9 @@ const META_LEAD_DNA_EMAIL_2: EmailTemplate = {
 
 const META_LEAD_DNA_EMAIL_3: EmailTemplate = {
   subject: "{{firstName}}, קוד קופון מיוחד בשבילך",
-  htmlBody: `<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"><style>body{margin:0;padding:0;background:#f0eadc;font-family:Arial,sans-serif;direction:rtl}.container{max-width:600px;margin:0 auto;background:#fff}.header{background:#191265;padding:32px 40px;text-align:center}.header h1{color:#ffe27c;font-size:22px;margin:12px 0 4px}.body{padding:40px;color:#191265;line-height:1.8;font-size:16px;text-align:right;direction:rtl}.body h2{text-align:right}.body p{text-align:right}.cta{display:block;background:#ffe27c;color:#191265!important;font-weight:700;font-size:17px;text-align:center;padding:16px 32px;border-radius:12px;text-decoration:none;margin:28px 0}.secondary-cta{display:block;border:2px solid #191265;color:#191265!important;font-weight:600;font-size:15px;text-align:center;padding:12px 24px;border-radius:12px;text-decoration:none;margin:12px 0}.quote{background:#f0eadc;border-right:4px solid #ffe27c;padding:16px 20px;border-radius:8px;margin:20px 0;font-style:italic;color:#444}.footer{background:#191265;padding:24px 40px;text-align:center}.footer p{color:rgba(255,255,255,.5);font-size:12px;margin:4px 0}.footer a{color:#ffe27c;text-decoration:none}</style></head><body><div class="container"><div class="header"><h1>הילית כספי</h1><p style="color:rgba(255,255,255,.7);font-size:13px;margin:0">Relationship Expert &amp; Matchmaker</p></div><div class="body"><h2>{{firstName}}, מתנה קטנה ממני</h2><p>עברו כמה ימים מאז שנרשמת. רציתי לוודא שההטבה לא מתפספסת:</p><div style="background:#191265;border-radius:12px;padding:24px;margin:24px 0;text-align:center"><p style="color:#ffe27c;font-size:14px;font-weight:700;margin:0 0 8px;letter-spacing:1px">קוד הקופון שלך</p><p style="color:#fff;font-size:32px;font-weight:900;margin:0 0 8px;letter-spacing:3px">HILIT10</p><p style="color:rgba(255,255,255,.7);font-size:13px;margin:0">10% הנחה על כל המוצרים</p></div><p>הקוד תקף לכל המוצרים:</p><a href="https://hilitcaspi.com/api/guide/download" class="secondary-cta">המדריך החינמי (0 ש"ח)</a><a href="https://hilitcaspi.com/guide" class="secondary-cta">המדריך "לבחור נכון" (299 ש"ח)</a>${urgencyBanner()}
-<a href="https://hilitcaspi.com/join" class="cta">כניסה למאגר הרווקים (499 ש"ח)</a><a href="https://hilitcaspi.com/single-session" class="secondary-cta">שיחת התאמה חינמית</a><hr style="border:none;border-top:1px solid #f0eadc;margin:24px 0"/><p style="font-size:14px;color:#444">באהבה,<br><strong>הילית כספי</strong></p></div><div class="footer"><p>הילית כספי | Relationship Expert &amp; Matchmaker</p><p style="font-size:11px"><a href="https://hilitcaspi.com/unsubscribe?email={{recipientEmail}}" style="color:rgba(255,255,255,.4)">הסרה מרשימת התפוצה</a></p></div></div></body></html>`,
-  textBody: `{{firstName}}, קוד קופון מיוחד: HILIT10 (10% הנחה)\n\nמאגר: https://hilitcaspi.com/join\nמדריך: https://hilitcaspi.com/guide\nשיחה: https://hilitcaspi.com/single-session\n\nהילית`,
+  htmlBody: `<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"><style>body{margin:0;padding:0;background:#f0eadc;font-family:Arial,sans-serif;direction:rtl}.container{max-width:600px;margin:0 auto;background:#fff}.header{background:#191265;padding:32px 40px;text-align:center}.header h1{color:#ffe27c;font-size:22px;margin:12px 0 4px}.body{padding:40px;color:#191265;line-height:1.8;font-size:16px;text-align:right;direction:rtl}.body h2{text-align:right}.body p{text-align:right}.cta{display:block;background:#ffe27c;color:#191265!important;font-weight:700;font-size:17px;text-align:center;padding:16px 32px;border-radius:12px;text-decoration:none;margin:28px 0}.secondary-cta{display:block;border:2px solid #191265;color:#191265!important;font-weight:600;font-size:15px;text-align:center;padding:12px 24px;border-radius:12px;text-decoration:none;margin:12px 0}.quote{background:#f0eadc;border-right:4px solid #ffe27c;padding:16px 20px;border-radius:8px;margin:20px 0;font-style:italic;color:#444}.footer{background:#191265;padding:24px 40px;text-align:center}.footer p{color:rgba(255,255,255,.5);font-size:12px;margin:4px 0}.footer a{color:#ffe27c;text-decoration:none}</style></head><body><div class="container"><div class="header"><h1>הילית כספי</h1><p style="color:rgba(255,255,255,.7);font-size:13px;margin:0">Relationship Expert &amp; Matchmaker</p></div><div class="body"><h2>{{firstName}}, מתנה קטנה ממני</h2><p>עברו כמה ימים מאז שנרשמת. רציתי לוודא שההטבה לא מתפספסת:</p><div style="background:#191265;border-radius:12px;padding:24px;margin:24px 0;text-align:center"><p style="color:#ffe27c;font-size:14px;font-weight:700;margin:0 0 8px;letter-spacing:1px">קוד הקופון שלך</p><p style="color:#fff;font-size:32px;font-weight:900;margin:0 0 8px;letter-spacing:3px">HILIT10</p><p style="color:rgba(255,255,255,.7);font-size:13px;margin:0">10% הנחה בכפוף לתנאי הקופון בקופה</p></div><p>אפשרויות נוספות, בכפוף לתנאי הקופון ולזכאות בקופה:</p><a href="https://hilitcaspi.com/api/guide/download" class="secondary-cta">המדריך החינמי (0 ש"ח)</a><a href="https://hilitcaspi.com/guide" class="secondary-cta">המדריך "לבחור נכון" (149 ש"ח)</a>${databasePriceBanner()}
+<a href="https://hilitcaspi.com/join" class="cta">כניסה למאגר הרווקים (299 ש"ח)</a><a href="https://hilitcaspi.com/single-session" class="secondary-cta">פגישה אישית — 60 דקות, ₪500</a><hr style="border:none;border-top:1px solid #f0eadc;margin:24px 0"/><p style="font-size:14px;color:#444">באהבה,<br><strong>הילית כספי</strong></p><p>${SESSION_EMAIL_DETAILS}</p>${personalMatchmakingEmailHtml("meta_lead_dna_email_3")}</div><div class="footer"><p>הילית כספי | Relationship Expert &amp; Matchmaker</p><p style="font-size:11px"><a href="https://hilitcaspi.com/unsubscribe?email={{recipientEmail}}" style="color:rgba(255,255,255,.4)">הסרה מרשימת התפוצה</a></p></div></div></body></html>`,
+  textBody: `{{firstName}}, קוד קופון מיוחד: HILIT10 (10% הנחה)\n\nמאגר: https://hilitcaspi.com/join\nמדריך: https://hilitcaspi.com/guide\nשיחה: https://hilitcaspi.com/single-session\n\nהילית\n\n${SESSION_EMAIL_DETAILS}\n\n${personalMatchmakingEmailText("meta_lead_dna_email_3")}`,
 };
 
 export const EMAIL_SEQUENCES: Record<JourneyKey, EmailTemplate[]> = {
@@ -1802,9 +1836,9 @@ export const WOMEN_V2_EMAIL_1: EmailTemplate = {
     </div>
     <p>{{firstName}}, הפרופיל שלך הוא בדיוק מה שמאפשר לי לחפש עבורך התאמה אמיתית. במאגר שלי יש מאות גברים שעברו אבחון DNA זהה, ואני מחפשת את מי שמתאים לפרופיל שלך ספציפית.</p>
     <p>אין כאן אלגוריתם. אין כאן "סוויפ ימינה". יש כאן עיניים אנושיות שמסתכלות על שני פרופילים ואומרות: "כן, זה יכול לעבוד."</p>
-    ${urgencyBanner()}
+    ${databasePriceBanner()}
     <a href="${MATCHMAKING_JOIN}" class="cta">כניסה למאגר הרווקים - ₪299 בלבד ←</a>
-    <p style="color:#727272; font-size:13px; text-align:center;">₪499 המחיר המקורי | ₪299 מחיר מועדף | ללא דמי מנוי</p>
+    <p style="color:#727272; font-size:13px; text-align:center;">₪299 בתשלום חד־פעמי | ללא דמי מנוי</p>
     <hr class="divider" />
     ${emailSignature()}
   `),
@@ -1827,10 +1861,10 @@ export const WOMEN_V2_EMAIL_2: EmailTemplate = {
     <div style="background:#191265; border-radius:14px; padding:24px 28px; margin:20px 0; text-align:center;">
       <p style="color:#ffe27c; font-size:13px; font-weight:600; margin:0 0 8px; letter-spacing:1px;">קוד קופון מיוחד</p>
       <p style="color:#ffffff; font-size:32px; font-weight:900; margin:0 0 6px; letter-spacing:4px;">LOVE10</p>
-      <p style="color:rgba(255,255,255,0.7); font-size:14px; margin:0;">10% הנחה נוספת על ₪299 = <strong style="color:#ffe27c;">₪269 בלבד</strong></p>
+      <p style="color:rgba(255,255,255,0.7); font-size:14px; margin:0;">10% הנחה על מחיר המאגר, ₪299, בהתאם לתנאי הקופון בקופה</p>
     </div>
     <a href="${MATCHMAKING_JOIN}" class="cta">הצטרפות למאגר עם קוד LOVE10 ←</a>
-    <p style="color:#727272; font-size:13px; text-align:center;">מחיר מקורי ₪499 | מחיר מועדף ₪299 | עם קוד LOVE10 רק ₪269</p>
+    <p style="color:#727272; font-size:13px; text-align:center;">₪299 לפני הנחה | קוד LOVE10 מעניק 10% הנחה בהתאם לתנאי הקופון בקופה</p>
     <hr class="divider" />
     ${emailSignature()}
   `),
@@ -1850,9 +1884,9 @@ export const WOMEN_V2_EMAIL_3: EmailTemplate = {
       "היא שלחה לי הודעה בשעה שלוש בלילה: 'הילית, הוא ראה אותי. לא את הדמות שאני מציגה - את מי שאני באמת.' ארבעה חודשים אחרי, הם ביחד."
     </div>
     <p>{{firstName}}, אני רוצה לעשות את זה בשבילך.</p>
-    ${urgencyBanner()}
+    ${databasePriceBanner()}
     <a href="${MATCHMAKING_JOIN}" class="cta">הצטרפות למאגר - ₪299 ←</a>
-    <p style="color:#727272; font-size:13px; text-align:center;">מחיר מקורי ₪499 | ₪299 מחיר מועדף | ללא דמי מנוי</p>
+    <p style="color:#727272; font-size:13px; text-align:center;">₪299 בתשלום חד־פעמי | ללא דמי מנוי</p>
     <hr class="divider" />
     ${emailSignature()}
   `),
@@ -1861,25 +1895,27 @@ export const WOMEN_V2_EMAIL_3: EmailTemplate = {
 
 // מייל 4: שיחת ייעוץ או מאגר (יום 7)
 export const WOMEN_V2_EMAIL_4: EmailTemplate = {
-  subject: "{{firstName}}, שתי דרכים לקדימה",
+  subject: "{{firstName}}, אפשרויות לצעד הבא",
   htmlBody: baseTemplate(`
     <h2>{{firstName}}, רציתי לשאול אותך משהו</h2>
-    <p>אנשים שמגיעים אלי נחלקים לשתי קבוצות:</p>
-    <p>הראשונה - אלו שרוצים להבין את עצמן לפני שמתחילים. הם שואלים: "מה בי שגורם לזה לא לעבוד?" או "איך אני יודעת מה אני מחפשת?" עבוריהן, שיחת ייעוץ איתי יכולה לשנות הכל.</p>
+    <p>יש כמה אפשרויות, בהתאם לצורך שלך כרגע:</p>
+    <p>הראשונה - אלו שרוצים להבין את עצמן לפני שמתחילים. הם שואלים: "מה בי שגורם לזה לא לעבוד?" או "איך אני יודעת מה אני מחפשת?" פגישה עם הילית או עם מלווה מהצוות יכולה לעזור לברר את הצעד הבא.</p>
     <p>השנייה - אלו שיודעים מה הם רוצים ומוכנים לצעד הבא. עבוריהן, המאגר הוא המקום הנכון.</p>
     <div class="quote">
       "עזבתי קריירה מפוארת בהייטק כי הבנתי שהעבודה האמיתית שלי היא להוביל אנשים לאהבה. זו לא קריירה - זו משימת חיים."
     </div>
-    <p>איזו מהשתיים מתאימה לך עכשיו?</p>
-    <a href="${CALENDLY_15MIN}" class="secondary-cta">שיחת ייעוץ אישית עם הילית ←</a>
-    <p style="color:#727272; font-size:13px; text-align:center;">שיחה של 60 דקות | ניתוח הפרופיל שלך | תוכנית פעולה אישית</p>
+    <p>איזו אפשרות מתאימה לך עכשיו?</p>
+    <a href="${SESSION_PAGE}" class="secondary-cta">פגישה אישית עם הילית או עם מלווה מהצוות ←</a>
+    <p style="color:#727272; font-size:13px; text-align:center;">60 דקות | ₪500 | עם הילית או עם מלווה מהצוות</p>
     <p>או אם את מוכנה להצטרף למאגר ישיר:</p>
-    ${urgencyBanner()}
+    ${databasePriceBanner()}
     <a href="${MATCHMAKING_JOIN}" class="cta">הצטרפות למאגר - ₪299 ←</a>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
+    ${personalMatchmakingEmailHtml("women_v2_email_4")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, שתי דרכים לקדימה.\n\nשיחת ייעוץ: ${CALENDLY_15MIN}\nאו הצטרפי למאגר: ${MATCHMAKING_JOIN}\n\nבאהבה,\nהילית`,
+  textBody: `{{firstName}}, אפשרויות לצעד הבא.\n\nשיחת ייעוץ: ${SESSION_PAGE}\nאו הצטרפי למאגר: ${MATCHMAKING_JOIN}\n\nבאהבה,\nהילית\n\n${SESSION_EMAIL_DETAILS}\n\n${personalMatchmakingEmailText("women_v2_email_4")}`,
 };
 
 // מייל 5: מדריך לבחור נכון + מאגר (יום 10)
@@ -1900,7 +1936,7 @@ export const WOMEN_V2_EMAIL_5: EmailTemplate = {
     <p style="color:#727272; font-size:13px; text-align:center;">כלים מעשיים. תרגילים. שיטה שעובדת.</p>
     <p>ואם כבר ברור לך מה את מחפשת ומוכנה לצעד הבא, המאגר פתוח:</p>
     <a href="${MATCHMAKING_JOIN}" class="cta">הצטרפות למאגר - ₪299 ←</a>
-    <p style="color:#727272; font-size:13px; text-align:center;">מחיר מקורי ₪499 | מחיר מועדף ₪299 | ללא דמי מנוי</p>
+    <p style="color:#727272; font-size:13px; text-align:center;">₪299 בתשלום חד־פעמי | ללא דמי מנוי</p>
     <hr class="divider" />
     ${emailSignature()}
   `),
@@ -1919,16 +1955,17 @@ export const WOMEN_V2_EMAIL_6: EmailTemplate = {
       <p style="color:#ffffff; font-size:36px; font-weight:900; margin:0 0 8px; letter-spacing:4px;">LOVE10</p>
       <p style="color:rgba(255,255,255,0.7); font-size:14px; margin:0;">10% הנחה נוספת על ₪299</p>
     </div>
-    <p>זה אומר שתצטרפי ב-<strong>₪269 בלבד</strong> (במקום ₪499 המחיר המקורי).</p>
+    <p>קוד LOVE10 מעניק 10% הנחה ממחיר המאגר, ₪299, בהתאם לתנאי הקופון בקופה.</p>
     <p>או אם את מעדיפה לקבל כלים לפני שמחליטים - המדריך שלי בדיוק בשבילך:</p>
-    <a href="https://hilitcaspi.com/guide" class="secondary-cta">מדריך 'לבחור נכון' - ₪249 ←</a>
+    <a href="https://hilitcaspi.com/guide" class="secondary-cta">מדריך 'לבחור נכון' - ₪149 ←</a>
     <a href="${MATCHMAKING_JOIN}" class="cta">הצטרפות למאגר עם קוד LOVE10 ←</a>
     <p>ואם יש שאלות, את מוזמנת לכתוב לי ישירות:</p>
     <a href="${WHATSAPP_LINK}" class="secondary-cta">שאלה בוואטסאפ ←</a>
     <hr class="divider" />
+    ${personalMatchmakingEmailHtml("women_v2_email_6")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, קוד קופון LOVE10 (10% הנחה נוספת).\n\nמדריך: https://hilitcaspi.com/guide\nאו הצטרפי למאגר: ${MATCHMAKING_JOIN}\nשאלות בוואטסאפ: ${WHATSAPP_LINK}\n\nבאהבה,\nהילית`,
+  textBody: `{{firstName}}, קוד קופון LOVE10 (10% הנחה נוספת).\n\nמדריך: https://hilitcaspi.com/guide\nאו הצטרפי למאגר: ${MATCHMAKING_JOIN}\nשאלות בוואטסאפ: ${WHATSAPP_LINK}\n\nבאהבה,\nהילית\n\n${personalMatchmakingEmailText("women_v2_email_6")}`,
 };
 
 // ─── JOURNEY V2: Men - DNA -> מאגר (6 מיילים) ────────────────────────────────
@@ -1961,7 +1998,7 @@ export const MEN_V2_EMAIL_1: EmailTemplate = {
     </div>
     <p>{{firstName}}, הפרופיל שלך הוא בדיוק מה שמאפשר לי לחפש עבורך התאמה אמיתית. במאגר שלי יש מאות נשים שעברו אבחון DNA זהה, ואני מחפשת את מי שמתאים לפרופיל שלך ספציפית.</p>
     <a href="${MATCHMAKING_JOIN}" class="cta">כניסה למאגר הרווקים - ₪299 בלבד ←</a>
-    <p style="color:#727272; font-size:13px; text-align:center;">₪499 המחיר המקורי | ₪299 מחיר מועדף | ללא דמי מנוי</p>
+    <p style="color:#727272; font-size:13px; text-align:center;">₪299 בתשלום חד־פעמי | ללא דמי מנוי</p>
     <hr class="divider" />
     ${emailSignature()}
   `),
@@ -1983,10 +2020,10 @@ export const MEN_V2_EMAIL_2: EmailTemplate = {
     <div style="background:#191265; border-radius:14px; padding:24px 28px; margin:20px 0; text-align:center;">
       <p style="color:#ffe27c; font-size:13px; font-weight:600; margin:0 0 8px; letter-spacing:1px;">קוד קופון מיוחד</p>
       <p style="color:#ffffff; font-size:32px; font-weight:900; margin:0 0 6px; letter-spacing:4px;">LOVE10</p>
-      <p style="color:rgba(255,255,255,0.7); font-size:14px; margin:0;">10% הנחה נוספת על ₪299 = <strong style="color:#ffe27c;">₪269 בלבד</strong></p>
+      <p style="color:rgba(255,255,255,0.7); font-size:14px; margin:0;">10% הנחה על מחיר המאגר, ₪299, בהתאם לתנאי הקופון בקופה</p>
     </div>
     <a href="${MATCHMAKING_JOIN}" class="cta">הצטרפות למאגר עם קוד LOVE10 ←</a>
-    <p style="color:#727272; font-size:13px; text-align:center;">מחיר מקורי ₪499 | מחיר מועדף ₪299 | עם קוד LOVE10 רק ₪269</p>
+    <p style="color:#727272; font-size:13px; text-align:center;">₪299 לפני הנחה | קוד LOVE10 מעניק 10% הנחה בהתאם לתנאי הקופון בקופה</p>
     <hr class="divider" />
     ${emailSignature()}
   `),
@@ -2007,7 +2044,7 @@ export const MEN_V2_EMAIL_3: EmailTemplate = {
     <p>זה לא קסם. זה שיטה. כשמתאימים שני פרופילים שמבינים מה הם מחפשים, הדברים קורים אחרת.</p>
     <p>{{firstName}}, אני רוצה לעשות את זה בשבילך.</p>
     <a href="${MATCHMAKING_JOIN}" class="cta">הצטרפות למאגר - ₪299 ←</a>
-    <p style="color:#727272; font-size:13px; text-align:center;">מחיר מקורי ₪499 | ₪299 מחיר מועדף | ללא דמי מנוי</p>
+    <p style="color:#727272; font-size:13px; text-align:center;">₪299 בתשלום חד־פעמי | ללא דמי מנוי</p>
     <hr class="divider" />
     ${emailSignature()}
   `),
@@ -2031,16 +2068,17 @@ export const MEN_V2_EMAIL_4: EmailTemplate = {
     </div>
     <p>{{firstName}}, הפרופיל שלך כבר מוכן. כל מה שנשאר זה להצטרף.</p>
     <a href="${MATCHMAKING_JOIN}" class="cta">הצטרפות למאגר - ₪299 ←</a>
-    <p style="color:#727272; font-size:13px; text-align:center;">מחיר מקורי ₪499 | ₪299 מחיר מועדף | ללא דמי מנוי</p>
+    <p style="color:#727272; font-size:13px; text-align:center;">₪299 בתשלום חד־פעמי | ללא דמי מנוי</p>
     <hr class="divider" />
+    ${personalMatchmakingEmailHtml("men_v2_email_4")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, למה המאגר שלי שונה.\n\nהצטרף: ${MATCHMAKING_JOIN}\n\nבאהבה,\nהילית`,
+  textBody: `{{firstName}}, למה המאגר שלי שונה.\n\nהצטרף: ${MATCHMAKING_JOIN}\n\nבאהבה,\nהילית\n\n${personalMatchmakingEmailText("men_v2_email_4")}`,
 };
 
 // מייל 5: CTA ישיר + מחיר (יום 10)
 export const MEN_V2_EMAIL_5: EmailTemplate = {
-  subject: "{{firstName}}, ₪299 במקום ₪499 - עד מתי?",
+  subject: "{{firstName}}, הצטרפות למאגר — ₪299 בתשלום חד־פעמי",
   htmlBody: baseTemplate(`
     <h2>{{firstName}}, רציתי להיות ישיר איתך</h2>
     <p>שלחתי לך כמה מיילים בשבועות האחרונים. ראיתי שאתה פותח אותם.</p>
@@ -2048,9 +2086,8 @@ export const MEN_V2_EMAIL_5: EmailTemplate = {
     <p>אני מבינה. זה לא קל להאמין שמשהו יעבוד אחרי שניסית כבר הרבה דברים.</p>
     <p>אז הנה מה שאני מציעה:</p>
     <div style="background:#191265; border-radius:14px; padding:28px; margin:24px 0; text-align:center;">
-      <p style="color:#ffe27c; font-size:13px; font-weight:600; margin:0 0 8px; letter-spacing:1px;">הטבה מיוחדת עבורך</p>
-      <p style="color:rgba(255,255,255,0.5); font-size:16px; text-decoration:line-through; margin:0 0 4px;">₪499</p>
-      <p style="color:#ffffff; font-size:42px; font-weight:900; margin:0 0 8px;">₪299</p>
+      <p style="color:#ffe27c; font-size:13px; font-weight:600; margin:0 0 8px; letter-spacing:1px;">מחיר ההצטרפות למאגר</p>
+        <p style="color:#ffffff; font-size:42px; font-weight:900; margin:0 0 8px;">₪299</p>
       <p style="color:rgba(255,255,255,0.7); font-size:13px; margin:0;">ללא דמי מנוי. פעם אחת.</p>
     </div>
     <p>אם לא תצטרף, לא יקרה כלום. אבל אם כן, אני מתחילה לחפש עבורך.</p>
@@ -2058,7 +2095,7 @@ export const MEN_V2_EMAIL_5: EmailTemplate = {
     <hr class="divider" />
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, מחיר מועדף ₪299 במקום ₪499.\n\nהצטרף: ${MATCHMAKING_JOIN}\n\nבאהבה,\nהילית`,
+  textBody: `{{firstName}}, הצטרפות למאגר ב־₪299 בתשלום חד־פעמי.\n\nהצטרף: ${MATCHMAKING_JOIN}\n\nבאהבה,\nהילית`,
 };
 
 // מייל 6: קוד קופון LOVE10 + "המייל האחרון" (יום 14)
@@ -2073,15 +2110,16 @@ export const MEN_V2_EMAIL_6: EmailTemplate = {
       <p style="color:#ffffff; font-size:36px; font-weight:900; margin:0 0 8px; letter-spacing:4px;">LOVE10</p>
       <p style="color:rgba(255,255,255,0.7); font-size:14px; margin:0;">10% הנחה נוספת על ₪299</p>
     </div>
-    <p>זה אומר שתצטרף ב-<strong>₪269 בלבד</strong> (במקום ₪499 המחיר המקורי).</p>
+    <p>קוד LOVE10 מעניק 10% הנחה ממחיר המאגר, ₪299, בהתאם לתנאי הקופון בקופה.</p>
     <a href="${MATCHMAKING_JOIN}" class="cta">הצטרפות למאגר עם קוד LOVE10 ←</a>
     <p style="color:#727272; font-size:13px; text-align:center;">הקוד תקף ל-48 שעות</p>
     <p>ואם יש לך שאלות לפני ההחלטה, אפשר לכתוב לי ישירות בוואטסאפ:</p>
     <a href="${WHATSAPP_LINK}" class="secondary-cta">שאלה בוואטסאפ ←</a>
     <hr class="divider" />
+    ${personalMatchmakingEmailHtml("men_v2_email_6")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, קוד קופון LOVE10 (10% הנחה נוספת).\n\nהצטרף למאגר: ${MATCHMAKING_JOIN}\nשאלות בוואטסאפ: ${WHATSAPP_LINK}\n\nבאהבה,\nהילית`,
+  textBody: `{{firstName}}, קוד קופון LOVE10 (10% הנחה נוספת).\n\nהצטרף למאגר: ${MATCHMAKING_JOIN}\nשאלות בוואטסאפ: ${WHATSAPP_LINK}\n\nבאהבה,\nהילית\n\n${personalMatchmakingEmailText("men_v2_email_6")}`,
 };
 
 // Populate v2 sequences after template declarations (avoids "used before declaration" TS error)
@@ -2163,9 +2201,11 @@ const WOMEN_MATCHMAKING_WELCOME_EMAIL_4: EmailTemplate = {
     <p>בפגישה נבין מה נכון לך ונבדוק האם פגישה ממוקדת או תהליך ליווי מתאים לצורך שלך.</p>
     <a href="https://hilitcaspi.com/single-session" class="cta">לפרטים ולקביעת פגישה אישית ←</a>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
+    ${personalMatchmakingEmailHtml("women_matchmaking_welcome_email_4")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, רוצה תמיכה אישית מעבר למאגר?\n\nהמאגר הוא שירות התאמה, לא תהליך ליווי אישי. לפרטים ולקביעת פגישה אישית: https://hilitcaspi.com/single-session\n\nבאהבה,\nהילית כספי`,
+  textBody: `{{firstName}}, רוצה תמיכה אישית מעבר למאגר?\n\nהמאגר הוא שירות התאמה, לא תהליך ליווי אישי. לפרטים ולקביעת פגישה אישית: https://hilitcaspi.com/single-session\n\nבאהבה,\nהילית כספי\n\n${SESSION_EMAIL_DETAILS}\n\n${personalMatchmakingEmailText("women_matchmaking_welcome_email_4")}`,
 };
 
 const MEN_MATCHMAKING_WELCOME_EMAIL_1: EmailTemplate = {
@@ -2240,9 +2280,11 @@ const MEN_MATCHMAKING_WELCOME_EMAIL_4: EmailTemplate = {
     <p>בפגישה נבין מה נכון לך ונבדוק האם פגישה ממוקדת או תהליך ליווי מתאים לצורך שלך.</p>
     <a href="https://hilitcaspi.com/single-session" class="cta">לפרטים ולקביעת פגישה אישית ←</a>
     <hr class="divider" />
+    <p style="font-size:14px;color:#555;">${SESSION_EMAIL_DETAILS}</p>
+    ${personalMatchmakingEmailHtml("men_matchmaking_welcome_email_4")}
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, רוצה תמיכה אישית מעבר למאגר?\n\nהמאגר הוא שירות התאמה, לא תהליך ליווי אישי. לפרטים ולקביעת פגישה אישית: https://hilitcaspi.com/single-session\n\nהילית`,
+  textBody: `{{firstName}}, רוצה תמיכה אישית מעבר למאגר?\n\nהמאגר הוא שירות התאמה, לא תהליך ליווי אישי. לפרטים ולקביעת פגישה אישית: https://hilitcaspi.com/single-session\n\nהילית\n\n${SESSION_EMAIL_DETAILS}\n\n${personalMatchmakingEmailText("men_matchmaking_welcome_email_4")}`,
 };
 
 EMAIL_SEQUENCES.women_matchmaking_welcome = [WOMEN_MATCHMAKING_WELCOME_EMAIL_1, WOMEN_MATCHMAKING_WELCOME_EMAIL_2, WOMEN_MATCHMAKING_WELCOME_EMAIL_3, WOMEN_MATCHMAKING_WELCOME_EMAIL_4];

@@ -60,8 +60,8 @@ export default function ThankYouSession() {
           <h2 className="text-[#191265] font-black text-xl mb-5">מה קורה עכשיו?</h2>
           <div className="space-y-4">
             {[
-              { num: "1", text: "קיבלת אישור רכישה במייל." },
-              { num: "2", text: "הילית תצור קשר ביום העסקים הבא לתיאום מועד הפגישה." },
+              { num: "1", text: "אישור הרכישה נשלח למייל שנמסר בתשלום." },
+              { num: "2", text: "הצוות ייצור קשר ביום העסקים הבא לתיאום פגישה אישית של 60 דקות עם הילית או עם צוות הליווי שלה." },
               { num: "3", text: "לאחר הפגישה תופעל גישה מלאה למאגר הרווקים ורווקות הבלעדי." },
             ].map((step) => (
               <div key={step.num} className="flex items-start gap-3">
@@ -77,7 +77,13 @@ export default function ThankYouSession() {
           <div className="mt-6 bg-[#191265]/5 border border-[#191265]/20 rounded-xl px-4 py-4 text-right">
             <p className="text-[#191265] font-bold text-sm mb-2">מה זה מאגר הרווקים ורווקות?</p>
             <p className="text-[#727272] text-sm leading-relaxed">
-              מאגר בלעדי של אנשים רווקים שעברו תהליך עם הילית. ההתאמות נעשות באופן אישי על ידי הילית בלבד, לפי גיל, מיקום, אופי, ושאלון ה-DNA הזוגי. לא אפליקציה, לא אלגוריתם. התאמה אמיתית.
+              מאגר לבחינת התאמות על בסיס המידע בפרופיל ובשאלון ה-DNA הזוגי. הגישה למאגר נשארת כלולה לאחר הפגישה, אך אינה מבטיחה קבלת הצעות היכרות, מספר הצעות או תדירות. היא אינה כוללת את ההתחייבות ל-5 הצעות של "קליק אישי". הפגישה והגישה למאגר אינן מבטיחות דייטים או זוגיות.
+            </p>
+          </div>
+          <div className="mt-4 bg-[#191265]/5 border border-[#191265]/20 rounded-xl px-4 py-4 text-right">
+            <p className="text-[#191265] font-bold text-sm mb-2">המשך לליווי הוא בחירה בלבד</p>
+            <p className="text-[#727272] text-sm leading-relaxed">
+              אפשר להסתפק בפגישה אחת. בהמשך לחבילת ליווי עם הילית או עם צוות הליווי שלה, פגישת היכרות ששולמה במחיר הרגיל של ₪500 מתקזזת מהמחיר המלא. "הבנה": 8 פגישות ב-₪3,360, שהם ₪420 לפגישה, ויתרה של ₪2,860 לאחר הקיזוז. "המסע": 12 פגישות ב-₪4,800, שהם ₪400 לפגישה, ויתרה של ₪4,300 לאחר הקיזוז. אין חובה להמשיך ואין התחייבות להיכרויות.
             </p>
           </div>
         </motion.div>
@@ -91,7 +97,7 @@ export default function ThankYouSession() {
         >
           <p className="text-[#191265] font-black text-base mb-1">בינתיים, כדאי לעשות עכשיו:</p>
           <p className="text-[#191265]/80 text-sm leading-relaxed mb-4">
-            מלאי את שאלון ה-DNA הזוגי. שאלון קצר שמגלה את הדפוס הזוגי שלך ועוזר לנו להגיע לפגישה ממוקדים יותר. ייקח כ-5 דקות.
+            אפשר למלא את שאלון ה-DNA הזוגי לפני הפגישה. השאלון עוזר להכיר דפוסים אישיים ולהגיע לשיחה ממוקדת יותר. המילוי אורך כ-5 דקות.
           </p>
           <Link href={DNA_QUIZ_URL}>
             <span className="inline-block bg-[#191265] text-white font-black px-6 py-3 rounded-xl hover:bg-[#1800ad] transition-colors cursor-pointer text-sm">

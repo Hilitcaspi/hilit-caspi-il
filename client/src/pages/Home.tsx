@@ -13,6 +13,8 @@ import { useState, useEffect, useRef } from "react";
 import { motion, useInView, AnimatePresence, LazyMotion, domAnimation } from "framer-motion";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
+import PersonalMatchmakingAnnouncement from "@/components/PersonalMatchmakingAnnouncement";
+import PersonalMatchmakingFeature from "@/components/PersonalMatchmakingFeature";
 // ─── CDN Image URLs ─────────────────────────────────────────────────────────
 const HERO_IMG     = "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-hero_30e4b53c.png";
 const ABOUT_IMG    = "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-about_1da3754a.jpg";
@@ -238,12 +240,13 @@ export default function Home() {
 
       {/* ── NAVBAR ── */}
       <nav className={`fixed top-0 right-0 left-0 z-50 transition-all duration-300 ${scrolled ? "bg-[#191265]/95 backdrop-blur-md shadow-lg" : "bg-transparent"}`}>
+        <PersonalMatchmakingAnnouncement />
         <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
           <button onClick={() => scrollTo("hero")} className="text-white font-bold text-xl tracking-wide">
             הילית כספי
           </button>
           {/* Desktop nav */}
-          <div className="hidden md:flex items-center gap-8 text-white/90 text-sm font-medium">
+          <div className="hidden xl:flex items-center gap-4 text-white/90 text-sm font-medium">
             <button onClick={() => scrollTo("about")} className="hover:text-[#ffe27c] transition-colors">אודות</button>
             <button onClick={() => scrollTo("products")} className="hover:text-[#ffe27c] transition-colors">שירותים ומוצרים</button>
             <a href="/database" className="hover:text-[#ffe27c] transition-colors">מאגר רווקים</a>
@@ -252,7 +255,7 @@ export default function Home() {
             <a href="/blog" className="hover:text-[#ffe27c] transition-colors">מאמרים</a>
             <a href="/speaking" className="hover:text-[#ffe27c] transition-colors">הרצאות</a>
           </div>
-          <div className="hidden md:flex items-center gap-3">
+          <div className="hidden xl:flex items-center gap-3">
             {user?.role === "admin" && (
               <a href="/crm"
                 className="bg-white/20 text-white font-semibold px-4 py-2 rounded-full text-sm hover:bg-white/30 transition-all duration-300 border border-white/30">
@@ -263,13 +266,13 @@ export default function Home() {
               className="border border-white/35 bg-white/10 text-white font-bold px-4 py-2.5 rounded-full text-sm hover:bg-white/20 transition-all duration-200 active:scale-[.97]">
               האזור האישי
             </a>
-            <a href="/single-session"
+            <a href="/personal-matchmaking?from=home_navigation"
               className="bg-[#ffe27c] text-[#191265] font-bold px-5 py-2.5 rounded-full text-sm hover:bg-white transition-all duration-300 hover:scale-105">
-           ♡ פגישת היכרות
+              קליק אישי
             </a>
           </div>
           {/* Mobile menu button */}
-          <button onClick={() => setMenuOpen(!menuOpen)} className="md:hidden text-white text-2xl">
+          <button onClick={() => setMenuOpen(!menuOpen)} className="xl:hidden text-white text-2xl">
             {menuOpen ? "✕" : "☰"}
           </button>
         </div>
@@ -277,7 +280,7 @@ export default function Home() {
         <AnimatePresence>
           {menuOpen && (
             <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}
-              className="md:hidden bg-[#191265] border-t border-white/10">
+              className="xl:hidden bg-[#191265] border-t border-white/10">
               <div className="flex flex-col px-6 py-4 gap-4 text-white text-base">
                 {["about","products","podcast"].map(id => (
                   <button key={id} onClick={() => scrollTo(id)} className="text-right hover:text-[#ffe27c] transition-colors py-1">
@@ -286,6 +289,7 @@ export default function Home() {
                 ))}
                 <a href="/guide-free" className="text-right hover:text-[#ffe27c] transition-colors py-1">המדריך החינמי</a>
                 <a href="/database" className="text-right hover:text-[#ffe27c] transition-colors py-1">מאגר רווקים</a>
+                <a href="/personal-matchmaking?from=home_mobile_navigation" className="text-right font-bold text-[#ffe27c] py-1">קליק אישי, שידוך עם הילית</a>
                 <a href="/blog" className="text-right hover:text-[#ffe27c] transition-colors py-1">מאמרים</a>
                 <a href="/speaking" className="text-right hover:text-[#ffe27c] transition-colors py-1">הזמנת הרצאה</a>
                 <a href="/my-profile" className="rounded-xl border border-white/25 bg-white/10 px-4 py-3 text-center font-bold text-[#ffe27c]">כניסה לאזור האישי</a>
@@ -310,7 +314,7 @@ export default function Home() {
         <div className="absolute inset-0 opacity-10"
           style={{ backgroundImage: "radial-gradient(circle at 20% 80%, #ffe27c 0%, transparent 50%), radial-gradient(circle at 80% 20%, #1800ad 0%, transparent 50%)" }} />
 
-        <div className="relative z-10 max-w-6xl mx-auto px-6 pt-28 pb-16 grid md:grid-cols-2 gap-12 items-center w-full">
+        <div className="relative z-10 max-w-6xl mx-auto px-6 pt-48 pb-16 grid md:grid-cols-2 gap-12 items-center w-full">
           {/* Text side */}
           <motion.div initial={{ opacity: 0, x: 60 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.9, ease: [0.25, 0.1, 0.25, 1] }} className="order-2 md:order-1 text-right">
             <motion.div initial={{ opacity: 0, y: -20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3, duration: 0.6 }}
@@ -421,7 +425,7 @@ export default function Home() {
       </section>
 
       {/* ── ABOUT ── */}
-      <section id="about" className="bg-[#f0eadc] py-20 px-6" style={{ scrollMarginTop: '80px' }}>
+      <section id="about" className="bg-[#f0eadc] py-20 px-6" style={{ scrollMarginTop: '160px' }}>
         <div className="max-w-6xl mx-auto grid md:grid-cols-2 gap-16 items-center">
           <AnimatedSection>
             <motion.div variants={fadeUp} className="relative">
@@ -516,13 +520,24 @@ export default function Home() {
             <div className="text-center mb-14">
               <motion.p variants={fadeUp} className="text-[#1800ad] font-semibold text-sm uppercase tracking-widest mb-4">איך אני יכולה לעזור לך</motion.p>
               <motion.h2 variants={fadeUp} className="text-3xl md:text-4xl font-black text-[#191265] leading-tight">
-                בחרי את הדרך שלך<br />
+                הדרך שלך מתחילה כאן<br />
                 <span className="text-[#1800ad]">לזוגיות מאושרת</span>
               </motion.h2>
             </div>
 
-            <div className="grid md:grid-cols-3 gap-6">
+            <div className="grid md:grid-cols-2 gap-6">
               {[
+                {
+                  icon: "♡",
+                  badge: "השירות החדש",
+                  badgeColor: "bg-[#ffe27c] text-[#191265]",
+                  title: "קליק אישי",
+                  subtitle: "פגישה וחיפוש אישי עם הילית בלבד",
+                  text: "פגישה של שעה עם הילית עצמה, ולאחריה לפחות 5 הצעות התאמה במהלך 3 חודשים. חיפוש אישי מהמאגר וממעגלים נוספים לפי הצורך. המאגר כלול במחיר: 2,550 ₪. אם לא הושלמו 5 הצעות בזמן, ממשיכים עד השלמתן לפי התנאים.",
+                  cta: "לגלות את קליק אישי",
+                  ctaLink: "/personal-matchmaking?from=home_services",
+                  highlight: true,
+                },
                 {
                   icon: "💛",
                   badge: "הכי פופולרי",
@@ -532,7 +547,7 @@ export default function Home() {
                   text: "גישה למאגר הרווקים הבלעדי שלי - אנשים רציניים שעברו סינון קפדני. אני עושה את ה-matching בשבילך, בצורה אישית ומדויקת.",
                   cta: "לפרטים ולהצטרפות",
                   ctaLink: "/database",
-                  highlight: true,
+                  highlight: false,
                 },
                 {
                   icon: "💫",
@@ -540,7 +555,7 @@ export default function Home() {
                   badgeColor: "bg-[#191265] text-white",
                   title: "ליווי אישי",
                   subtitle: "תהליך עומק אישי",
-                  text: "תהליך ליווי אישי מעמיק שבו עובדים יחד על הדפוסים, בונים את הפרופיל הנכון, ומוצאים את הדרך לזוגיות.",
+                  text: "8 או 12 פגישות עם הילית או עם איש מקצוע מהצוות. עבודה על דפוסים, בחירה ויישום בעולם ההיכרויות. המאגר כלול, ללא התחייבות למספר הצעות או לזוגיות.",
                   cta: "לפרטים ולרכישה",
                   ctaLink: "/coaching",
                   highlight: false,
@@ -559,7 +574,7 @@ export default function Home() {
               ].map(({ icon, badge, badgeColor, title, subtitle, text, cta, ctaLink, ctaAction, highlight }) => (
                 <motion.div key={title} variants={fadeUp}
                   className={`rounded-3xl p-8 text-right flex flex-col border-2 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl ${
-                    highlight ? "bg-[#191265] border-[#191265] text-white shadow-2xl scale-105" : "bg-[#f0eadc] border-[#e9e8e8]"
+                    highlight ? "bg-[#191265] border-[#191265] text-white shadow-xl" : "bg-[#f0eadc] border-[#e9e8e8]"
                   }`}>
                   <div className="flex items-start justify-between mb-6">
                     <span className={`text-xs font-bold px-3 py-1 rounded-full ${badgeColor}`}>{badge}</span>
@@ -591,18 +606,19 @@ export default function Home() {
       </section>
 
       {/* ── PRODUCTS ── */}
-      <section id="products" className="bg-[#191265] py-20 px-6" style={{ scrollMarginTop: '80px' }}>
+      <section id="products" className="bg-[#191265] py-20 px-6" style={{ scrollMarginTop: '160px' }}>
         <AnimatedSection>
-          <div className="max-w-5xl mx-auto">
+          <div className="max-w-6xl mx-auto">
             <div className="text-center mb-14">
               <motion.p variants={fadeUp} className="text-[#ffe27c] font-semibold text-sm uppercase tracking-widest mb-4">כל המוצרים שלי</motion.p>
               <motion.h2 variants={fadeUp} className="text-3xl md:text-4xl font-black text-white leading-tight">
-                בחרי את הצעד הנכון<br />
+                הצעד הנכון<br />
                 <span className="text-[#ffe27c]">עבורך עכשיו</span>
               </motion.h2>
             </div>
 
-            <div className="grid md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-5">
+            <motion.div variants={fadeUp} className="mb-6"><PersonalMatchmakingFeature /></motion.div>
+            <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
               {/* 1 - DNA Quiz (free) */}
               <motion.div variants={fadeUp} className="bg-white/10 border border-white/20 rounded-3xl p-6 text-right flex flex-col hover:bg-white/15 transition-all duration-300">
                 <div className="text-3xl mb-3">🧬</div>
@@ -671,9 +687,9 @@ export default function Home() {
                 <h3 className="text-white font-black text-base mb-1">פגישת היכרות אישית</h3>
                 <p className="text-[#ffe27c] font-black text-lg mb-1">₪500</p>
                 <p className="text-white/60 text-sm leading-relaxed flex-1 mb-3">
-                  60 דקות אישיות איתי. נבין יחד מה מעכב אותך ונבנה דרך ברורה לזוגיות.
+                  60 דקות עם הילית או עם איש מקצוע מהצוות. מיפוי אישי ובחירת צעד להמשך, בלי התחייבות להצעות היכרות.
                 </p>
-                <p className="text-[#ffe27c]/70 text-xs mb-4">🎁 מקוזז מחבילת ליווי אישי</p>
+                <p className="text-[#ffe27c]/70 text-xs mb-4">500 ₪ מתקזזים ממחיר חבילת הליווי אם ממשיכים</p>
                 <a href="/single-session" className="block bg-[#ffe27c] text-[#191265] font-black text-sm py-3 rounded-xl text-center hover:bg-white transition-colors">
                   לפרטים ולקביעת פגישה
                 </a>
@@ -684,9 +700,10 @@ export default function Home() {
                 <div className="text-3xl mb-3">🤝</div>
                 <span className="inline-block bg-[#ffe27c]/20 text-[#ffe27c] text-xs font-bold px-3 py-1 rounded-full mb-3 w-fit">💎 ליווי אישי</span>
                 <h3 className="text-white font-black text-base mb-1">ליווי אישי - 8 או 12 פגישות</h3>
-                <p className="text-[#ffe27c] font-black text-lg mb-1">מ-₪3,360</p>
+                <p className="text-[#ffe27c] font-black text-lg mb-1">8 פגישות: 3,360 ₪</p>
+                <p className="text-[#ffe27c] font-bold text-sm mb-3">12 פגישות: 4,800 ₪</p>
                 <p className="text-white/60 text-sm leading-relaxed flex-1 mb-3">
-                  תהליך אישי עמוק - DNA זוגי, פרופיל, דפוסים, וליווי עד הזוגיות.
+                  עם הילית או עם איש מקצוע מהצוות. הבנה של הדפוסים ועבודה מעשית על בחירה, דייטים ובניית קשר. ללא התחייבות להיכרויות או לזוגיות.
                 </p>
                 <p className="text-[#ffe27c]/70 text-xs mb-4">🎁 הגישה למאגר הרווקים כלולה בתהליך</p>
                 <a href="/coaching" className="block bg-[#ffe27c] text-[#191265] font-black text-sm py-3 rounded-xl text-center hover:bg-white transition-colors">
@@ -699,7 +716,7 @@ export default function Home() {
       </section>
 
       {/* ── MATCHMAKING ── */}
-      <section id="matchmaking" className="bg-[#f0eadc] py-20 px-6" style={{ scrollMarginTop: '80px' }}>
+      <section id="matchmaking" className="bg-[#f0eadc] py-20 px-6" style={{ scrollMarginTop: '160px' }}>
         <div className="max-w-6xl mx-auto grid md:grid-cols-2 gap-16 items-center">
           <AnimatedSection>
             <motion.p variants={fadeUp} className="text-[#1800ad] font-semibold text-sm uppercase tracking-widest mb-4">מאגר הרווקים הבלעדי</motion.p>
@@ -757,7 +774,7 @@ export default function Home() {
       </section>
 
       {/* ── LEAD MAGNET ── */}
-      <section id="guide" className="bg-white py-20 px-6" style={{ scrollMarginTop: '80px' }}>
+      <section id="guide" className="bg-white py-20 px-6" style={{ scrollMarginTop: '160px' }}>
         <AnimatedSection>
           <div className="max-w-5xl mx-auto">
             {/* Free Guide CTA - top banner */}
@@ -811,13 +828,14 @@ export default function Home() {
                 </div>
                 <h3 className="text-xl font-black mb-2">ליווי אישי - שתי תוכניות</h3>
                 <p className="text-white/75 text-sm leading-relaxed mb-4">
-                  תהליך "הבנה" (8 פגישות) או תהליך "המסע" (12 פגישות). שניהם כוללים גישה למאגר הרווקים.
+                  עם הילית או עם איש מקצוע מהצוות. תהליך "הבנה" כולל 8 פגישות ותהליך "המסע" כולל 12 פגישות. שניהם כוללים גישה למאגר, ללא התחייבות למספר היכרויות.
                 </p>
-                <div className="flex items-center gap-3 mb-5">
-                  <span className="text-3xl font-black">מ-₪3,360</span>
+                <div className="space-y-2 mb-5">
+                  <p className="text-2xl font-black">הבנה: 3,360 ₪ <span className="text-sm font-medium text-white/70">420 ₪ לפגישה</span></p>
+                  <p className="text-2xl font-black">המסע: 4,800 ₪ <span className="text-sm font-medium text-white/70">400 ₪ לפגישה</span></p>
                 </div>
                 <div className="space-y-2 mb-6">
-                  {["8-12 פגישות אישיות עם הילית","ניתוח DNA זוגי מעמיק","בניית פרופיל אמיתי ומושך","כלים לשינוי דפוסים"].map(item => (
+                  {["8 או 12 פגישות, עם הילית או הצוות","ניתוח DNA זוגי מעמיק","בניית פרופיל אמיתי ומושך","כלים לשינוי דפוסים"].map(item => (
                     <div key={item} className="flex items-center gap-2 text-sm">
                       <span className="text-[#ffe27c]">✓</span>
                       <span className="text-white/80">{item}</span>
@@ -833,14 +851,16 @@ export default function Home() {
                   className="block w-full border-2 border-white/40 text-white font-semibold text-sm py-3 rounded-2xl hover:border-white/70 transition-all duration-300 text-center">
                   ♡ קודם רוצה לדבר? פגישת היכרות ₪500
                 </a>
+                <p className="mt-3 text-xs leading-6 text-white/70">פגישת ההיכרות מתקזזת ממחיר הליווי אם ממשיכים לתהליך.</p>
               </motion.div>
             </div>
+            <div className="mt-6"><PersonalMatchmakingFeature placement="home_guide_offers" /></div>
           </div>
         </AnimatedSection>
       </section>
 
       {/* ── PODCAST ── */}
-      <section id="podcast" className="bg-[#f0eadc] py-20 px-6" style={{ scrollMarginTop: '80px' }}>
+      <section id="podcast" className="bg-[#f0eadc] py-20 px-6" style={{ scrollMarginTop: '160px' }}>
         <div className="max-w-6xl mx-auto grid md:grid-cols-2 gap-16 items-center">
           <AnimatedSection>
             <motion.div variants={fadeUp} className="relative">

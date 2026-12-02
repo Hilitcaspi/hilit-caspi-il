@@ -4,6 +4,7 @@ import { sendEmail } from "./brevo";
 import { getDb } from "./db";
 import { getMissingProfileFields } from "./matchmakingMetrics";
 import { buildSignedUnsubscribeUrl, isEmailMarketingSuppressed } from "./emailUnsubscribe";
+import { personalMatchmakingEmailHtml, personalMatchmakingEmailText } from "./emailProductRecommendations";
 
 const SITE_BASE = "https://hilitcaspi.com";
 const JOURNEY_KEY = "database_session_upsell_v1";
@@ -92,7 +93,7 @@ export function buildSessionJourneyEmail(
       : `<h2 style="font-size:24px">${firstName}, אם עדיין נכון לך שנכיר אותך לעומק</h2><p>רצינו להזכיר שפגישת היכרות אישית זמינה למי שרוצה לקבל תמונה מדויקת יותר על הדפוסים, הבחירות והצעד הבא שלו או שלה.</p>`;
   const content = septemberOfferEnabled
     ? `${intro}<p>אלו שירותים נפרדים ואופציונליים. הם אינם משנים את החברות שלך במאגר ואינם רכישה של התאמה או הבטחה למספר התאמות.</p><div style="margin:22px 0;padding:18px;border:1px solid #e4cf67;border-radius:14px;background:#fff9dc"><strong>מבצע ספטמבר עד 30.9.2026</strong><p style="margin:8px 0 0">ההטבות זמינות בעמוד המבצע בלבד ואינן כוללות את המאגר או את תהליכי הליווי.</p></div>${cta(`${SITE_BASE}/september?utm_source=database&utm_medium=email&utm_campaign=september_followup&utm_content=post_registration`, "לצפייה בהצעות ספטמבר")}<p style="font-size:13px;color:#777">אם זה לא מתאים כרגע, אין צורך לעשות דבר. החברות הרגילה במאגר ממשיכה ללא שינוי.</p>`
-    : `${intro}<p>הפגישה מתקיימת עם הילית או עם איש מקצוע מהצוות שעבר הכשרה ועובד בליווי שלה. זהו שירות נפרד ואופציונלי, לא רכישה של התאמה ולא הבטחה למספר התאמות.</p>${priceBlock}${cta(sessionUrl, isPlus ? "קביעת פגישת Plus ב־450 ש״ח" : "פרטים וקביעת פגישה")}<p style="font-size:13px;color:#777">אם זה לא מתאים כרגע, אין צורך לעשות דבר. החברות הרגילה במאגר ממשיכה ללא שינוי.</p>`;
+    : `${intro}<p>הפגישה היא בת 60 דקות ומתקיימת עם הילית או עם איש מקצוע מהצוות שעבר הכשרה ועובד בליווי שלה. זהו שירות נפרד ואופציונלי, לא רכישה של התאמה ולא הבטחה למספר התאמות או לזוגיות. אם ממשיכים לליווי, התשלום על הפגישה מתקזז לפי תנאי ההצעה.</p>${priceBlock}${cta(sessionUrl, isPlus ? "קביעת פגישת Plus ב־450 ש״ח" : "פרטים וקביעת פגישה")}${personalMatchmakingEmailHtml(`database_session_journey_stage_${stage}`)}<p style="font-size:13px;color:#777">אם זה לא מתאים כרגע, אין צורך לעשות דבר. החברות הרגילה במאגר ממשיכה ללא שינוי.</p>`;
   return {
     subject: stage === 1
       ? `${single.firstName || "היי"}, רוצה שנכיר אותך מעבר לפרופיל?`
@@ -102,7 +103,7 @@ export function buildSessionJourneyEmail(
     htmlBody: frame(content, single.email || ""),
     textBody: septemberOfferEnabled
       ? `${single.firstName || "היי"}, לאחר ההצטרפות למאגר אפשר לבחור שירות נפרד ואופציונלי במבצע ספטמבר: פגישה ב־450 ש״ח, קורס ב־125 ש״ח או מדריך ב־75 ש״ח. המבצע אינו כולל את המאגר או ליווי. ${SITE_BASE}/september?utm_source=database&utm_medium=email&utm_campaign=september_followup&utm_content=post_registration`
-      : `${single.firstName || "היי"}, פגישת היכרות אישית עם הילית או איש מקצוע מהצוות זמינה כשירות נפרד ואופציונלי. ${isPlus ? "לחברי Plus: 450 ש״ח במקום 500 ש״ח. " : "מחיר: 500 ש״ח. "}${sessionUrl}`,
+      : `${single.firstName || "היי"}, פגישת היכרות אישית של 60 דקות עם הילית או איש מקצוע מהצוות זמינה כשירות נפרד ואופציונלי. אין התחייבות להצעות התאמה או לזוגיות. התשלום מתקזז אם ממשיכים לליווי, לפי תנאי ההצעה. ${isPlus ? "לחברי Plus: 450 ש״ח במקום 500 ש״ח. " : "מחיר: 500 ש״ח. "}${sessionUrl}\n\n${personalMatchmakingEmailText(`database_session_journey_stage_${stage}`)}`,
   };
 }
 

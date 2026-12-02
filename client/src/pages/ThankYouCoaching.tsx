@@ -6,7 +6,7 @@
 import { motion } from "framer-motion";
 import { Link } from "wouter";
 
-const WHATSAPP_URL = "https://wa.me/972552442334?text=" + encodeURIComponent("היי הילית! רכשתי חבילת ליווי אישי 8 פגישות באתר ואשמח לעזרה 🙏");
+const WHATSAPP_URL = "https://wa.me/972552442334?text=" + encodeURIComponent("היי הילית, רכשתי חבילת ליווי אישי באתר ואשמח לעזרה.");
 const INSTAGRAM_URL = "https://www.instagram.com/hilitcaspi_relationship";
 
 export default function ThankYouCoaching() {
@@ -42,14 +42,14 @@ export default function ThankYouCoaching() {
             ברוכים הבאים לתהליך
           </h1>
           <p className="text-[#727272] text-lg leading-relaxed mb-8">
-            תודה על האמון. קיבלתי את הרכישה שלך ואני שמח/ה לקבל אותך.
+            תודה על האמון. הרכישה של חבילת הליווי התקבלה.
             <br />
             <br />
-            ניצור קשר ביום העסקים הבא כדי לקבוע את הפגישה הראשונה שלנו.
-            בינתיים - ישלח אלייך מייל עם פרטים נוספים ועם הסבר על הכניסה החינמית למאגר הרווקים.
+            הצוות ייצור קשר ביום העסקים הבא לתיאום הפגישה הראשונה. הפגישות יתקיימו עם הילית או עם צוות הליווי שלה, בהתאם לחבילה שנבחרה.
+            פרטי הרכישה והסבר על הגישה למאגר יישלחו למייל שנמסר ברכישה.
             <br />
             <br />
-            <span className="text-[#191265] font-bold">הילית</span>
+            <span className="text-[#191265] font-bold">הילית והצוות</span>
           </p>
         </motion.div>
 
@@ -63,9 +63,9 @@ export default function ThankYouCoaching() {
           <h2 className="text-[#191265] font-black text-xl mb-4">מה קורה עכשיו?</h2>
           <div className="space-y-4">
             {[
-              { num: "1", text: "מייל אישור + קישור למאגר הרווקים נשלח אלייך" },
-              { num: "2", text: "הילית תצור קשר ביום העסקים הבא לקביעת הפגישה הראשונה" },
-              { num: "3", text: "פגישות של עבודה אמיתית, עמוקה, ומשנה חיים" },
+              { num: "1", text: "אישור הרכישה ופרטי ההמשך יישלחו למייל שנמסר בתשלום." },
+              { num: "2", text: "הצוות ייצור קשר ביום העסקים הבא לקביעת הפגישה הראשונה עם הילית או עם צוות הליווי שלה." },
+              { num: "3", text: 'מתחילים בליווי האישי לפי החבילה שנרכשה: "הבנה" עם 8 פגישות או "המסע" עם 12 פגישות. הליווי אינו מבטיח זוגיות או נמשך עד למציאתה.' },
             ].map((step) => (
               <div key={step.num} className="flex items-start gap-3">
                 <div className="w-8 h-8 bg-[#ffe27c] rounded-full flex items-center justify-center flex-shrink-0 font-black text-[#191265] text-sm">
@@ -78,9 +78,9 @@ export default function ThankYouCoaching() {
 
           {/* Database bonus */}
           <div className="mt-6 bg-[#191265]/5 border border-[#191265]/20 rounded-xl px-4 py-4 text-right">
-            <p className="text-[#191265] font-bold text-sm mb-1">הבונוס שלך</p>
+            <p className="text-[#191265] font-bold text-sm mb-1">הגישה למאגר כלולה בחבילה</p>
             <p className="text-[#727272] text-xs leading-relaxed">
-              כחלק מחבילת הליווי, תקבלי גישה למאגר הרווקים הבלעדי ללא תשלום נוסף. הקישור יישלח למייל.
+              הגישה למאגר הרווקים כלולה ללא תשלום נוסף ותופעל לאחר הפגישה הראשונה ומילוי שאלון ה-DNA הזוגי, בהתאם לתנאי הליווי. הגישה אינה מבטיחה קבלת הצעות היכרות, מספר הצעות או תדירות, ואינה כוללת את ההתחייבות ל-5 הצעות של "קליק אישי". ההסבר על הפעלת הגישה יישלח למייל.
             </p>
           </div>
         </motion.div>
@@ -104,7 +104,7 @@ export default function ThankYouCoaching() {
             </div>
           </div>
           <p className="text-white/80 text-sm leading-relaxed">
-            קיבלתי את הרכישה שלך ואני כבר מחכה לפגישה הראשונה שלנו. אם יש שאלות בינתיים, אני זמינ/ה בוואטסאפ.
+            תודה על הבחירה להתחיל בעבודה אישית. יחד עם צוות הליווי שלי נלווה את התהליך בהתאם לחבילה שנבחרה. לשאלות בינתיים אפשר לפנות בוואטסאפ.
           </p>
         </motion.div>
 
