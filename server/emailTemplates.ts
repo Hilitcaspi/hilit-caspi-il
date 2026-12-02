@@ -1556,11 +1556,11 @@ export function buildMatchProposalEmail(params: MatchEmailProfileDetails & {
     ? `${params.compatibilityScore}%` : "";
   const yesLabel = params.recipientGender === "female" ? "מאשרת התאמה" : params.recipientGender === "male" ? "מאשר התאמה" : "אישור התאמה";
   const noLabel = params.recipientGender === "female" ? "לא מאשרת התאמה" : params.recipientGender === "male" ? "לא מאשר התאמה" : "לא לאשר התאמה";
-  const instruction = `כדי להשיב להצעה, יש ללחוץ על אחד הכפתורים שמופיעים למטה, בתחתית המייל: ״${yesLabel}״ או ״${noLabel}״. התגובה נרשמת דרך הכפתורים, ולא במענה למייל.`;
+  const instruction = `כדי להשיב להצעה, יש לפתוח את עמוד ההצעה דרך אחד הכפתורים בתחתית המייל: ״${yesLabel}״ או ״${noLabel}״. בעמוד שייפתח יש לבחור במפורש אם לאשר או לא לאשר. התשובה נשמרת רק לאחר הבחירה בעמוד — פתיחת הקישור או מענה למייל אינם שומרים תשובה.`;
   const intro = isBoost
     ? (isBoostSender
-      ? "בקשת ה־Boost שלך נשלחה לשני הצדדים. התשלום ושליחת ה־Boost אינם אישור להתאמה. גם האישור שלך עדיין נדרש במייל. ההצעה לא נבחרה או נבדקה אישית על ידי הילית."
-      : "נשלחה עבורך התאמה במסגרת מסלול Boost. ההתאמה ממתינה לאישור שלך במייל. ההצעה לא נבחרה או נבדקה אישית על ידי הילית.")
+      ? "בקשת ה־Boost שלך נשלחה לשני הצדדים. התשלום ושליחת ה־Boost אינם אישור להתאמה. גם האישור שלך עדיין נדרש בעמוד ההצעה. ההצעה לא נבחרה או נבדקה אישית על ידי הילית."
+      : "נשלחה עבורך התאמה במסגרת מסלול Boost. ההתאמה ממתינה לאישור שלך בעמוד ההצעה. ההצעה לא נבחרה או נבדקה אישית על ידי הילית.")
     : "יש לך הצעת התאמה חדשה במאגר של הילית. כדאי לקרוא את הפרטים ולבחור אם מתאים לך להכיר.";
   const mutualNote = "פרטי יצירת הקשר נחשפים רק אחרי אישור הדדי. אם שני הצדדים מאשרים, יישלח לשניהם מייל המשך עם פרטי הקשר.";
   const content = `
@@ -1581,6 +1581,7 @@ export function buildMatchProposalEmail(params: MatchEmailProfileDetails & {
     ${score ? `<p style="font-size:15px;color:#191265;">ציון התאמה אלגוריתמי: <strong>${score}</strong>. הציון הוא נקודת פתיחה להיכרות, לא הבטחה לזוגיות.</p>` : ""}
     <a href="${matchLink(params.yesUrl)}" style="display:block;background:#ffe27c;color:#191265!important;font-weight:800;font-size:18px;text-align:center;padding:18px 24px;border-radius:12px;text-decoration:none;margin:16px 0;">${yesLabel}</a>
     <a href="${matchLink(params.noUrl)}" style="display:block;background:#fff;border:2px solid #191265;color:#191265!important;font-weight:700;font-size:16px;text-align:center;padding:14px 24px;border-radius:12px;text-decoration:none;margin:8px 0;">${noLabel}</a>
+    <p style="font-size:13px;color:#191265;">הכפתורים פותחים את עמוד ההצעה. כדי שהתשובה תישמר, יש לבחור גם בעמוד שייפתח.</p>
     <p style="font-size:12px;color:#727272;">${mutualNote}</p>
     <p style="font-size:12px;color:#727272;">אין מחויבות להמשך קשר. הקישורים אישיים; לשמירה על הפרטיות אין להעביר אותם לאחרים.</p>
     ${matchServiceSignature()}
@@ -1591,7 +1592,7 @@ export function buildMatchProposalEmail(params: MatchEmailProfileDetails & {
       ? (isBoostSender ? `בקשת ה־Boost שלך נשלחה ומחכה לאישור${score ? ` · ${score}` : ""}` : `התאמת Boost מחכה לאישור${score ? ` · ${score}` : ""}`)
       : `יש לך הצעת התאמה חדשה${score ? ` · ${score}` : ""}`,
     htmlBody: matchServiceTemplate(content, params.recipientEmail, params.singleId),
-    textBody: [instruction, `שלום ${firstName},`, intro.replace("נשלחה עבורך התאמה במסגרת מסלול Boost. ההתאמה ממתינה לאישור שלך במייל.", "נשלחה עבורך התאמה במסגרת מסלול Boost והיא ממתינה לאישור שלך במייל."),
+    textBody: [instruction, `שלום ${firstName},`, intro,
       matchPhotoUrl ? `תמונה: ${matchPhotoUrl}` : "", `ההתאמה: ${matchFirstName}`, matchFactsText(facts),
       about ? `תיאור עצמי:\n${about}` : "", note ? `${noteHeading}:\n${note}\n${noteAttribution}` : "",
       dna ? `DNA זוגי: ${dna}` : "", score ? `ציון התאמה אלגוריתמי: ${score}. הציון אינו הבטחה לזוגיות.` : "",

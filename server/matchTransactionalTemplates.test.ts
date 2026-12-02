@@ -84,6 +84,25 @@ describe("transactional match proposal", () => {
   it("exports the same pre-approval sanitizer for the response-page API", () => {
     expect(redactMatchProposalText("אוהבת מוזיקה 050-765-4321 private@example.test")).toBe("אוהבת מוזיקה [פרטי קשר מוסתרים] [פרטי קשר מוסתרים]");
   });
+  it.each([
+    { proposalSource: "manual" as const },
+    { proposalSource: "boost" as const, boostRole: "sender" as const },
+    { proposalSource: "boost" as const, boostRole: "recipient" as const },
+  ])("requires an explicit decision on the opened page, not the email link (%j)", source => {
+    const email = buildMatchProposalEmail({ ...proposal, ...source });
+    for (const body of [email.htmlBody, email.textBody]) {
+      expect(body).toContain("התשובה נשמרת רק לאחר הבחירה בעמוד");
+      expect(body).toContain("פתיחת הקישור או מענה למייל אינם שומרים תשובה");
+      expect(body).not.toContain("התגובה נרשמת דרך הכפתורים");
+      expect(body).not.toContain("האישור שלך עדיין נדרש במייל");
+    }
+    const links = [...email.htmlBody.matchAll(/<a\s+href="([^"]+)"[^>]*>([^<]+)<\/a>/g)];
+    const affirmative = links.find(([, , label]) => label === "מאשר התאמה");
+    const negative = links.find(([, , label]) => label === "לא מאשר התאמה");
+    expect(affirmative?.[1]).toBe(proposal.yesUrl.replaceAll("&", "&amp;"));
+    expect(negative?.[1]).toBe(proposal.noUrl.replaceAll("&", "&amp;"));
+  });
+
   it("includes all provided safe profile facts in both MIME bodies", () => {
     const email = buildMatchProposalEmail(proposal);
     for (const body of [email.htmlBody, email.textBody]) {
@@ -325,8 +344,10 @@ describe("proposal button location", () => {
   it("places the bottom-button instruction in HTML and text for both recipient genders", () => {
     for (const recipientGender of ["male", "female"] as const) {
       const email = buildMatchProposalEmail({ firstName: "בדיקה", matchFirstName: "בדיקה", recipientGender, compatibilityScore: 80, yesUrl: "https://hilitcaspi.com/match/respond?token=synthetic", noUrl: "https://hilitcaspi.com/match/respond?token=synthetic" });
-      expect(email.htmlBody).toContain("הכפתורים שמופיעים למטה, בתחתית המייל");
-      expect(email.textBody).toContain("הכפתורים שמופיעים למטה, בתחתית המייל");
+      expect(email.htmlBody).toContain("אחד הכפתורים בתחתית המייל");
+      expect(email.textBody).toContain("אחד הכפתורים בתחתית המייל");
+      expect(email.htmlBody).toContain("בעמוד שייפתח יש לבחור במפורש");
+      expect(email.textBody).toContain("בעמוד שייפתח יש לבחור במפורש");
     }
   });
 });

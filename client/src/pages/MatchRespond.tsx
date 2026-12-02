@@ -4,6 +4,7 @@
  * Legacy response=yes|no query parameters never submit a vote automatically.
  */
 import React, { useRef, useState } from "react";
+import { useSearch } from "wouter";
 import { trpc } from "@/lib/trpc";
 import AnonymousBoostSilhouette from "@/components/AnonymousBoostSilhouette";
 
@@ -17,6 +18,7 @@ type ParticipantResponse = {
   closed?: boolean;
   lateFeedback?: boolean;
   canRespond?: boolean;
+  success?: boolean;
 };
 
 /** Outcome is interpreted only AFTER this participant's vote was saved. */
@@ -25,8 +27,7 @@ export function getSavedResponseOutcome(
   submittedDecision?: "yes" | "no"
 ): ResponseOutcome {
   if (response.responseOutcome) return response.responseOutcome;
-  if (response.lateFeedback || response.status === "rejected")
-    return "not_matched";
+  if (response.lateFeedback) return "not_matched";
   if (response.closed || response.status === "expired") return "closed";
   if (
     response.status === "matched" &&
@@ -34,11 +35,23 @@ export function getSavedResponseOutcome(
   )
     return "matched";
   if (
-    response.myDecision === false ||
-    (!response.alreadyResponded && submittedDecision === "no")
+    (response.alreadyResponded && response.myDecision === false) ||
+    (response.success && !response.alreadyResponded && submittedDecision === "no")
   )
     return "not_matched";
+  // A raw rejection may be a manual closure; default false is not a saved no.
+  if (response.status === "rejected") return "closed";
   return "waiting";
+}
+
+/** The mutation confirms the write only until saved participant details arrive. */
+export function getDisplayedSavedOutcome(
+  details: ParticipantResponse | null | undefined,
+  interimOutcome?: ResponseOutcome
+): ResponseOutcome | undefined {
+  return details?.alreadyResponded
+    ? getSavedResponseOutcome(details)
+    : interimOutcome;
 }
 
 const EDUCATION_LABELS: Record<string, string> = {
@@ -65,8 +78,14 @@ const FEMALE_RELIGIOSITY_LABELS: Record<string, string> = {
 };
 
 export default function MatchRespond() {
-  const params = new URLSearchParams(window.location.search);
+  const params = new URLSearchParams(useSearch());
   const token = params.get("token") ?? "";
+  // Search-only navigation remounts the vote state and callbacks for this token.
+  // A prior token's result (including a late callback) cannot appear here.
+  return <MatchRespondForToken key={token} token={token} />;
+}
+
+function MatchRespondForToken({ token }: { token: string }) {
   const submissionInFlight = useRef(false);
   const [result, setResult] = useState<
     | { kind: "idle" | "loading" | "error" | "closed" | "expired" }
@@ -74,7 +93,7 @@ export default function MatchRespond() {
   >({ kind: "idle" });
 
   // Non-destructive: loading this page (including legacy links) never consumes a token.
-  const { data, isLoading, error, refetch } =
+  const { data, isLoading, isFetching, error, refetch } =
     trpc.matchmaking.getMatchDetails.useQuery(
       { token },
       { enabled: !!token, retry: false }
@@ -96,14 +115,8 @@ export default function MatchRespond() {
         kind: "saved",
         outcome: getSavedResponseOutcome(res, variables.response),
       });
-      void refetch().then(fresh => {
-        if (fresh.data?.alreadyResponded) {
-          setResult({
-            kind: "saved",
-            outcome: getSavedResponseOutcome(fresh.data),
-          });
-        }
-      });
+      // Query data drives the view; do not freeze a snapshot in local state.
+      void refetch();
     },
     onError: err => {
       submissionInFlight.current = false;
@@ -128,17 +141,28 @@ export default function MatchRespond() {
   };
 
   if (!token) return <ErrorScreen message="קישור לא תקין" />;
+  const savedOutcome = getDisplayedSavedOutcome(
+    data,
+    result.kind === "saved" ? result.outcome : undefined
+  );
+  if (savedOutcome)
+    return (
+      <SavedResponseScreen
+        outcome={savedOutcome}
+        onRefresh={() => void refetch()}
+        isRefreshing={isFetching}
+        refreshFailed={!!error}
+      />
+    );
   if (result.kind === "loading") {
     return (
       <Screen>
         <h1 className="text-2xl font-bold text-[#191265]" role="status">
-          שומרת את הבחירה שלך...
+          הבחירה שלך נשמרת...
         </h1>
       </Screen>
     );
   }
-  if (result.kind === "saved")
-    return <SavedResponseScreen outcome={result.outcome} />;
   if (result.kind === "expired") return <ExpiredScreen />;
   if (result.kind === "closed") return <ClosedScreen />;
   if (result.kind === "error") {
@@ -164,7 +188,7 @@ export default function MatchRespond() {
     return (
       <Screen>
         <h1 className="text-2xl font-bold text-[#191265]" role="status">
-          טוענת את הפרטים...
+          הפרטים נטענים...
         </h1>
       </Screen>
     );
@@ -173,8 +197,6 @@ export default function MatchRespond() {
     return <ErrorScreen message="הקישור פג תוקף או אינו תקין" />;
 
   const responseView: ParticipantResponse = data;
-  if (data.alreadyResponded)
-    return <SavedResponseScreen outcome={getSavedResponseOutcome(data)} />;
   if (data.isExpired) return <ExpiredScreen />;
   // Eligibility, not the partner's answer, controls whether this is a proposal.
   if (responseView.closed || responseView.canRespond === false)
@@ -328,7 +350,17 @@ export default function MatchRespond() {
   );
 }
 
-export function SavedResponseScreen({ outcome }: { outcome: ResponseOutcome }) {
+export function SavedResponseScreen({
+  outcome,
+  onRefresh,
+  isRefreshing = false,
+  refreshFailed = false,
+}: {
+  outcome: ResponseOutcome;
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
+  refreshFailed?: boolean;
+}) {
   return (
     <Screen>
       <div role="status" aria-live="polite">
@@ -350,8 +382,8 @@ export function SavedResponseScreen({ outcome }: { outcome: ResponseOutcome }) {
               יש התאמה הדדית!
             </h2>
             <p className="text-[#727272] text-lg leading-relaxed">
-              שניכם בחרתם כן. רק כעת ניתן להעביר לשניכם את פרטי יצירת הקשר. אפשר
-              לבדוק את פרטי ההתאמה באזור האישי.
+              שני הצדדים בחרו כן. רק כעת ניתן להעביר את פרטי יצירת הקשר לשני
+              הצדדים. אפשר לבדוק את פרטי ההתאמה באזור האישי.
             </p>
           </>
         ) : outcome === "closed" ? (
@@ -360,11 +392,28 @@ export function SavedResponseScreen({ outcome }: { outcome: ResponseOutcome }) {
           </p>
         ) : (
           <p className="text-[#727272] text-lg leading-relaxed">
-            ממתינים לתשובת הצד השני. רק לאחר ששניכם תאשרו יישלחו פרטי יצירת
-            הקשר.
+            ממתינים לתשובת הצד השני. פרטי יצירת הקשר יישלחו רק לאחר אישור של
+            שני הצדדים.
           </p>
         )}
       </div>
+      {outcome === "waiting" && onRefresh && (
+        <>
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={isRefreshing}
+            className="mt-6 rounded-full bg-[#ffe27c] px-6 py-3 font-bold text-[#191265] disabled:opacity-50"
+          >
+            {isRefreshing ? "בודקים אם יש עדכון..." : "בדיקת עדכון"}
+          </button>
+          {refreshFailed && !isRefreshing && (
+            <p className="mt-3 text-sm text-[#727272]" role="status">
+              לא ניתן לבדוק עדכון כרגע. הבחירה שלך שמורה, ואפשר לנסות שוב.
+            </p>
+          )}
+        </>
+      )}
       <Footer />
     </Screen>
   );

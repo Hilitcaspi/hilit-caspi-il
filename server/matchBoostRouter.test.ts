@@ -751,7 +751,7 @@ describe("match boost privacy and payment gate", () => {
         boostRole: "recipient",
       });
       expect(recipient.htmlBody).toContain("נשלחה עבורך התאמת Boost שמחכה לאישור שלך");
-      expect(recipient.textBody).toContain("נשלחה עבורך התאמה במסגרת מסלול Boost והיא ממתינה לאישור שלך במייל");
+      expect(recipient.textBody).toContain("נשלחה עבורך התאמה במסגרת מסלול Boost. ההתאמה ממתינה לאישור שלך בעמוד ההצעה");
       expect(recipient.htmlBody).not.toContain("נשלחה אליך התאמת Boost");
     }
   });

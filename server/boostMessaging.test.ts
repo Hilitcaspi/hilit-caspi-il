@@ -26,7 +26,7 @@ describe("Boost dual-approval messaging", () => {
     expect(email.htmlBody).toContain("זו התאמה שהגיעה עבורך דרך שירות Boost");
     expect(email.htmlBody).toContain("לא נבחרה ונשלחה אישית על ידי הילית");
     expect(email.htmlBody).toContain("נשלחה עבורך התאמה במסגרת מסלול Boost");
-    expect(email.htmlBody).toContain("ההתאמה ממתינה לאישור שלך במייל");
+    expect(email.htmlBody).toContain("ההתאמה ממתינה לאישור שלך בעמוד ההצעה");
     expect(email.htmlBody).toContain("לא נבחרה או נבדקה אישית על ידי הילית");
     expect(email.htmlBody).toContain(baseParams.yesUrl);
     expect(email.htmlBody).toContain(baseParams.noUrl);
@@ -40,7 +40,7 @@ describe("Boost dual-approval messaging", () => {
     expect(email.subject).toContain("בקשת ה־Boost שלך נשלחה ומחכה לאישור");
     expect(email.htmlBody).toContain("בקשת ה־Boost שלך נשלחה לשני הצדדים");
     expect(email.htmlBody).toContain("התשלום ושליחת ה־Boost אינם אישור להתאמה");
-    expect(email.textBody).toContain("גם האישור שלך עדיין נדרש במייל");
+    expect(email.textBody).toContain("גם האישור שלך עדיין נדרש בעמוד ההצעה");
     expect(email.htmlBody).toContain(baseParams.yesUrl);
     expect(email.htmlBody).toContain(baseParams.noUrl);
     expect(email.htmlBody).toContain(baseParams.matchPhotoUrl);

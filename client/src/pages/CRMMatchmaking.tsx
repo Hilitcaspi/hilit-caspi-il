@@ -522,12 +522,20 @@ export default function CRMMatchmaking() {
       trpc: { context: { skipBatch: true } },
     },
   );
+  // A decline is a response, and only personally exposed proposals can warn.
+  const { data: responseSummaries = {}, refetch: refetchResponses, isLoading: responsesLoading, isError: responsesError } = trpc.matchmaking.getResponseSummaries.useQuery(undefined, {
+    enabled: !!user && user.role === "admin",
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+    trpc: { context: { skipBatch: true } },
+  });
   const refetchMatches = useCallback(async () => {
     // The compact index is authoritative for lifecycle/counts. Detail is a
-    // one-row cache and must never outlive a refreshed index.
+    // one-row cache and must never outlive a refreshed index. Refresh response
+    // summaries too so externally recorded answers clear nonresponse warnings.
     await trpcUtils.matchmaking.getCrmMatchDetails.invalidate(undefined, { refetchType: "none" });
-    return refetchMatchIndex();
-  }, [refetchMatchIndex, trpcUtils]);
+    return Promise.all([refetchMatchIndex(), refetchResponses()]);
+  }, [refetchMatchIndex, refetchResponses, trpcUtils]);
   const matchIndexReady = !matchIndexLoading && !matchIndexError;
   const { data: tokens = [], refetch: refetchTokens } = trpc.invites.getAll.useQuery(undefined, {
     enabled: !!user && user.role === "admin" && activeTab === "tokens",
@@ -898,14 +906,6 @@ export default function CRMMatchmaking() {
       refetchInactive(),
     ]);
   };
-
-  // A decline is a response, and only personally exposed proposals can warn.
-  const { data: responseSummaries = {}, refetch: refetchResponses, isLoading: responsesLoading, isError: responsesError } = trpc.matchmaking.getResponseSummaries.useQuery(undefined, {
-    enabled: !!user && user.role === "admin",
-    staleTime: 30_000,
-    refetchOnWindowFocus: false,
-    trpc: { context: { skipBatch: true } },
-  });
   const profileById = useMemo(
     () => new Map<number, any>((singles as Array<any>).map(single => [single.id, single])),
     [singles],
