@@ -13,6 +13,13 @@ import {
   shouldRetryTransientQuery,
   transientQueryRetryDelay,
 } from "@/lib/queryRetry";
+import { disableNativeScrollRestoration, resetViewportScroll } from "@/lib/scrollNavigation";
+
+// Do this before React and lazy pages render, not after browser restoration.
+if (!["matchbyhilit.com", "www.matchbyhilit.com"].includes(window.location.hostname)) {
+  disableNativeScrollRestoration();
+  resetViewportScroll();
+}
 
 // Initialize behavior tracking (Hotjar-style)
 initBehaviorTracker();

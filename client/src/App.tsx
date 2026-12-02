@@ -12,6 +12,8 @@ import ContextualUpsell from "@/components/ContextualUpsell";
 import VerifiedPurchaseTracker from "@/components/VerifiedPurchaseTracker";
 import ClientSeoHead from "@/components/ClientSeoHead";
 import PrivacyFooter from "@/components/PrivacyFooter";
+import PageScrollReset from "@/components/PageScrollReset";
+import BackToTop from "@/components/BackToTop";
 
 // Eagerly loaded (critical path)
 import DnaQuiz from "@/pages/DnaQuiz";
@@ -306,7 +308,7 @@ function HeRouter() {
     <>
       <ClientSeoHead />
       <ReferrerDetector />
-      <ScrollToTop />
+      <PageScrollReset />
       <HePurchaseTracker />
       <Suspense fallback={<div className="min-h-screen bg-[#191265] flex items-center justify-center"><div className="w-8 h-8 border-4 border-[#ffe27c] border-t-transparent rounded-full animate-spin"></div></div>}>
         <Switch>
@@ -435,6 +437,7 @@ function HeRouter() {
       </Suspense>
       <PrivacyFooter />
       <ContextualUpsell />
+      <BackToTop />
     </>
   );
 }

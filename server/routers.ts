@@ -109,6 +109,7 @@ import { hashActor, recordSelfServiceEventSafely } from "./usageMetrics";
 import { isInvalidMatchPlaceholder } from "./invalidMatchPlaceholder";
 import { requestRegistrationResumeLink } from "./registrationResumeLink";
 import { isSafeBlogCoverImage, sanitizeBlogContent } from "./blogContent";
+import { mergePersonalMatchmakingArticles, personalMatchmakingArticle } from "../shared/personalMatchmakingArticles";
 
 // ─── Payment log ring buffer (in-memory, last 200 entries) ─────────────────────
 const PAYMENT_LOG_BUFFER: string[] = [];
@@ -6842,8 +6843,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
       .input(z.object({ limit: z.number().min(1).max(50).default(20) }).optional())
       .query(async ({ input }) => {
         const db = await getDb();
-        if (!db) return [];
-        return db.select({
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+        const posts = await db.select({
           id: blogPosts.id,
           title: blogPosts.title,
           slug: blogPosts.slug,
@@ -6856,17 +6857,18 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         })
           .from(blogPosts)
           .where(eq(blogPosts.isPublished, true))
-          .orderBy(desc(blogPosts.publishedAt))
-          .limit(input?.limit ?? 20);
+          .orderBy(desc(blogPosts.publishedAt));
+        return mergePersonalMatchmakingArticles(posts).slice(0, input?.limit ?? 20).map(({ id, title, slug, excerpt, coverImage, tags, publishedAt, createdAt, updatedAt }) => ({ id, title, slug, excerpt, coverImage, tags, publishedAt, createdAt, updatedAt }));
       }),
     getBySlug: publicProcedure
       .input(z.object({ slug: z.string() }))
       .query(async ({ input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-        const [post] = await db.select().from(blogPosts)
+        const [storedPost] = await db.select().from(blogPosts)
           .where(and(eq(blogPosts.slug, input.slug), eq(blogPosts.isPublished, true)))
           .limit(1);
+        const post = storedPost ?? personalMatchmakingArticle(input.slug);
         if (!post) throw new TRPCError({ code: "NOT_FOUND", message: "מאמר לא נמצא" });
         return { ...post, content: sanitizeBlogContent(post.content) };
       }),

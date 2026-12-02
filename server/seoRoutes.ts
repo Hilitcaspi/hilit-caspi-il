@@ -3,6 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { blogPosts } from "../drizzle/schema";
 import { getDb } from "./db";
 import { sanitizeBlogContent } from "./blogContent";
+import { mergePersonalMatchmakingArticles, personalMatchmakingArticle } from "../shared/personalMatchmakingArticles";
 import { PRIVACY_SECTIONS, PRIVACY_CONTACT, PRIVACY_UPDATED } from "../shared/israeliPrivacyPolicy";
 import { blogStructuredData, serializeStructuredData } from "../shared/blogStructuredData";
 import {
@@ -216,8 +217,9 @@ async function requireDb() {
 export const publicBlogReader: SeoBlogReader = {
   async list() {
     const db = await requireDb();
-    // Same fields, order and explicit limit as the public Blog page; no private table.
-    return db
+    // Merge before limiting so even an older CMS row wins a slug collision.
+    // Only public blog fields are selected; no private table is read.
+    const posts = await db
       .select({
         id: blogPosts.id,
         title: blogPosts.title,
@@ -229,8 +231,8 @@ export const publicBlogReader: SeoBlogReader = {
       })
       .from(blogPosts)
       .where(eq(blogPosts.isPublished, true))
-      .orderBy(desc(blogPosts.publishedAt))
-      .limit(50);
+      .orderBy(desc(blogPosts.publishedAt));
+    return mergePersonalMatchmakingArticles(posts).slice(0, 50).map(({ id, title, slug, excerpt, coverImage, tags, publishedAt }) => ({ id, title, slug, excerpt, coverImage, tags, publishedAt }));
   },
   async article(slug) {
     const db = await requireDb();
@@ -239,11 +241,11 @@ export const publicBlogReader: SeoBlogReader = {
       .from(blogPosts)
       .where(and(eq(blogPosts.slug, slug), eq(blogPosts.isPublished, true)))
       .limit(1);
-    return post ?? null;
+    return post ?? personalMatchmakingArticle(slug);
   },
   async sitemap() {
     const db = await requireDb();
-    return db
+    const posts = await db
       .select({
         slug: blogPosts.slug,
         publishedAt: blogPosts.publishedAt,
@@ -252,6 +254,7 @@ export const publicBlogReader: SeoBlogReader = {
       .from(blogPosts)
       .where(eq(blogPosts.isPublished, true))
       .orderBy(desc(blogPosts.publishedAt));
+    return mergePersonalMatchmakingArticles(posts).map(({ slug, publishedAt, updatedAt }) => ({ slug, publishedAt, updatedAt }));
   },
 };
 function formatDate(timestamp: number): string {

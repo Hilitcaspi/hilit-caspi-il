@@ -9,6 +9,7 @@ import { blogPosts, type BlogPost } from "../drizzle/schema";
 import { publicProcedure, router, teamProcedure } from "./_core/trpc";
 import type { TrpcContext } from "./_core/context";
 import { isSafeBlogCoverImage, sanitizeBlogContent } from "./blogContent";
+import { mergePersonalMatchmakingArticles, personalMatchmakingArticle } from "../shared/personalMatchmakingArticles";
 
 // Compile the actual blog block, without loading unrelated payment/provider routers.
 const source = ts.createSourceFile("routers.ts", readFileSync(new URL("./routers.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
@@ -23,8 +24,8 @@ const getDb = vi.fn();
 const compiled = ts.transpileModule(`const blogRouter = ${blogBlock};`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
-const blogRouter = new Function("router", "publicProcedure", "teamProcedure", "z", "getDb", "blogPosts", "eq", "and", "desc", "TRPCError", "sanitizeBlogContent", "isSafeBlogCoverImage", `${compiled}\nreturn blogRouter;`)(
-  router, publicProcedure, teamProcedure, z, getDb, blogPosts, eq, and, desc, TRPCError, sanitizeBlogContent, isSafeBlogCoverImage,
+const blogRouter = new Function("router", "publicProcedure", "teamProcedure", "z", "getDb", "blogPosts", "eq", "and", "desc", "TRPCError", "sanitizeBlogContent", "isSafeBlogCoverImage", "mergePersonalMatchmakingArticles", "personalMatchmakingArticle", `${compiled}\nreturn blogRouter;`)(
+  router, publicProcedure, teamProcedure, z, getDb, blogPosts, eq, and, desc, TRPCError, sanitizeBlogContent, isSafeBlogCoverImage, mergePersonalMatchmakingArticles, personalMatchmakingArticle,
 );
 const now = 1_800_000_000_000;
 const dialect = new MySqlDialect();
@@ -63,6 +64,8 @@ function harness(initial: BlogPost[] = []) {
         orderBy: vi.fn(() => chain),
         limit: vi.fn(async (limit: number) => rows.filter(row => matches(row, predicate)).slice(0, limit).map(row =>
           projection ? Object.fromEntries(Object.keys(projection).map(key => [key, row[key as keyof BlogPost]])) : { ...row })),
+        then: (resolve: (value: unknown[]) => unknown, reject?: (error: unknown) => unknown) => Promise.resolve(rows.filter(row => matches(row, predicate)).map(row =>
+          projection ? Object.fromEntries(Object.keys(projection).map(key => [key, row[key as keyof BlogPost]])) : { ...row })).then(resolve, reject),
       };
       return chain;
     }),
@@ -111,8 +114,9 @@ describe("blog router publishing and protected editing (mock DB only)", () => {
     const { predicates } = harness([fixture(), fixture({ id: 42, slug: "public", isPublished: true, publishedAt: now - 100 })]);
     const caller = blogRouter.createCaller(context());
     const list = await caller.list();
-    expect(list.map((post: BlogPost) => post.id)).toEqual([42]);
-    expect(list[0]).toMatchObject({ createdAt: now - 100_000, updatedAt: now - 50_000 });
+    const cms = list.filter((post: BlogPost) => post.id > 0);
+    expect(cms.map((post: BlogPost) => post.id)).toEqual([42]);
+    expect(cms[0]).toMatchObject({ createdAt: now - 100_000, updatedAt: now - 50_000 });
     await expect(caller.getBySlug({ slug: "synthetic-article" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(predicates.every(query => query.sql.includes("`isPublished` = ?"))).toBe(true);
   });

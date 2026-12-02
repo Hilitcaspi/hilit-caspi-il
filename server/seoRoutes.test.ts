@@ -334,7 +334,7 @@ describe("published-only reader and XML", () => {
     }
     const articleQuery = dialect.sqlToQuery(where.mock.calls[1][0]);
     expect(articleQuery.params).toContain("synthetic-slug");
-    expect(query.limit).toHaveBeenCalledWith(50);
+    expect(query.limit).not.toHaveBeenCalledWith(50); // Public limit is applied after merging versioned articles.
     expect(query.limit).toHaveBeenCalledWith(1);
   });
   it("throws DB unavailability instead of returning an empty list or fake missing article", async () => {
@@ -377,7 +377,7 @@ describe("HTTP middleware isolation and production wiring", () => {
     vi.mocked(getDb).mockResolvedValue({
       select: () => ({
         from: () => ({
-          where: () => ({ orderBy: () => ({ limit: async () => [post] }) }),
+          where: () => ({ orderBy: () => Promise.resolve([post]) }),
         }),
       }),
     } as any);
