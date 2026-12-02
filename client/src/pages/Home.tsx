@@ -248,7 +248,7 @@ export default function Home() {
           {/* Desktop nav */}
           <div className="hidden xl:flex items-center gap-4 text-white/90 text-sm font-medium">
             <button onClick={() => scrollTo("about")} className="hover:text-[#ffe27c] transition-colors">אודות</button>
-            <button onClick={() => scrollTo("products")} className="hover:text-[#ffe27c] transition-colors">שירותים ומוצרים</button>
+            <button onClick={() => scrollTo("services")} className="hover:text-[#ffe27c] transition-colors">שירותים ומוצרים</button>
             <a href="/database" className="hover:text-[#ffe27c] transition-colors">מאגר רווקים</a>
             <button onClick={() => scrollTo("podcast")} className="hover:text-[#ffe27c] transition-colors">פודקאסט</button>
             <a href="/guide-free" className="hover:text-[#ffe27c] transition-colors">המדריך החינמי</a>
@@ -282,9 +282,9 @@ export default function Home() {
             <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}
               className="xl:hidden bg-[#191265] border-t border-white/10">
               <div className="flex flex-col px-6 py-4 gap-4 text-white text-base">
-                {["about","products","podcast"].map(id => (
+                {["about","services","podcast"].map(id => (
                   <button key={id} onClick={() => scrollTo(id)} className="text-right hover:text-[#ffe27c] transition-colors py-1">
-                    {id === "about" ? "אודות" : id === "products" ? "שירותים ומוצרים" : "פודקאסט"}
+                    {id === "about" ? "אודות" : id === "services" ? "שירותים ומוצרים" : "פודקאסט"}
                   </button>
                 ))}
                 <a href="/guide-free" className="text-right hover:text-[#ffe27c] transition-colors py-1">המדריך החינמי</a>
@@ -514,12 +514,12 @@ export default function Home() {
       </section>
 
       {/* ── SERVICES ── */}
-      <section id="services" className="bg-white py-20 px-6">
+      <section id="services" aria-labelledby="home-services-title" className="bg-white py-20 px-6" style={{ scrollMarginTop: '160px' }}>
         <AnimatedSection>
           <div className="max-w-5xl mx-auto">
             <div className="text-center mb-14">
-              <motion.p variants={fadeUp} className="text-[#1800ad] font-semibold text-sm uppercase tracking-widest mb-4">איך אני יכולה לעזור לך</motion.p>
-              <motion.h2 variants={fadeUp} className="text-3xl md:text-4xl font-black text-[#191265] leading-tight">
+              <motion.p variants={fadeUp} className="text-[#1800ad] font-semibold text-sm uppercase tracking-widest mb-4">השירותים שלנו</motion.p>
+              <motion.h2 id="home-services-title" variants={fadeUp} className="text-3xl md:text-4xl font-black text-[#191265] leading-tight">
                 הדרך שלך מתחילה כאן<br />
                 <span className="text-[#1800ad]">לזוגיות מאושרת</span>
               </motion.h2>
@@ -617,8 +617,8 @@ export default function Home() {
               </motion.h2>
             </div>
 
-            <motion.div variants={fadeUp} className="mb-6"><PersonalMatchmakingFeature /></motion.div>
             <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
+              <motion.div variants={fadeUp} className="flex"><PersonalMatchmakingFeature variant="card" placement="home_products" /></motion.div>
               {/* 1 - DNA Quiz (free) */}
               <motion.div variants={fadeUp} className="bg-white/10 border border-white/20 rounded-3xl p-6 text-right flex flex-col hover:bg-white/15 transition-all duration-300">
                 <div className="text-3xl mb-3">🧬</div>

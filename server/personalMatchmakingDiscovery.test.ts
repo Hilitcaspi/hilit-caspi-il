@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import PersonalMatchmakingFeature from "../client/src/components/PersonalMatchmakingFeature";
 import { PERSONAL_MATCHMAKING_OFFER as OFFER } from "../shared/personalMatchmakingOffer";
 
 const read = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
@@ -11,8 +14,47 @@ describe("personal matchmaking discovery and product distinction", () => {
   it("places the new service in navigation, services and both product entry points", () => {
     expect(home).toContain("home_navigation");
     expect(home).toContain("home_services");
-    expect(home).toContain("<PersonalMatchmakingFeature />");
+    expect(home).toContain('<PersonalMatchmakingFeature variant="card" placement="home_products" />');
     expect(home).toContain('placement="home_guide_offers"');
+  });
+  it("places the compact personal service first inside the actual product grid", () => {
+    const products = home.slice(home.indexOf('<section id="products"'), home.indexOf("{/* ── MATCHMAKING", home.indexOf('<section id="products"')));
+    const grid = products.indexOf('className="grid md:grid-cols-2 xl:grid-cols-3 gap-5"');
+    const personal = products.indexOf('<PersonalMatchmakingFeature variant="card"');
+    expect(grid).toBeGreaterThan(0);
+    expect(personal).toBeGreaterThan(grid);
+    expect(personal).toBeLessThan(products.indexOf("{/* 1 - DNA Quiz"));
+    expect(products.match(/<PersonalMatchmakingFeature/g)).toHaveLength(1);
+  });
+  it("routes desktop and mobile service navigation to services rather than skipping it", () => {
+    expect(home).toContain('scrollTo("services")');
+    expect(home).toContain('["about","services","podcast"]');
+    expect(home).not.toContain('scrollTo("products")');
+    const services = home.slice(home.indexOf('<section id="services"'), home.indexOf("{/* ── PRODUCTS"));
+    expect(services).toContain("השירותים שלנו");
+    expect(services).toContain("scrollMarginTop: '160px'");
+    expect(services.indexOf('title: "קליק אישי"')).toBeLessThan(services.indexOf('title: "מאגר הרווקים"'));
+  });
+  it("renders the product grid card with accurate pricing, Hilit-only meeting and canonical link", () => {
+    const html = renderToStaticMarkup(createElement(PersonalMatchmakingFeature, { variant: "card", placement: "home_products" }));
+    expect(html).toContain('data-variant="card"');
+    expect(html).toContain("קליק אישי");
+    expect(html).toContain("2,550 ₪");
+    expect(html).toContain("2,251 ₪");
+    expect(html).toContain("DATABASE299");
+    expect(html).toContain("60 דקות עם הילית עצמה");
+    expect(html).toContain("לפחות 5 הצעות התאמה במהלך 3 חודשים מהפגישה");
+    expect(html).toContain("לא לדייטים או לזוגיות");
+    expect(html).toContain('href="/personal-matchmaking?from=home_products"');
+    expect(html).not.toContain("utm_source");
+    expect(html.match(/<article/g)).toHaveLength(1);
+  });
+  it("keeps the existing full featured card for the guide offer without duplicating articles", () => {
+    const html = renderToStaticMarkup(createElement(PersonalMatchmakingFeature, { placement: "home_guide_offers" }));
+    expect(html).toContain('href="/personal-matchmaking?from=home_guide_offers"');
+    expect(html).toContain("יום עסקים");
+    expect(html).not.toContain('data-variant="card"');
+    expect(html.match(/<article/g)).toHaveLength(1);
   });
   it("uses canonical prices, coupon and credit in the featured card", () => {
     expect(feature).toContain("OFFER.price.toLocaleString");
