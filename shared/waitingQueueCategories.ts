@@ -12,6 +12,8 @@ export type WaitingCategoryProfile = WaitingQueueProfile & {
   firstName?: string | null;
   lastName?: string | null;
   photoUrl?: string | null;
+  isCoachingClient?: boolean | null;
+  isNotBasic?: boolean | null;
   isMatchingDifficult?: boolean | null;
   isPersonalMatchmaking?: boolean | null;
   isVipWeekly?: boolean | null;
@@ -71,7 +73,11 @@ export function selectWaitingQueueCategory<T extends WaitingCategoryProfile>(
       blocked: evidence.blockingIds.has(profile.id),
       difficulty: profile.isMatchingDifficult === true,
       personalMatchmaking: profile.isPersonalMatchmaking === true,
-      vipWeekly: profile.isVipWeekly === true,
+      // VIP is an operational weekly-priority view. It intentionally includes
+      // the explicit sun marker as well as the existing staff-priority markers.
+      vipWeekly: profile.isVipWeekly === true
+        || profile.isCoachingClient === true
+        || profile.isNotBasic === true,
     };
     for (const key of WAITING_QUEUE_CATEGORIES) {
       if (flags[key]) summary[key === "feedback" ? "fromFeedback" : key]++;

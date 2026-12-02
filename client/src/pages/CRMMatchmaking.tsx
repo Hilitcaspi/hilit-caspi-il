@@ -3314,8 +3314,17 @@ export default function CRMMatchmaking() {
                 const isExpanded = waitingExpandedId === s.id;
                 const sentHistory = s.matchHistory || [];
                 const receivedThisWeek = sentHistory.some((entry: any) => Number(entry.sentAt || 0) >= startOfCurrentWeek());
+                const personalStart = Number(s.personalMatchmakingStartedAt || 0);
+                const personalWindowEnd = personalStart + 90 * 86400000;
+                const personalMatchCount = personalStart > 0
+                  ? sentHistory.filter((entry: any) => {
+                    const sentAt = Number(entry.sentAt || 0);
+                    return sentAt >= personalStart && sentAt <= personalWindowEnd;
+                  }).length
+                  : 0;
                 const isPersonalQueue = unmatchedView === "personalMatchmaking";
                 const isVipQueue = unmatchedView === "vipWeekly";
+                const isVipQueueMember = s.isVipWeekly === true || s.isCoachingClient === true || s.isNotBasic === true;
                 return <section key={s.id} data-waiting-member={s.id} className={`rounded-xl shadow-sm overflow-hidden ${profile.isCoachingClient ? "bg-pink-50 border border-pink-200" : "bg-white border border-orange-100"}`}>
                   <div className="p-4">
                     <div className="flex flex-col sm:flex-row items-start gap-3">
@@ -3324,8 +3333,8 @@ export default function CRMMatchmaking() {
                         <div className="flex flex-wrap gap-2 items-center">
                           <h3 className="font-bold text-[#191265]">{s.firstName} {s.lastName || ""}</h3><ProfileStaffMarkers profile={profile} compact />
                           <span className="rounded-full bg-orange-100 px-2 py-1 text-xs font-bold text-orange-800">{s.waitingDays} ימים ללא התאמה שנשלחה</span>
-                          {isPersonalQueue && <span className="rounded-full bg-violet-100 px-2 py-1 text-xs font-bold text-violet-900">💘 {Math.min(sentHistory.length, 5)}/5 התאמות · נכנס לפני {elapsedSince(s.personalMatchmakingStartedAt)}</span>}
-                          {isVipQueue && <span className={`rounded-full px-2 py-1 text-xs font-bold ${receivedThisWeek ? "bg-green-100 text-green-800" : "bg-yellow-100 text-yellow-900"}`}>{receivedThisWeek ? "✓ קיבל/ה התאמה השבוע" : `☀️ נכנס/ה לפני ${elapsedSince(s.vipWeeklyStartedAt)} · נדרשת התאמה השבוע`}</span>}
+                          {isPersonalQueue && <span className="rounded-full bg-violet-100 px-2 py-1 text-xs font-bold text-violet-900">💘 {Math.min(personalMatchCount, 5)}/5 התאמות ב־3 חודשים · נכנס לפני {elapsedSince(s.personalMatchmakingStartedAt)}</span>}
+                          {isVipQueue && isVipQueueMember && <span className={`rounded-full px-2 py-1 text-xs font-bold ${receivedThisWeek ? "bg-green-100 text-green-800" : "bg-yellow-100 text-yellow-900"}`}>{receivedThisWeek ? "✓ קיבל/ה התאמה השבוע" : `☀️ עדיפות VIP שבועית${s.vipWeeklyStartedAt ? ` · נכנס/ה לפני ${elapsedSince(s.vipWeeklyStartedAt)}` : " · מלווה/דורש תשומת לב"}`}</span>}
                           {!s.lastMatchAt && <span className="rounded-full bg-red-50 px-2 py-1 text-xs text-red-700">טרם תועדה שליחה</span>}
                           {profile.plusStatus === "active" && profile.plusBillingStatus === "active" && <span className="rounded-full bg-[#191265] text-[#ffe27c] px-2 py-1 text-xs font-bold">Plus פעיל</span>}
                           {profile.boostStatus === "active" && <span className="rounded-full bg-fuchsia-100 text-fuchsia-800 px-2 py-1 text-xs font-bold">אישור Boost פעיל</span>}
