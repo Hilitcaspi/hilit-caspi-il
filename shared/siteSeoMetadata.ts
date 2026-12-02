@@ -41,11 +41,11 @@ export const PUBLIC_ROUTE_META: Readonly<Record<string, SeoMeta>> = {
       "פגישה אישית על הבחירות והכיוון בדרך לזוגיות. אפשרויות התיאום עם הילית ומלוות הצוות בעמוד הפגישה.",
   },
   "/personal-matchmaking": {
-    title: "שידוך אישי עם הילית כספי | דוך שידוך, בדרך לאהבה",
+    title: "שידוך אישי עם הילית כספי | קליק אישי, בדרך לאהבה",
     description: PERSONAL_MATCHMAKING_OFFER.description,
   },
   "/terms/personal-matchmaking": {
-    title: "תקנון דוך שידוך | שידוך אישי עם הילית כספי",
+    title: "תקנון קליק אישי | שידוך אישי עם הילית כספי",
     description: "תנאי מסלול השידוך האישי: פגישה עם הילית, חיפוש אישי, לפחות 5 הצעות, המשך חיפוש עד השלמתן, פרטיות, תשלום וזכויות ביטול. אין הבטחה לזוגיות.",
   },
   "/november-love": {

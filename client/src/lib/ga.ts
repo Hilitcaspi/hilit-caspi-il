@@ -45,6 +45,8 @@ function push(event: Record<string, unknown>) {
 }
 
 // ─── Products catalogue ────────────────────────────────────────────────────────
+// Existing item_id values are stable analytics identities, not current prices.
+// Keep them across price changes so historical product reporting stays continuous.
 export const GA_PRODUCTS = {
   database: {
     item_id: "database_299",
@@ -64,14 +66,14 @@ export const GA_PRODUCTS = {
     item_id: "coaching_2960",
     item_name: "ליווי אישי 8 פגישות",
     item_category: "coaching",
-    price: 2960,
+    price: 3360,
     currency: "ILS",
   },
   coaching_mas: {
     item_id: "coaching_mas_4200",
     item_name: "ליווי אישי 12 פגישות",
     item_category: "coaching",
-    price: 4200,
+    price: 4800,
     currency: "ILS",
   },
   guide: {
@@ -139,7 +141,7 @@ export const GA_PRODUCTS = {
   },
   personal_matchmaking: {
     item_id: "personal_matchmaking_2550",
-    item_name: "דוך שידוך — מסלול שידוכים אישי",
+    item_name: "קליק אישי — מסלול שידוכים אישי",
     item_category: "matchmaking",
     price: 2550,
     currency: "ILS",

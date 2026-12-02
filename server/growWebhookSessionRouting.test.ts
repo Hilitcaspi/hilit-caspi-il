@@ -27,6 +27,13 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("Grow introductory-session routing", () => {
+  it.each(["קליק אישי", "דוך שידוך"])("keeps %s payment descriptions bound to personal matchmaking", name => {
+    expect(detectProductByDesc(`${name} - מסלול שידוכים אישי עם הילית כספי`)).toBe("personal_matchmaking");
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+    expect(mocks.notifyOwner).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("classifies canonical introductory-session descriptions without guessing coaching from amount alone", () => {
     expect(detectProductByDesc("פגישת היכרות אישית וליווי")).toBe("session");
     expect(detectProductByDesc("פגישת הכרות אישית")).toBe("session");

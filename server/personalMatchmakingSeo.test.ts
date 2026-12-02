@@ -99,8 +99,9 @@ describe("public personal matchmaking SEO", () => {
       expect(page.html).toContain(escapeHtml(faq.question));
       expect(page.html).toContain(escapeHtml(faq.answer));
     }
+    expect(page.html).toContain("בשנה האחרונה שידכתי מעל 400 זוגות");
     expect(page.html).not.toMatch(
-      /aria-hidden="true"|display:\s*none|visibility:\s*hidden|<input|<form|<noscript|400|AggregateRating|reviewCount/
+      /aria-hidden="true"|display:\s*none|visibility:\s*hidden|<input|<form|<noscript|AggregateRating|reviewCount/
     );
     const source = readFileSync(
       new URL(
@@ -124,7 +125,7 @@ describe("public personal matchmaking SEO", () => {
       expect(page.html).toContain(`${index + 1}. ${escapeHtml(section.title)}`);
       expect(page.html).toContain(escapeHtml(section.text));
     }
-    expect(page.html).toContain("תקנון דוך שידוך");
+    expect(page.html).toContain("תקנון קליק אישי");
     expect(page.html).toContain('href="/personal-matchmaking"');
     expect(page.html).toContain('href="mailto:hilitcaspi@gmail.com"');
     expect(page.html).toContain('href="tel:0552442334"');

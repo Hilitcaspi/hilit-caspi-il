@@ -1255,3 +1255,60 @@ describe("Grow native 1.3.5 boot contract (local SDK in VM, synthetic assets onl
     expect(fetchMock.mock.calls.every(([url]) => url.startsWith("https://synthetic.example.test/grow-sdk/"))).toBe(true);
   });
 });
+
+describe("personal-matchmaking validated total summary (real component, offline)", () => {
+  function descendants(node: any): any[] {
+    if (Array.isArray(node)) return node.flatMap(descendants);
+    if (!node || typeof node !== "object") return [];
+    return [node, ...descendants(node.props?.children)];
+  }
+  function summary(tree: any) {
+    return descendants(tree).find(node => node.props?.["data-testid"] === "personal-matchmaking-total");
+  }
+  function text(node: any): string {
+    if (Array.isArray(node)) return node.map(text).join("");
+    if (node == null || typeof node === "boolean") return "";
+    if (typeof node !== "object") return String(node);
+    return text(node.props?.children);
+  }
+
+  it("shows full 2550 ILS without a strike-through for an unvalidated DATABASE299 prefill, and no summary for other products", () => {
+    const validateCoupon = vi.fn();
+    const h = walletHarness(true, true, false, {
+      product: "personal_matchmaking", showCoupon: true,
+      prefillCoupon: "DATABASE299", prefillEmail: "", validateCoupon,
+    });
+    const price = summary(h.render().tree);
+    expect(price).toBeDefined();
+    expect(text(price)).toContain("2,550");
+    expect(text(price)).not.toContain("2,251");
+    expect(descendants(price).some(node => node.type === "s")).toBe(false);
+    expect(validateCoupon).not.toHaveBeenCalled();
+    expect(h.createProcess).not.toHaveBeenCalled();
+    expect(h.renderPaymentOptions).not.toHaveBeenCalled();
+    for (const product of ["coaching", "coaching_mas", "guide"] as const) {
+      expect(summary(walletHarness(true, true, false, { product }).render().tree)).toBeUndefined();
+    }
+  });
+
+  it("shows 2251 ILS and strikes only the genuine original 2550 after DATABASE299 passes server validation, without opening checkout", async () => {
+    let resolveCoupon!: (result: unknown) => void;
+    const validateCoupon = vi.fn(() => new Promise(resolve => { resolveCoupon = resolve; }));
+    const h = walletHarness(true, true, false, {
+      product: "personal_matchmaking", showCoupon: true, prefillCoupon: "DATABASE299", validateCoupon,
+    });
+    const before = summary(h.render().tree);
+    expect(text(before)).toContain("2,550");
+    expect(descendants(before).some(node => node.type === "s")).toBe(false);
+    expect(validateCoupon).toHaveBeenCalledOnce();
+    expect(validateCoupon.mock.calls[0][0]).toMatchObject({ code: "DATABASE299", product: "personal_matchmaking" });
+    resolveCoupon({ valid: true, code: "DATABASE299", discountAmount: 299 });
+    await vi.advanceTimersByTimeAsync(0);
+    const price = summary(h.render().tree);
+    expect(text(descendants(price).find(node => node.type === "strong"))).toBe("2,251 ₪");
+    expect(text(descendants(price).find(node => node.type === "s"))).toBe("2,550 ₪");
+    expect(h.createProcess).not.toHaveBeenCalled();
+    expect(h.renderPaymentOptions).not.toHaveBeenCalled();
+    expect(h.saveLead).not.toHaveBeenCalled();
+  });
+});

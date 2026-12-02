@@ -72,9 +72,9 @@ export default function ProfileStaffMarkers({
         </span>
       )}
       {personalMatchmaking && (
-        <span className={`inline-flex items-center rounded-full bg-violet-100 text-violet-900 ${badgeClass}`} data-profile-personal-matchmaking="true" aria-label="דוך שידוך">
+        <span className={`inline-flex items-center rounded-full bg-violet-100 text-violet-900 ${badgeClass}`} data-profile-personal-matchmaking="true" aria-label="קליק אישי">
           <HeartHandshake className={iconClass} aria-hidden="true" />
-          <span>דוך שידוך</span>
+          <span>קליק אישי</span>
         </span>
       )}
       {vipWeekly && (

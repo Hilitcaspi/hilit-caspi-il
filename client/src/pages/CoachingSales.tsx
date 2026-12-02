@@ -1,8 +1,8 @@
 import { getSalesPromoCoupon } from "@/lib/novemberPromoPolicy";
 /**
  * CoachingSales - דף מכירה לשתי חבילות ליווי אישי
- * תהליך "הבנה": 8 פגישות - ₪2,960 (₪370 לפגישה)
- * תהליך "המסע": 12 פגישות - ₪4,200 (₪350 לפגישה)
+ * תהליך "הבנה": 8 פגישות - ₪3,360 (₪420 לפגישה)
+ * תהליך "המסע": 12 פגישות - ₪4,800 (₪400 לפגישה)
  * שתיהן כוללות: כניסה למאגר הרווקים + פגישת היכרות ₪500 מתקזזת
  */
 
@@ -189,9 +189,9 @@ export default function CoachingSales() {
 
                 <div className="border-t border-[#191265]/10 pt-5 mb-5">
                   <div className="flex items-baseline gap-2 mb-1">
-                    <span className="text-[#191265] font-black text-4xl">₪2,960</span>
+                    <span className="text-[#191265] font-black text-4xl">₪3,360</span>
                   </div>
-                  <p className="text-[#727272] text-xs">₪370 לפגישה · אפשרות לתשלומים</p>
+                  <p className="text-[#727272] text-xs">₪420 לפגישה · אפשרות לתשלומים</p>
                 </div>
 
                 <GrowWallet
@@ -236,9 +236,9 @@ export default function CoachingSales() {
 
                 <div className="border-t border-white/10 pt-5 mb-5">
                   <div className="flex items-baseline gap-2 mb-1">
-                    <span className="text-[#ffe27c] font-black text-4xl">₪4,200</span>
+                    <span className="text-[#ffe27c] font-black text-4xl">₪4,800</span>
                   </div>
-                  <p className="text-white/50 text-xs">₪350 לפגישה (זול יותר לפגישה!) · אפשרות לתשלומים</p>
+                  <p className="text-white/50 text-xs">₪400 לפגישה · אפשרות לתשלומים</p>
                 </div>
 
                 <GrowWallet
@@ -291,8 +291,7 @@ export default function CoachingSales() {
                     לאחר התשלום תקבלו הסבר מלא על הכניסה למאגר ואיך להפעיל את הגישה.
                   </p>
                   <div className="flex items-center gap-3">
-                    <span className="text-white/50 text-lg line-through">₪499</span>
-                    <span className="text-[#ffe27c] font-black text-xl">חינם עבורכם</span>
+                    <span className="text-[#ffe27c] font-black text-xl">כלול במחיר התהליך, ללא תשלום נוסף</span>
                   </div>
                 </div>
               </div>
@@ -362,7 +361,7 @@ export default function CoachingSales() {
             <motion.div variants={fadeUp} className="flex flex-col gap-4 max-w-md mx-auto mb-6">
               <GrowWallet
                 product="coaching"
-                buttonLabel='תהליך "הבנה" - ₪2,960'
+                buttonLabel='תהליך "הבנה" - ₪3,360'
                 termsPath="/terms/coaching"
                 prefillEmail={recoveryEmail}
                 prefillCoupon={recoveryCoupon}
@@ -370,7 +369,7 @@ export default function CoachingSales() {
               />
               <GrowWallet
                 product="coaching_mas"
-                buttonLabel='תהליך "המסע" - ₪4,200'
+                buttonLabel='תהליך "המסע" - ₪4,800'
                 termsPath="/terms/coaching"
                 prefillEmail={recoveryEmail}
                 prefillCoupon={recoveryCoupon}

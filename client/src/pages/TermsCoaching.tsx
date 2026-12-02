@@ -1,7 +1,7 @@
 /**
  * TermsCoaching - תקנון חבילות ליווי אישי (הבנה / המסע)
  * Route: /terms/coaching
- * Updated: June 2026 — Grow compliance: address, age limit, provider liability
+ * Updated: December 2026 — current package prices; Grow compliance retained
  */
 import { motion } from "framer-motion";
 import { Link } from "wouter";
@@ -38,7 +38,7 @@ export default function TermsCoaching() {
         >
           <h1 className="text-3xl font-black text-[#191265] mb-2">תקנון - חבילות ליווי אישי</h1>
           <p className="text-[#727272] text-sm mb-10">
-            תהליך "הבנה" (8 פגישות) ותהליך "המסע" (12 פגישות) | עודכן לאחרונה: יוני 2026
+            תהליך "הבנה" (8 פגישות) ותהליך "המסע" (12 פגישות) | המחירים עודכנו: 2 בדצמבר 2026
           </p>
 
           <div className="bg-white rounded-3xl p-8 shadow-sm space-y-8 text-right">
@@ -70,11 +70,12 @@ export default function TermsCoaching() {
             <section>
               <h2 className="text-[#191265] font-black text-lg mb-3">2. תיאור השירות</h2>
               <ul className="text-[#727272] text-sm leading-relaxed space-y-2 list-disc list-inside">
-                <li><strong>תהליך "הבנה"</strong> — 8 פגישות ליווי אישי 1:1 עם הילית כספי. מחיר: ₪2,960 (₪370 לפגישה).</li>
-                <li><strong>תהליך "המסע"</strong> — 12 פגישות ליווי אישי 1:1 עם הילית כספי, כולל ליווי בוואטסאפ בין הפגישות. מחיר: ₪4,200 (₪350 לפגישה).</li>
+                <li><strong>תהליך "הבנה"</strong> — 8 פגישות ליווי אישי 1:1 עם הילית כספי. מחיר: ₪3,360 (₪420 לפגישה).</li>
+                <li><strong>תהליך "המסע"</strong> — 12 פגישות ליווי אישי 1:1 עם הילית כספי, כולל ליווי בוואטסאפ בין הפגישות. מחיר: ₪4,800 (₪400 לפגישה).</li>
+                <li>המחירים המוצגים חלים על רכישות חדשות בלבד. ברכישה שכבר אושרה, הסכום המקורי שאושר ונגבה נשמר ללא שינוי.</li>
                 <li>הפגישות מתקיימות בקליניקה ברמת השרון, בקליניקה בתל אביב, או בזום - לבחירת הלקוח/ה.</li>
                 <li>משך כל פגישה: 60 דקות.</li>
-                <li>שתי החבילות כוללות גישה למאגר הרווקים הבלעדי (שווי ₪499) - ראו סעיף 6.</li>
+                <li>שתי החבילות כוללות גישה למאגר הרווקים הבלעדי ללא תשלום נוסף - ראו סעיף 6.</li>
                 <li>ניתן לנכות את עלות פגישת ההיכרות (₪500) מהמחיר המלא של כל חבילה.</li>
               </ul>
             </section>
@@ -111,7 +112,7 @@ export default function TermsCoaching() {
             <section>
               <h2 className="text-[#191265] font-black text-lg mb-3">6. מאגר הרווקים הבלעדי - תנאי שימוש</h2>
               <ul className="text-[#727272] text-sm leading-relaxed space-y-2 list-disc list-inside">
-                <li>כחלק מחבילת הליווי, הלקוח/ה מקבל/ת גישה חינמית למאגר הרווקים הבלעדי (שווי ₪499).</li>
+                <li>כחלק מחבילת הליווי, הלקוח/ה מקבל/ת גישה למאגר הרווקים הבלעדי ללא תשלום נוסף.</li>
                 <li>הגישה תופעל לאחר קיום הפגישה הראשונה ומילוי שאלון ה-DNA הזוגי.</li>
                 <li>פרטי הפרופיל גלויים אך ורק לאנשים שהילית בחרה לחשוף אותם בפניהם, בהתאם להתאמות שזיהתה.</li>
                 <li>לא יועברו פרטי קשר ישירים ללא הסכמת שני הצדדים.</li>

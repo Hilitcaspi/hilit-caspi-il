@@ -4,7 +4,7 @@ export type WaitingTreatmentView = "over14" | "personalMatchmaking" | "vipWeekly
 export type WaitingTreatmentSummary = { over14: number; fromFeedback: number; neverDelivered: number; missingPhoto: number; difficulty: number; blocked: number; personalMatchmaking: number; vipWeekly: number };
 export const WAITING_TREATMENT_TABS: { id: WaitingTreatmentView; label: string; count?: keyof WaitingTreatmentSummary }[] = [
   { id: "over14", label: "לא קיבלו התאמה מעל 14 יום", count: "over14" },
-  { id: "personalMatchmaking", label: "💘 דוך שידוך", count: "personalMatchmaking" },
+  { id: "personalMatchmaking", label: "💘 קליק אישי", count: "personalMatchmaking" },
   { id: "vipWeekly", label: "☀️ התאמות VIP", count: "vipWeekly" },
   { id: "nonresponse", label: "אי־מענה חוזר להצעות" },
   { id: "neverDelivered", label: "לא קיבלו התאמה מעולם", count: "neverDelivered" },

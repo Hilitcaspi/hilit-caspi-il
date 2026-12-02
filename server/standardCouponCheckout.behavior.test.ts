@@ -14,7 +14,7 @@ vi.mock("./checkoutReservation", async importOriginal => ({
 vi.mock("./growPayment", () => ({
   PRODUCT_CONFIGS: {
     database: { sum: 299 }, guide: { sum: 149 }, course: { sum: 249 },
-    coaching: { sum: 2960 }, coaching_mas: { sum: 4200 }, session: { sum: 500 },
+    coaching: { sum: 3360 }, coaching_mas: { sum: 4800 }, session: { sum: 500 },
     personal_matchmaking: { sum: 2550 },
     bundle_new_year: { sum: 399 },
   },
@@ -163,6 +163,29 @@ describe("standard coupons fail closed at the public createProcess procedure", (
 });
 
 describe("existing special coupon and product guards remain intact", () => {
+  it("validates the published member credit case-insensitively without writes or a charge", async () => {
+    const stored = { ...coupon, code: "DATABASE299", product: "personal_matchmaking", discountAmount: 299, discountPercent: null };
+    const h = checkoutDb([[stored]]);
+    await expect(appRouter.createCaller(context()).coupons.validate({ code: "  database299  ", product: "personal_matchmaking" }))
+      .resolves.toMatchObject({ valid: true, code: "DATABASE299", discountAmount: 299 });
+    expect(h.db.insert).not.toHaveBeenCalled();
+    expect(h.db.update).not.toHaveBeenCalled();
+    expect(mocks.createPaymentProcess).not.toHaveBeenCalled();
+  });
+
+  it.each(["database", "guide", "coaching", "coaching_mas"] as const)("rejects DATABASE299 for %s in both validation and checkout", async product => {
+    const stored = { ...coupon, code: "DATABASE299", product: "personal_matchmaking", discountAmount: 299, discountPercent: null };
+    const h = checkoutDb([[stored], [stored]]);
+    const caller = appRouter.createCaller(context());
+    await expect(caller.coupons.validate({ code: "DATABASE299", product }))
+      .resolves.toMatchObject({ valid: false });
+    await expect(caller.payment.createProcess({ ...input, product, couponCode: "DATABASE299" }))
+      .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(h.db.insert).not.toHaveBeenCalled();
+    expect(h.db.update).not.toHaveBeenCalled();
+    expect(mocks.createPaymentProcess).not.toHaveBeenCalled();
+  });
+
   it("applies DATABASE299 only to personal matchmaking and produces 2251 NIS", async () => {
     const stored = { ...coupon, code: "DATABASE299", product: "personal_matchmaking", discountAmount: 299, discountPercent: null };
     const h = checkoutDb([[stored]]);

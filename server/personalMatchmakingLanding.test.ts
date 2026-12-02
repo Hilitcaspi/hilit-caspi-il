@@ -31,7 +31,7 @@ describe("personal matchmaking conversion and service contract", () => {
   });
   it("shows the owner-provided yearly track record without attributing it to the new product", () => {
     expect(page).toContain("בשנה האחרונה שידכתי מעל 400 זוגות");
-    expect(page).not.toContain("400 זוגות בדוך שידוך"); expect(page).toContain("שירות חדש שנולד מהשטח");
+    expect(page).not.toContain("400 זוגות בקליק אישי"); expect(page).toContain("שירות חדש שנולד מהשטח");
   });
   it("has correct member credit arithmetic and explicit applicability", () => {
     expect(PERSONAL_MATCHMAKING_OFFER.price - PERSONAL_MATCHMAKING_OFFER.credit).toBe(PERSONAL_MATCHMAKING_OFFER.memberPrice);

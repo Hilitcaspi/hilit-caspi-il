@@ -1,5 +1,5 @@
 /**
- * ThankYouCoaching - עמוד תודה לאחר רכישת חבילת ליווי אישי (8 פגישות ₪2,900)
+ * ThankYouCoaching - עמוד תודה לאחר רכישת חבילת ליווי אישי (8 או 12 פגישות)
  * מוצג לאחר תשלום מוצלח דרך Grow/Meshulam
  * Route: /thank-you/coaching
  */
@@ -80,7 +80,7 @@ export default function ThankYouCoaching() {
           <div className="mt-6 bg-[#191265]/5 border border-[#191265]/20 rounded-xl px-4 py-4 text-right">
             <p className="text-[#191265] font-bold text-sm mb-1">הבונוס שלך</p>
             <p className="text-[#727272] text-xs leading-relaxed">
-              כחלק מחבילת הליווי, תקבלי גישה חינמית למאגר הרווקים הבלעדי (שווי ₪499). הקישור יישלח למייל.
+              כחלק מחבילת הליווי, תקבלי גישה למאגר הרווקים הבלעדי ללא תשלום נוסף. הקישור יישלח למייל.
             </p>
           </div>
         </motion.div>

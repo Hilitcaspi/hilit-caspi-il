@@ -80,6 +80,11 @@ export function detectProductByAmount(sum: number): string | null {
   if (sum >= 19 && sum <= 21) return "match_boost";
   if (sum === 399 || sum === 449) return "bundle_new_year";
   if (sum === 349) return "bundle_tubav"; // Tu B'Av bundle: database + guide
+  // Current full package totals. Retain the legacy ranges below for already
+  // created/captured payments; installments still require canonical identity
+  // when they overlap another product (for example 420 or 480 ILS).
+  if (sum === 3360) return "coaching";
+  if (sum === 4800) return "coaching_mas";
   if (sum >= 3800 && sum <= 4500) return "coaching_mas"; // המסע full price (4200) or with coupon
   // ₪450 is also the discounted introductory-session charge. Without a
   // process token, canonical description, or bound checkout, do not guess
@@ -213,7 +218,8 @@ export function detectProductByDesc(desc: string): string | null {
   if (d.includes("חבילת שנה חדשה") || d.includes("bundle_new_year") || (d.includes("מאגר") && d.includes("מדריך") && d.includes("קורס"))) return "bundle_new_year";
   // IMPORTANT: bundle_tubav MUST be checked before guide/database because its description contains both "מדריך" and "מאגר"
   if (d.includes("חבילת טו באב") || d.includes("bundle_tubav") || (d.includes("מאגר") && d.includes("מדריך"))) return "bundle_tubav";
-  if (d.includes("דוך שידוך") || d.includes("personal_matchmaking") || d.includes("מסלול השידוכים האישי")) return "personal_matchmaking";
+  // Keep the legacy descriptor for payments opened before the brand change.
+  if (d.includes("קליק אישי") || d.includes("דוך שידוך") || d.includes("personal_matchmaking") || d.includes("מסלול השידוכים האישי")) return "personal_matchmaking";
   // This canonical product wording wins over generic coaching vocabulary.
   if (d.includes("פגישת היכרות") || d.includes("פגישת הכרות")) return "session";
   if (d.includes("המסע") && (d.includes("ליווי") || d.includes("12"))) return "coaching_mas";

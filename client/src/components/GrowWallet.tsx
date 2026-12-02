@@ -116,16 +116,16 @@ const PRODUCT_CONFIGS: Record<
   course: { description: "קורס המסע של הילית כספי", sum: 249, paymentNum: 1 },
   coaching: {
     description: "ליווי אישי - תהליך הבנה (8 פגישות) עם הילית כספי",
-    sum: 2960,
+    sum: 3360,
     maxPaymentNum: 8,
   },
   coaching_mas: {
     description: "ליווי אישי - תהליך המסע (12 פגישות) עם הילית כספי",
-    sum: 4200,
+    sum: 4800,
     maxPaymentNum: 10,
   },
   personal_matchmaking: {
-    description: "דוך שידוך - מסלול השידוכים האישי עם הילית כספי",
+    description: "קליק אישי - מסלול השידוכים האישי עם הילית כספי",
     sum: 2550,
     paymentNum: 1,
   },
@@ -491,6 +491,15 @@ export default function GrowWallet({
   } | null>(null);
   const [couponError, setCouponError] = useState("");
   const [couponLoading, setCouponLoading] = useState(false);
+  // Display only a validated offer. The server rechecks it before charging.
+  const matchmakingBasePrice = PRODUCT_CONFIGS.personal_matchmaking.sum;
+  const matchmakingDisplayPrice = couponApplied?.fixedPrice
+    ? Math.max(1, couponApplied.fixedPrice)
+    : couponApplied?.discountAmount
+      ? Math.max(1, matchmakingBasePrice - couponApplied.discountAmount)
+      : couponApplied?.discountPercent
+        ? Math.max(1, Math.round(matchmakingBasePrice * (1 - couponApplied.discountPercent / 100)))
+        : matchmakingBasePrice;
 
   const validateCouponMutation = trpc.coupons.validate.useMutation();
   const saveLeadMutation = trpc.coupons.saveLead.useMutation();
@@ -1634,6 +1643,16 @@ export default function GrowWallet({
             {product === "match_boost" &&
               " כולל קבלת הצעות Boost אלגוריתמיות, שליחת שם, תמונה ופרטי פרופיל לשני הצדדים בעת שליחת ההצעה, ואישור נפרד של כל צד"}
           </label>
+        </div>
+      )}
+
+      {product === "personal_matchmaking" && (
+        <div data-testid="personal-matchmaking-total" aria-live="polite" className="mb-4 rounded-xl bg-[#f6f2e9] p-4 text-[#191265]">
+          <p className="text-sm">סכום לתשלום חד־פעמי</p>
+          <p className="mt-1 flex flex-wrap items-baseline gap-3">
+            {matchmakingDisplayPrice < matchmakingBasePrice && <s className="text-sm text-[#746d7c] line-through">{matchmakingBasePrice.toLocaleString("he-IL")} ₪</s>}
+            <strong className="text-2xl">{matchmakingDisplayPrice.toLocaleString("he-IL")} ₪</strong>
+          </p>
         </div>
       )}
 

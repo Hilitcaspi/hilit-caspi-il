@@ -881,8 +881,8 @@ export default function CRMMatchmaking() {
     onError: () => toast.error('שגיאה'),
   });
   const setPersonalMatchmaking = (trpc.matchmaking as any).setPersonalMatchmaking.useMutation({
-    onSuccess: () => { void refreshScoringData(); toast.success('מסלול דוך שידוך עודכן'); },
-    onError: (err: any) => toast.error(err?.message || 'שגיאה בעדכון דוך שידוך'),
+    onSuccess: () => { void refreshScoringData(); toast.success('מסלול קליק אישי עודכן'); },
+    onError: (err: any) => toast.error(err?.message || 'שגיאה בעדכון קליק אישי'),
   });
   const setVipWeekly = (trpc.matchmaking as any).setVipWeekly.useMutation({
     onSuccess: () => { void refreshScoringData(); toast.success('מסלול VIP שבועי עודכן'); },
@@ -2045,8 +2045,8 @@ export default function CRMMatchmaking() {
                     >
                       {(single as any).isNotBasic ? "⭐ דורש תשומת לב" : "⭐"}
                     </button>
-                    <button type="button" onClick={(e) => { e.stopPropagation(); setPersonalMatchmaking.mutate({ id: single.id, enabled: !(single as any).isPersonalMatchmaking }); }} disabled={setPersonalMatchmaking.isPending} className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold transition-all ${(single as any).isPersonalMatchmaking ? "bg-violet-200 text-violet-900" : "bg-gray-100 text-gray-500 hover:bg-violet-100 hover:text-violet-800"}`} title={(single as any).isPersonalMatchmaking ? "הסר מדוך שידוך" : "העבר לדוך שידוך"}>
-                      <HeartHandshake size={12} />{(single as any).isPersonalMatchmaking ? "דוך שידוך" : "דוך"}
+                    <button type="button" onClick={(e) => { e.stopPropagation(); setPersonalMatchmaking.mutate({ id: single.id, enabled: !(single as any).isPersonalMatchmaking }); }} disabled={setPersonalMatchmaking.isPending} className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold transition-all ${(single as any).isPersonalMatchmaking ? "bg-violet-200 text-violet-900" : "bg-gray-100 text-gray-500 hover:bg-violet-100 hover:text-violet-800"}`} title={(single as any).isPersonalMatchmaking ? "הסר מקליק אישי" : "העבר לקליק אישי"}>
+                      <HeartHandshake size={12} />{(single as any).isPersonalMatchmaking ? "קליק אישי" : "דוך"}
                     </button>
                     <button type="button" onClick={(e) => { e.stopPropagation(); setVipWeekly.mutate({ id: single.id, enabled: !(single as any).isVipWeekly }); }} disabled={setVipWeekly.isPending} className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold transition-all ${(single as any).isVipWeekly ? "bg-yellow-200 text-yellow-900" : "bg-gray-100 text-gray-500 hover:bg-yellow-100 hover:text-yellow-800"}`} title={(single as any).isVipWeekly ? "הסר מהתאמות VIP" : "העבר להתאמות VIP"}>
                       <Sun size={12} fill="currentColor" />{(single as any).isVipWeekly ? "VIP" : "VIP"}
@@ -3349,7 +3349,7 @@ export default function CRMMatchmaking() {
                       </div>
                       <div className="flex flex-wrap gap-2 shrink-0">
                         <ProfileMatchingDifficultyControl profile={profile} compact />
-                        <button type="button" onClick={() => setPersonalMatchmaking.mutate({ id: s.id, enabled: !s.isPersonalMatchmaking })} disabled={setPersonalMatchmaking.isPending} className={`rounded-lg px-3 py-2 text-xs font-bold ${s.isPersonalMatchmaking ? "bg-violet-200 text-violet-900" : "border border-violet-200 text-violet-800"}`}><HeartHandshake size={14} className="inline ml-1" />{s.isPersonalMatchmaking ? "הסר מדוך" : "לדוך שידוך"}</button>
+                        <button type="button" onClick={() => setPersonalMatchmaking.mutate({ id: s.id, enabled: !s.isPersonalMatchmaking })} disabled={setPersonalMatchmaking.isPending} className={`rounded-lg px-3 py-2 text-xs font-bold ${s.isPersonalMatchmaking ? "bg-violet-200 text-violet-900" : "border border-violet-200 text-violet-800"}`}><HeartHandshake size={14} className="inline ml-1" />{s.isPersonalMatchmaking ? "הסר מדוך" : "לקליק אישי"}</button>
                         <button type="button" onClick={() => setVipWeekly.mutate({ id: s.id, enabled: !s.isVipWeekly })} disabled={setVipWeekly.isPending} className={`rounded-lg px-3 py-2 text-xs font-bold ${s.isVipWeekly ? "bg-yellow-200 text-yellow-900" : "border border-yellow-300 text-yellow-900"}`}><Sun size={14} className="inline ml-1" fill="currentColor" />{s.isVipWeekly ? "הסר מ־VIP" : "ל־VIP שבועי"}</button>
                         <button type="button" disabled={!full} aria-expanded={isExpanded} onClick={() => setWaitingExpandedId(isExpanded ? null : s.id)} className="rounded-lg border border-[#191265]/20 px-3 py-2 text-xs font-bold text-[#191265] disabled:opacity-40">{isExpanded ? "סגור פרופיל" : "פרופיל מלא והיסטוריה"}</button>
                         <button type="button" onClick={() => openAdvancedForUnmatched(profile)} disabled={s.hasBlockingProposal || !s.photoUrl || !full} className="rounded-lg bg-[#191265] px-3 py-2 text-xs font-bold text-white disabled:opacity-40">חיפוש מתקדם להתאמה</button>

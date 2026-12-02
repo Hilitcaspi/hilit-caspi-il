@@ -221,7 +221,7 @@ describe("contextual rendering and crawlable parity", () => {
     );
     for (const copy of Object.values(BLOG_MATCHMAKING_COPY))
       expect(markup).toContain(copy);
-    expect(markup).toContain("דוך שידוך");
+    expect(markup).toContain("קליק אישי");
     expect(markup).toContain("פגישה אישית עם הילית");
     expect(markup).toContain("לפחות 5 הצעות שידוך בתוך 3 חודשים");
     expect(markup).toContain("החיפוש נמשך עד להשלמת 5 הצעות");
@@ -303,7 +303,7 @@ describe("contextual rendering and crawlable parity", () => {
     });
     vi.stubGlobal("fetch", fetchSpy);
     const before = JSON.stringify(article);
-    expect(renderCallout(article)).toContain("דוך שידוך");
+    expect(renderCallout(article)).toContain("קליק אישי");
     expect(JSON.stringify(article)).toBe(before);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(getDb).not.toHaveBeenCalled();

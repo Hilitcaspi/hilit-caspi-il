@@ -679,12 +679,12 @@ export default function Home() {
                 </a>
               </motion.div>
 
-              {/* 5 - Coaching ₪2,900 */}
+              {/* 5 - Coaching from ₪3,360 */}
               <motion.div variants={fadeUp} className="bg-white/10 border border-[#ffe27c]/40 rounded-3xl p-6 text-right flex flex-col hover:bg-white/15 transition-all duration-300">
                 <div className="text-3xl mb-3">🤝</div>
                 <span className="inline-block bg-[#ffe27c]/20 text-[#ffe27c] text-xs font-bold px-3 py-1 rounded-full mb-3 w-fit">💎 ליווי אישי</span>
                 <h3 className="text-white font-black text-base mb-1">ליווי אישי - 8 או 12 פגישות</h3>
-                <p className="text-[#ffe27c] font-black text-lg mb-1">מ-₪2,960</p>
+                <p className="text-[#ffe27c] font-black text-lg mb-1">מ-₪3,360</p>
                 <p className="text-white/60 text-sm leading-relaxed flex-1 mb-3">
                   תהליך אישי עמוק - DNA זוגי, פרופיל, דפוסים, וליווי עד הזוגיות.
                 </p>
@@ -814,7 +814,7 @@ export default function Home() {
                   תהליך "הבנה" (8 פגישות) או תהליך "המסע" (12 פגישות). שניהם כוללים גישה למאגר הרווקים.
                 </p>
                 <div className="flex items-center gap-3 mb-5">
-                  <span className="text-3xl font-black">מ-₪2,960</span>
+                  <span className="text-3xl font-black">מ-₪3,360</span>
                 </div>
                 <div className="space-y-2 mb-6">
                   {["8-12 פגישות אישיות עם הילית","ניתוח DNA זוגי מעמיק","בניית פרופיל אמיתי ומושך","כלים לשינוי דפוסים"].map(item => (

@@ -256,14 +256,14 @@ export const WOMEN_FIRST_STEP_EMAIL_3: EmailTemplate = {
     <p style="color:#727272; font-size:13px; text-align:center;"> · ערבות שביעות רצון מלאה</p>
     ${urgencyBanner()}
     <div style="background:#f0eadc; border-radius:12px; padding:20px; margin:20px 0; text-align:center;">
-      <p style="font-weight:700; color:#191265; font-size:16px; margin:0 0 8px;">✨ מבצע מיוחד - חבילת ליווי מוקדמת</p>
-      <p style="color:#444; font-size:14px; margin:0 0 12px;">8 פגישות ליווי אישי + כניסה למאגר הרווקים - הכל ב-<strong>₪2,960</strong> בלבד</p>
+      <p style="font-weight:700; color:#191265; font-size:16px; margin:0 0 8px;">חבילת הליווי האישי - תהליך הבנה</p>
+      <p style="color:#444; font-size:14px; margin:0 0 12px;">8 פגישות ליווי אישי במחיר <strong>₪3,360</strong> (₪420 לפגישה), כולל כניסה למאגר הרווקים ללא תשלום נוסף</p>
       <a href="${COACHING_PAGE}" style="background:#191265; color:#ffe27c; font-weight:700; padding:12px 24px; border-radius:8px; text-decoration:none; font-size:14px;">לפרטים על חבילת הליווי ←</a>
     </div>
     <hr class="divider" />
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, המדריך "לבחור נכון - המדריך המעשי לזוגיות" מחכה לך.\n\n₪249 בלבד, עם ערבות שביעות רצון מלאה.\n\nלרכישה: ${GUIDE_PURCHASE}\n\nמבצע מיוחד: חבילת ליווי 8 פגישות + מאגר רווקים ב-₪2,960 בלבד: ${COACHING_PAGE}\n\nבאהבה,
+  textBody: `{{firstName}}, המדריך "לבחור נכון - המדריך המעשי לזוגיות" מחכה לך.\n\n₪249 בלבד, עם ערבות שביעות רצון מלאה.\n\nלרכישה: ${GUIDE_PURCHASE}\n\nחבילת ליווי 8 פגישות במחיר ₪3,360 (₪420 לפגישה), כולל מאגר רווקים ללא תשלום נוסף: ${COACHING_PAGE}\n\nבאהבה,
 הילית כספי
 מאמנת ומשדכת | Relationship Expert & Matchmaker`,
 };
@@ -624,7 +624,7 @@ export const WOMEN_TRANSFORMATION_EMAIL_1: EmailTemplate = {
     ✦ הדפוסים שחוזרים ושוברים אותם<br>
     ✦ בניית פרופיל שמושך את הגבר הנכון<br>
     ✦ ליווי עד שאת בזוגיות שמגיעה לך</p>
-    <p><strong>₪2,960</strong> (אפשרות ל-3 תשלומים) · כניסה למאגר ב-₪499 במתנה</p>
+    <p><strong>₪3,360</strong> (₪420 לפגישה, אפשרות לתשלומים) · כניסה למאגר ללא תשלום נוסף</p>
     <a href="${COACHING_PAGE}" class="cta">♡ אני רוצה להתחיל ←</a>
     <p>יש שאלות? כתבי לי בוואטסאפ - אני כאן:</p>
     <hr class="divider" />
@@ -683,7 +683,7 @@ export const MEN_TRANSFORMATION_EMAIL_1: EmailTemplate = {
     ✦ מה עוצר אותך ואיך לשנות את זה<br>
     ✦ כלים פרקטיים שמשנים תוצאות בשטח<br>
     ✦ ליווי עד שאתה בזוגיות שמגיעה לך</p>
-    <p><strong>₪2,960</strong> (אפשרות ל-3 תשלומים) · כניסה למאגר ב-₪499 במתנה</p>
+    <p><strong>₪3,360</strong> (₪420 לפגישה, אפשרות לתשלומים) · כניסה למאגר ללא תשלום נוסף</p>
     <a href="${COACHING_PAGE}" class="cta">אני רוצה להתחיל ←</a>
     <p>שאלות? <a href="https://wa.me/972552442334" class="secondary-cta">כתוב לי בוואטסאפ ←</a></p>
     ${emailSignature()}
@@ -908,7 +908,7 @@ export const ABANDONED_COACHING_EMAIL_1: EmailTemplate = {
   htmlBody: baseTemplate(`
     <h2>{{firstName}}, עמדת לשנות את החיים שלך</h2>
     <p>ביקרת בדף הליווי האישי שלי - ועצרת. ואני מבינה למה.</p>
-    <p>זו לא החלטה קטנה. ₪2,960 זו השקעה. אני לא עובדת עם כולם; אני עובדת עם מי שיש בו נכונות לשינוי אמיתי.</p>
+    <p>זו לא החלטה קטנה. מחיר תהליך הבנה הוא ₪3,360 ל-8 פגישות (₪420 לפגישה). אני לא עובדת עם כולם; אני עובדת עם מי שיש בו נכונות לשינוי אמיתי.</p>
     <p>אם יש שאלה, ספק או רצון לדבר - שיחה קצרה של 15 דקות יכולה לתת את כל התשובות:</p>
     <a href="${CALENDLY_15MIN}" class="cta">♡ קביעת שיחת היכרות חינמית ←</a>
     <p>למי שהגיע הזמן - יש כאן קופון מיוחד:</p>
