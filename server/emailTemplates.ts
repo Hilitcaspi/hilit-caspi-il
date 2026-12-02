@@ -1554,15 +1554,16 @@ export function buildMatchProposalEmail(params: MatchEmailProfileDetails & {
   const dna = matchDnaSummary(params.matchDnaType, params.matchGender);
   const score = Number.isFinite(params.compatibilityScore) && params.compatibilityScore >= 0 && params.compatibilityScore <= 100
     ? `${params.compatibilityScore}%` : "";
-  const yesLabel = params.recipientGender === "female" ? "מאשרת התאמה" : params.recipientGender === "male" ? "מאשר התאמה" : "אישור התאמה";
-  const noLabel = params.recipientGender === "female" ? "לא מאשרת התאמה" : params.recipientGender === "male" ? "לא מאשר התאמה" : "לא לאשר התאמה";
-  const instruction = `כדי להשיב להצעה, יש לפתוח את עמוד ההצעה דרך אחד הכפתורים בתחתית המייל: ״${yesLabel}״ או ״${noLabel}״. בעמוד שייפתח יש לבחור במפורש אם לאשר או לא לאשר. התשובה נשמרת רק לאחר הבחירה בעמוד — פתיחת הקישור או מענה למייל אינם שומרים תשובה.`;
+  const yesLabel = "כן — המשך לאישור";
+  const noLabel = "לא — המשך לדחייה";
+  const instruction = `כדי להשיב להצעה, יש לפתוח את עמוד ההצעה דרך אחד הכפתורים בתחתית המייל: ״${yesLabel}״ או ״${noLabel}״. בעמוד שייפתח יש לבחור במפורש בכפתור האישור והשמירה. התשובה נשמרת רק לאחר הבחירה בעמוד — פתיחת הקישור או מענה למייל אינם שומרים תשובה.`;
   const intro = isBoost
     ? (isBoostSender
       ? "בקשת ה־Boost שלך נשלחה לשני הצדדים. התשלום ושליחת ה־Boost אינם אישור להתאמה. גם האישור שלך עדיין נדרש בעמוד ההצעה. ההצעה לא נבחרה או נבדקה אישית על ידי הילית."
       : "נשלחה עבורך התאמה במסגרת מסלול Boost. ההתאמה ממתינה לאישור שלך בעמוד ההצעה. ההצעה לא נבחרה או נבדקה אישית על ידי הילית.")
     : "יש לך הצעת התאמה חדשה במאגר של הילית. כדאי לקרוא את הפרטים ולבחור אם מתאים לך להכיר.";
   const mutualNote = "פרטי יצירת הקשר נחשפים רק אחרי אישור הדדי. אם שני הצדדים מאשרים, יישלח לשניהם מייל המשך עם פרטי הקשר.";
+  const completionInstruction = "נשאר עוד שלב קצר: בעמוד שייפתח יש ללחוץ על אישור ושמירה. רק הודעת ״הבחירה נשמרה״ מאשרת שהתשובה נקלטה.";
   const content = `
     <div style="background:#fff8e1;border:2px solid #ffe27c;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
       <p style="font-size:16px;font-weight:700;color:#191265;margin:0;">${escapeMatchHtml(instruction)}</p>
@@ -1581,7 +1582,7 @@ export function buildMatchProposalEmail(params: MatchEmailProfileDetails & {
     ${score ? `<p style="font-size:15px;color:#191265;">ציון התאמה אלגוריתמי: <strong>${score}</strong>. הציון הוא נקודת פתיחה להיכרות, לא הבטחה לזוגיות.</p>` : ""}
     <a href="${matchLink(params.yesUrl)}" style="display:block;background:#ffe27c;color:#191265!important;font-weight:800;font-size:18px;text-align:center;padding:18px 24px;border-radius:12px;text-decoration:none;margin:16px 0;">${yesLabel}</a>
     <a href="${matchLink(params.noUrl)}" style="display:block;background:#fff;border:2px solid #191265;color:#191265!important;font-weight:700;font-size:16px;text-align:center;padding:14px 24px;border-radius:12px;text-decoration:none;margin:8px 0;">${noLabel}</a>
-    <p style="font-size:13px;color:#191265;">הכפתורים פותחים את עמוד ההצעה. כדי שהתשובה תישמר, יש לבחור גם בעמוד שייפתח.</p>
+    <p style="font-size:14px;font-weight:700;color:#191265;">${escapeMatchHtml(completionInstruction)}</p>
     <p style="font-size:12px;color:#727272;">${mutualNote}</p>
     <p style="font-size:12px;color:#727272;">אין מחויבות להמשך קשר. הקישורים אישיים; לשמירה על הפרטיות אין להעביר אותם לאחרים.</p>
     ${matchServiceSignature()}
@@ -1597,7 +1598,7 @@ export function buildMatchProposalEmail(params: MatchEmailProfileDetails & {
       about ? `תיאור עצמי:\n${about}` : "", note ? `${noteHeading}:\n${note}\n${noteAttribution}` : "",
       dna ? `DNA זוגי: ${dna}` : "", score ? `ציון התאמה אלגוריתמי: ${score}. הציון אינו הבטחה לזוגיות.` : "",
       `${yesLabel}: ${matchLink(params.yesUrl) !== "#" ? params.yesUrl : "קישור אינו זמין"}`,
-      `${noLabel}: ${matchLink(params.noUrl) !== "#" ? params.noUrl : "קישור אינו זמין"}`, mutualNote,
+      `${noLabel}: ${matchLink(params.noUrl) !== "#" ? params.noUrl : "קישור אינו זמין"}`, completionInstruction, mutualNote,
       "הקישורים אישיים; אין להעביר אותם לאחרים.", "הילית כספי"].filter(Boolean).join("\n\n"),
   };
 }

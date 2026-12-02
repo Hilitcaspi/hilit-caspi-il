@@ -97,8 +97,8 @@ describe("transactional match proposal", () => {
       expect(body).not.toContain("האישור שלך עדיין נדרש במייל");
     }
     const links = [...email.htmlBody.matchAll(/<a\s+href="([^"]+)"[^>]*>([^<]+)<\/a>/g)];
-    const affirmative = links.find(([, , label]) => label === "מאשר התאמה");
-    const negative = links.find(([, , label]) => label === "לא מאשר התאמה");
+    const affirmative = links.find(([, , label]) => label === "כן — המשך לאישור");
+    const negative = links.find(([, , label]) => label === "לא — המשך לדחייה");
     expect(affirmative?.[1]).toBe(proposal.yesUrl.replaceAll("&", "&amp;"));
     expect(negative?.[1]).toBe(proposal.noUrl.replaceAll("&", "&amp;"));
   });
@@ -128,16 +128,19 @@ describe("transactional match proposal", () => {
   });
 
   it.each([
-    ["male", "מאשר התאמה", "לא מאשר התאמה"],
-    ["female", "מאשרת התאמה", "לא מאשרת התאמה"],
-    ["other", "אישור התאמה", "לא לאשר התאמה"],
-  ] as const)("uses whole %s button labels without gender slashes", (recipientGender, yesLabel, noLabel) => {
+    ["male", "כן — המשך לאישור", "לא — המשך לדחייה"],
+    ["female", "כן — המשך לאישור", "לא — המשך לדחייה"],
+    ["other", "כן — המשך לאישור", "לא — המשך לדחייה"],
+  ] as const)("uses neutral continuation labels without falsely claiming a saved vote (%s)", (recipientGender, yesLabel, noLabel) => {
     const email = buildMatchProposalEmail({ ...proposal, recipientGender });
     expect(email.htmlBody).toContain(`>${yesLabel}</a>`);
     expect(email.htmlBody).toContain(`>${noLabel}</a>`);
     expect(visibleHtml(email.htmlBody)).not.toMatch(/[א-ת]+\/[א-ת]+/);
     expect(email.textBody).toContain(`${yesLabel}: ${proposal.yesUrl}`);
     expect(email.textBody).toContain(`${noLabel}: ${proposal.noUrl}`);
+    expect(email.htmlBody).toContain("רק הודעת ״הבחירה נשמרה״ מאשרת שהתשובה נקלטה");
+    expect(email.textBody).toContain("רק הודעת ״הבחירה נשמרה״ מאשרת שהתשובה נקלטה");
+    expect(email.textBody).toContain("כפתור האישור והשמירה");
   });
 
   it("does not infer the candidate gender from the recipient, including same-sex matches", () => {
