@@ -1,5 +1,6 @@
 /** Owner media and public links verified on 2026-12-03.
- * TV: owner-supplied CH13 interview. Article: oui creative / AT (sponsored).
+ * TV: IMG_7187.PNG specifically selected by the owner, re-encoded without cropping.
+ * Article: oui creative / AT (sponsored).
  * Podcast: official cover and show identity verified on Spotify and Apple.
  * Keep links for compatibility with existing consumers; cards power the new UI.
  */
@@ -15,7 +16,7 @@ export const PERSONAL_MATCHMAKING_MEDIA = {
     { label: "העדכונים שלי בפייסבוק", href: "https://www.facebook.com/hilitcaspirelationship/" },
   ],
   cards: [
-    { id: "tv", label: "פותחים יום · רשת 13", title: "על אהבה, באולפן הבוקר", cta: "לצפייה בריאיון", href: TV_URL, image: "/manus-storage/public/potchim-yom_2e497bbd.webp", alt: "הילית כספי בראיון בתוכנית פותחים יום, רשת 13", credit: "מתוך פותחים יום, רשת 13", imageFit: "cover" },
+    { id: "tv", label: "פותחים יום · רשת 13", title: "על אהבה, באולפן הבוקר", cta: "לצפייה בריאיון", href: TV_URL, image: "/manus-storage/public/personal-matchmaking-ch13-owner-selected_a857c4c3.webp", alt: "הילית כספי בראיון בתוכנית פותחים יום, רשת 13", credit: "מתוך פותחים יום, רשת 13", imageFit: "contain" },
     { id: "article", label: "מגזין את", title: "האישה שפיצחה את קוד ההתאמה הזוגית", cta: "לקריאת הכתבה", href: ARTICLE_URL, image: "/manus-storage/public/atmag-article_f8572e25.webp", alt: "הילית כספי בצילום מתוך הכתבה במגזין את", credit: "כתבה מקודמת · צילום: oui creative", imageFit: "cover" },
     { id: "podcast", label: "הפודקאסט שלי", title: "למה אתם עדיין רווקים?", cta: "להאזנה לפודקאסט", href: "https://open.spotify.com/show/56zE77LSAS1RDvQbTwXq8n", image: PODCAST_IMAGE, alt: "הילית כספי ועדי קירשן בעטיפה הרשמית של הפודקאסט למה אתם עדיין רווקים", credit: "הילית כספי ועדי קירשן · Spotify", imageFit: "contain" },
   ],

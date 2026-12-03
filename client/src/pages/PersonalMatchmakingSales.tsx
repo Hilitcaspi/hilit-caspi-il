@@ -10,9 +10,10 @@ import { trackLead, trackViewContent } from "@/lib/metaPixel";
 import { PERSONAL_MATCHMAKING_FAQ, PERSONAL_MATCHMAKING_OFFER } from "@shared/personalMatchmakingOffer";
 
 const HERO_IMG = "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-hero_30e4b53c.png";
+const ABOUT_IMG = "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-about_1da3754a.jpg";
 const CAMPAIGN = "personal_matchmaking_3m5matches";
 const WHATSAPP_URL = "https://wa.me/972552442334?text=" + encodeURIComponent("היי הילית, אשמח לפרטים על קליק אישי, הפגישה איתך והחיפוש האישי אחריה.");
-const includes = ["60 דקות איתי, הילית כספי", "לפחות 5 הצעות שנבחרות אישית", "משוב ודיוק בוואטסאפ לאורך הדרך", "המאגר כלול, גם אחרי המסלול"];
+const includes = ["60 דקות איתי, הילית כספי, באופן אישי", "חיפוש ובחירה אישית של לפחות 5 הצעות", "הסבר למה אני מאמינה בכל חיבור", "תקשורת אישית בוואטסאפ לדיוק ההצעות", "כניסה למאגר והמשך חברות גם לאחר המסלול", "המשך חיפוש עד השלמת 5 הצעות, ללא תוספת תשלום"];
 
 export default function PersonalMatchmakingSales() {
   const [showSticky, setShowSticky] = useState(false);
@@ -66,7 +67,7 @@ export default function PersonalMatchmakingSales() {
     <nav aria-label="ניווט מסלול קליק אישי" className="sticky top-0 z-40 border-b border-white/10 bg-[#191265] text-white">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-2.5 md:px-8">
         <Link href="/" className="py-2 text-base font-bold md:text-lg">הילית כספי<span className="mr-2 hidden text-sm font-normal text-white/60 sm:inline">| קליק אישי</span></Link>
-        <div className="hidden gap-6 text-sm text-white/80 lg:flex"><a href="#process">איך זה עובד?</a><a href="#stories">סיפורים מהדרך</a><a href="#media">להכיר אותי</a></div>
+        <div className="hidden gap-6 text-sm text-white/80 lg:flex"><a href="#process">איך זה עובד?</a><a href="#about-hilit">מי אני?</a><a href="#stories">סיפורים מהדרך</a></div>
         <button type="button" onClick={() => goToCheckout("nav")} className="min-h-11 rounded-full border border-[#ffe27c]/60 px-4 py-2 text-xs font-bold text-[#ffe27c] hover:bg-white/10 sm:text-sm">לפרטי המסלול</button>
       </div>
     </nav>
@@ -74,9 +75,10 @@ export default function PersonalMatchmakingSales() {
       <section id="pm-hero" className="overflow-hidden rounded-b-[2rem] bg-[#191265] text-white md:rounded-b-[3rem]">
         <div className="mx-auto grid max-w-6xl items-center gap-7 px-5 pb-7 pt-7 md:grid-cols-[1.1fr_.9fr] md:gap-14 md:px-8 md:py-14">
           <div>
-            <p className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#ffe27c]/25 bg-white/5 px-3 py-1.5 text-xs font-medium text-[#ffe27c]"><Sparkles size={14} aria-hidden="true"/> קליק אישי · השידוך שמתחיל בהיכרות איתי</p>
+            <p className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#ffe27c]/25 bg-white/5 px-3 py-1.5 text-xs font-medium text-[#ffe27c]"><Sparkles size={14} aria-hidden="true"/> קליק אישי · השידוך האישי עם הילית כספי</p>
             <h1 className="max-w-2xl text-[2rem] font-bold leading-[1.22] tracking-tight sm:text-5xl lg:text-[3.6rem]">אהבה שמתאימה לך.<span className="mt-1 block text-[#ffe27c]">שידוך שמתחיל איתי.</span></h1>
-            <p className="mt-4 max-w-lg text-[.95rem] leading-7 text-white/85 md:mt-5 md:text-lg md:leading-8">קודם נפגשים ומכירים באמת. אחר כך אני מחפשת עבורך חיבורים שאני מאמינה בהם.</p>
+            <p className="mt-4 max-w-xl text-[.95rem] leading-7 text-white/90 md:mt-5 md:text-lg md:leading-8">פגישה אישית של <strong className="text-white">60 דקות איתי, הילית כספי</strong>. אני מכירה אותך, מבינה מה חשוב לך, ואחריה מחפשת עבורך <strong className="text-white">לפחות 5 הצעות התאמה לאורך 3 חודשים</strong>, מתוך המאגר וגם ממעגלים נוספים לפי הצורך.</p>
+            <p className="mt-3 max-w-lg text-sm leading-7 text-white/75 md:text-base">לא רק פגישת ייעוץ. היכרות אישית שממשיכה לחיפוש ולחיבורים שאני מאמינה בהם. זו הדרך הכי אישית וממוקדת שלי לעזור לך למצוא אהבה.</p>
             <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-3 md:mt-7">
               <button type="button" onClick={() => scrollTo("process")} className={ctaClass}>איך הקליק מתחיל? <ArrowDown size={17} aria-hidden="true"/></button>
               <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer" onClick={() => recordQuestion("hero_questions")} className="inline-flex min-h-11 items-center gap-1.5 text-xs text-white/90 underline decoration-white/35 underline-offset-4"><MessageCircle size={16} aria-hidden="true"/> לפרטים בוואטסאפ</a>
@@ -99,16 +101,36 @@ export default function PersonalMatchmakingSales() {
         <div className="mx-auto max-w-3xl">
           <p className="text-xs font-medium text-[#8b7137]">הדרך שלנו, במבט אחד</p>
           <h2 className="mt-2 text-2xl font-bold leading-tight md:text-4xl">פגישה אחת. חיפוש אישי.<br className="sm:hidden"/> הזדמנויות חדשות לאהבה.</h2>
-          <p className="mt-3 text-sm text-[#746c7c]">נוגעים בכל שלב ומגלים מה מחכה בו.</p>
+          <p className="mt-3 text-sm leading-7 text-[#746c7c]">קודם נפגשים. אחר כך אני בוחרת עבורך הצעות, ואנחנו מדייקים יחד לאורך הדרך. בוחרים שלב כדי לקרוא את הפרטים.</p>
           <PersonalMatchmakingJourney />
+          <p className="mt-4 text-xs leading-6 text-[#746c7c]">שלושת החודשים מתחילים בפגישה שלנו. אם לא הושלמו 5 הצעות בתקופה הזו, אני ממשיכה לחפש עד השלמתן ללא תשלום נוסף.</p>
         </div>
       </section>
 
       <section id="why" className="border-y border-[#191265]/8 bg-[#f1eadf] px-5 py-9 md:px-8 md:py-14">
         <div className="mx-auto grid max-w-5xl items-start gap-6 md:grid-cols-[.8fr_1.2fr] md:gap-14">
-          <div><p className="text-xs font-medium text-[#806938]">שירות חדש שנולד מהשטח</p><h2 className="mt-2 text-2xl font-bold leading-snug md:text-3xl">״הילית, קודם תכירי אותי.<br/>ואז תחפשי בשבילי.״</h2></div>
-          <div><p className="text-sm leading-7 text-[#625c6c]">קליק אישי נולד מהבקשה הזאת, וממה שאני הכי אוהבת לעשות: להכיר אנשים ולראות חיבורים שלא תמיד רואים על הנייר. המאגר הוא בסיס החיפוש. כאן מתווספים ההיכרות איתי והחיבורים שלי גם מעבר לו.</p>
-            <details className="mt-4 border-t border-[#191265]/15 pt-3"><summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-sm font-bold"><span>האינטואיציה שלי עושה את ההבדל</span><Plus size={16} className="pm-faq-plus shrink-0" aria-hidden="true"/></summary><p className="mt-2 text-sm leading-7 text-[#625c6c]">דרך המאגר, ההרצאות והעשייה שלי אני מכירה מעגלים רחבים של אנשים איכותיים. בפגישה אני מקשיבה לקצב, להומור ולמה שחשוב לך באמת. כל אלה מצטרפים למידע במאגר, כדי לבחור חיבורים שיש מאחוריהם מחשבה. הבחירה אם להתקדם תמיד נשארת שלך.</p></details>
+          <div><p className="text-xs font-medium text-[#806938]">שירות חדש שנולד מהשטח</p><h2 className="mt-2 text-2xl font-bold leading-snug md:text-3xl">״הילית, אני רוצה שתכירי אותי.<br/>ואז תמצאי לי.״</h2></div>
+          <div className="space-y-4 text-sm leading-7 text-[#625c6c] md:text-base md:leading-8">
+            <p>זה מה ששמעתי שוב ושוב מאנשים במאגר. רצון לשבת איתי, לספר לי על החיים שלהם, ולהרגיש שמי שמחפשת עבורם באמת מכירה אותם.</p>
+            <p>קליק אישי נולד בדיוק מהבקשה הזו, וממה שאני הכי אוהבת והכי טובה בו: להכיר אנשים, לזהות חיבור שלא תמיד רואים על הנייר ולתת לו הזדמנות לקרות.</p>
+            <p>המאגר נשאר הבסיס הרחב והחכם לחיפוש. כאן מתווספת אליו היכרות אישית איתי, אינטואיציה, ניסיון והחיבורים שלי גם מעבר למאגר. <strong className="font-medium text-[#191265]">לא במקום המאגר. שכבה אישית נוספת, בתוכו ומעבר לו.</strong></p>
+          </div>
+        </div>
+      </section>
+
+      <section id="about-hilit" aria-labelledby="pm-about-title" className="px-5 pt-10 md:px-8 md:pt-16">
+        <div className="mx-auto grid max-w-5xl overflow-hidden rounded-3xl border border-[#ded5eb] bg-[#f3eef8] md:grid-cols-[.75fr_1.25fr]">
+          <div className="flex items-center gap-4 border-b border-[#ded5eb] p-5 md:flex-col md:items-start md:justify-center md:gap-5 md:border-b-0 md:border-l md:p-8">
+            <img src={ABOUT_IMG} alt="הילית כספי, שדכנית, מאמנת למציאת זוגיות ומרצה" width={1536} height={2730} loading="lazy" decoding="async" className="h-28 w-24 shrink-0 rounded-2xl object-cover object-top md:h-48 md:w-40"/>
+            <div><p className="text-sm font-bold">נעים להכיר, אני הילית כספי</p><p className="mt-2 text-xs leading-6 text-[#71617f]">שדכנית, מאמנת למציאת זוגיות ומרצה.</p><p className="mt-3 text-sm font-bold leading-6 text-[#59406f]">בשנה האחרונה שידכתי מעל 400 זוגות.</p></div>
+          </div>
+          <div className="p-5 md:p-8">
+            <h2 id="pm-about-title" className="text-2xl font-bold leading-snug md:text-3xl">הכלים חשובים.<br/>האינטואיציה שלי עושה את ההבדל.</h2>
+            <div className="mt-4 space-y-4 text-sm leading-7 text-[#625c6c] md:text-base md:leading-8">
+              <p>אני פוגשת אנשים דרך המאגר, ההרצאות והעשייה שלי, ומכירה מעגלים רחבים של אנשים איכותיים. החיבורים שלי לא מתחילים ונגמרים באתר.</p>
+              <p>מה שמייחד אותי הוא היכולת לראות מעבר לרשימת נתונים. לשמוע איך אדם מדבר, להרגיש מה חשוב לו, ולחשוב על מי שהקצב, ההומור והלב שלו יכולים לפגוש את זה. אני משלבת את האינטואיציה הזו עם היכרות אישית, שאלות עומק והמידע שבמאגר.</p>
+              <p>בקליק אישי אני מכירה אותך בעצמי ובוחרת את ההצעות באופן אישי. כל הצעה מגיעה עם הסבר למה אני מאמינה בחיבור הזה. אפשר לשתף אותי במשוב בוואטסאפ, והבחירה אם להתקדם תמיד נשארת שלך.</p>
+            </div>
           </div>
         </div>
       </section>
@@ -117,7 +139,7 @@ export default function PersonalMatchmakingSales() {
         <div className="mx-auto max-w-6xl">
           <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
             <div><p className="text-xs font-medium text-[#806938]">מאות חיבורים. סיפורים אישיים.</p><h2 className="mt-2 text-2xl font-bold leading-tight md:text-4xl">הכי מרגש אותי?<br/>מה שקורה אחרי ההיכרות.</h2></div>
-            <p className="max-w-sm text-sm leading-7 text-[#625c6c]"><strong className="font-bold text-[#191265]">בשנה האחרונה שידכתי מעל 400 זוגות.</strong><br/>עכשיו אני רוצה להכיר גם את הסיפור שלך.</p>
+            <p className="max-w-sm text-sm leading-7 text-[#625c6c]">מילים מאנשים שהכירו את הדרך שלי.<br/>לכל חיבור סיפור משלו.</p>
           </div>
           <PersonalMatchmakingStories />
           <div className="mt-6 flex flex-wrap items-center gap-4"><button type="button" onClick={() => goToCheckout("stories")} className={ctaClass}>גם אני רוצה לתת לזה הזדמנות <ArrowLeft size={17} aria-hidden="true"/></button><span className="text-xs text-[#746c7c]">הפגישה ובחירת ההצעות איתי, באופן אישי.</span></div>

@@ -1,4 +1,6 @@
 export type PurchaseFlags = {
+  /** Client-local marketing preference, not verified payment or service access. */
+  personalMatchmaking?: boolean;
   database?: boolean;
   guide?: boolean;
   course?: boolean;
@@ -15,6 +17,17 @@ export type UpsellOffer = {
   primaryHref: string;
   secondaryLabel?: string;
   secondaryHref?: string;
+};
+
+const PERSONAL_MATCHMAKING: UpsellOffer = {
+  id: "personal_matchmaking",
+  eyebrow: "היכרות אישית. בחירה מדויקת.",
+  title: "קליק אישי",
+  text: "פגישה אישית של 60 דקות עם הילית כספי עצמה, ואחריה לפחות 5 הצעות היכרות נבחרות במהלך 3 חודשים. ההצטרפות למאגר כלולה בשירות.",
+  primaryLabel: "לפרטים על קליק אישי",
+  primaryHref: "/personal-matchmaking",
+  secondaryLabel: "למאגר הרווקים",
+  secondaryHref: "/database",
 };
 
 const SESSION: UpsellOffer = {
@@ -66,6 +79,7 @@ const EXCLUDED_PREFIXES = [
   "/join", "/upload-photo", "/course/view", "/guide/view", "/guide/access",
   "/database", "/maagar", "/dna", "/dna-quiz", "/thank-you/database",
   "/database-plus", "/thank-you/plus", "/lead", "/live",
+  "/personal-matchmaking", "/thank-you/personal-matchmaking",
 ];
 
 export function selectSmartUpsell(path: string, purchases: PurchaseFlags): UpsellOffer | null {
@@ -82,7 +96,9 @@ export function selectSmartUpsell(path: string, purchases: PurchaseFlags): Upsel
   if (path.startsWith("/guide")) return purchases.course ? SESSION : COURSE;
   if (path.startsWith("/tu-bav")) return purchases.session ? COURSE : SESSION;
 
-  if (path === "/" || path.startsWith("/blog") || path.startsWith("/signs") || path.startsWith("/brain") || path.startsWith("/lamekabel")) {
+  if (path === "/") return purchases.personalMatchmaking ? null : PERSONAL_MATCHMAKING;
+
+  if (path.startsWith("/blog") || path.startsWith("/signs") || path.startsWith("/brain") || path.startsWith("/lamekabel")) {
     if (!purchases.database) return DATABASE;
     if (!purchases.session) return SESSION;
     if (!purchases.course) return COURSE;
@@ -93,6 +109,8 @@ export function selectSmartUpsell(path: string, purchases: PurchaseFlags): Upsel
 }
 
 export function purchaseFromThankYouPath(path: string): keyof PurchaseFlags | null {
+  // Used only for optional client-local marketing suppression, never payment verification.
+  if (path.startsWith("/thank-you/personal-matchmaking")) return "personalMatchmaking";
   if (path.startsWith("/thank-you/database")) return "database";
   if (path.startsWith("/thank-you/course")) return "course";
   if (path.startsWith("/thank-you/session")) return "session";

@@ -5,7 +5,8 @@ import { track } from "@/lib/track";
 import { isNovemberPopupPage } from "@/lib/novemberPromoPolicy";
 import { purchaseFromThankYouPath, selectSmartUpsell, type PurchaseFlags } from "@/lib/smartUpsellPolicy";
 
-const PURCHASE_KEYS: Array<keyof PurchaseFlags> = ["database", "guide", "course", "session", "coaching"];
+// Optional local marketing preferences only; these do not establish a verified purchase.
+const PURCHASE_KEYS: Array<keyof PurchaseFlags> = ["database", "guide", "course", "session", "coaching", "personalMatchmaking"];
 
 function readPreference(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -62,19 +63,21 @@ export default function ContextualUpsell() {
     track({ eventType: "button_click", page: location, metadata: { component: "contextual_upsell", action: "dismiss", offerId: offer.id } });
   };
 
+  const isPersonalMatchmaking = offer.id === "personal_matchmaking";
+
   return (
-    <aside dir="rtl" className="fixed bottom-3 left-3 right-3 z-[80] mx-auto max-w-3xl rounded-2xl border border-[#d9c76c] bg-white p-4 shadow-2xl md:bottom-5 md:p-5">
-      <button type="button" onClick={close} aria-label="סגירת ההצעה" className="absolute left-3 top-3 rounded-full p-1 text-[#777] hover:bg-[#f2efe5]"><X className="h-4 w-4" /></button>
-      <div className="grid gap-4 pl-7 md:grid-cols-[auto_1fr_auto] md:items-center">
-        <div className="hidden h-12 w-12 items-center justify-center rounded-2xl bg-[#191265] text-[#ffe27c] md:flex"><Sparkles className="h-6 w-6" /></div>
+    <aside dir="rtl" aria-label={offer.title} className={`fixed bottom-3 left-3 right-3 z-[80] mx-auto max-w-3xl rounded-2xl border p-4 shadow-2xl md:bottom-5 md:p-5 ${isPersonalMatchmaking ? "border-[#ded4e7] bg-[#faf8fc]" : "border-[#d9c76c] bg-white"}`}>
+      <button type="button" onClick={close} aria-label="סגירת ההצעה" className={`absolute left-3 top-3 rounded-full ${isPersonalMatchmaking ? "flex h-11 w-11 items-center justify-center text-[#62546b] hover:bg-[#eee7f4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#684b7b]" : "p-1 text-[#777] hover:bg-[#f2efe5]"}`}><X aria-hidden="true" className="h-4 w-4" /></button>
+      <div className={`grid gap-4 md:grid-cols-[auto_1fr_auto] md:items-center ${isPersonalMatchmaking ? "pl-11" : "pl-7"}`}>
+        <div className={`hidden h-12 w-12 items-center justify-center rounded-2xl md:flex ${isPersonalMatchmaking ? "bg-[#eee7f4] text-[#684b7b]" : "bg-[#191265] text-[#ffe27c]"}`}><Sparkles aria-hidden="true" className="h-6 w-6" /></div>
         <div>
-          <p className="text-[11px] font-bold text-[#8b7420]">{offer.eyebrow}</p>
-          <h3 className="mt-0.5 text-lg font-black text-[#191265]">{offer.title}</h3>
-          <p className="mt-1 text-xs leading-5 text-[#666]">{offer.text}</p>
+          <p className={`text-[11px] font-bold ${isPersonalMatchmaking ? "text-[#684b7b]" : "text-[#8b7420]"}`}>{offer.eyebrow}</p>
+          <h3 className={`mt-0.5 text-lg font-black ${isPersonalMatchmaking ? "text-[#493754]" : "text-[#191265]"}`}>{offer.title}</h3>
+          <p className={`mt-1 text-xs leading-5 ${isPersonalMatchmaking ? "text-[#62546b]" : "text-[#666]"}`}>{offer.text}</p>
         </div>
         <div className="flex flex-wrap gap-2 md:max-w-52">
-          <a href={trackedHref(offer.primaryHref, offer.id)} onClick={() => track({ eventType: "product_click", page: location, metadata: { component: "contextual_upsell", action: "primary_click", offerId: offer.id, destination: offer.primaryHref } })} className="flex-1 rounded-xl bg-[#191265] px-4 py-2.5 text-center text-xs font-black text-white md:flex-none">{offer.primaryLabel}</a>
-          {offer.secondaryHref && <a href={trackedHref(offer.secondaryHref, `${offer.id}_secondary`)} onClick={() => track({ eventType: "product_click", page: location, metadata: { component: "contextual_upsell", action: "secondary_click", offerId: `${offer.id}_secondary`, destination: offer.secondaryHref || "" } })} className="flex-1 rounded-xl border border-[#d9d3c5] px-4 py-2.5 text-center text-xs font-bold text-[#191265] md:flex-none">{offer.secondaryLabel}</a>}
+          <a href={trackedHref(offer.primaryHref, offer.id)} onClick={() => track({ eventType: "product_click", page: location, metadata: { component: "contextual_upsell", action: "primary_click", offerId: offer.id, destination: offer.primaryHref } })} className={`flex-1 rounded-xl px-4 py-2.5 text-center text-xs font-black text-white md:flex-none ${isPersonalMatchmaking ? "inline-flex min-h-11 items-center justify-center bg-[#684b7b] hover:bg-[#563e66] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#684b7b]" : "bg-[#191265]"}`}>{offer.primaryLabel}</a>
+          {offer.secondaryHref && <a href={trackedHref(offer.secondaryHref, `${offer.id}_secondary`)} onClick={() => track({ eventType: "product_click", page: location, metadata: { component: "contextual_upsell", action: "secondary_click", offerId: `${offer.id}_secondary`, destination: offer.secondaryHref || "" } })} className={`flex-1 rounded-xl border px-4 py-2.5 text-center text-xs font-bold md:flex-none ${isPersonalMatchmaking ? "inline-flex min-h-11 items-center justify-center border-[#ded4e7] text-[#684b7b] hover:bg-[#eee7f4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#684b7b]" : "border-[#d9d3c5] text-[#191265]"}`}>{offer.secondaryLabel}</a>}
         </div>
       </div>
     </aside>

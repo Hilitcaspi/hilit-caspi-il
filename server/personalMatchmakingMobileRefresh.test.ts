@@ -20,7 +20,7 @@ describe("personal matchmaking mobile journey (offline)", () => {
     expect(html).toContain('dir="rtl"'); expect(html).toContain('role="tablist"');
     expect(html.match(/role="tab"/g)).toHaveLength(3);
     expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
-    expect(html).toContain('role="tabpanel"'); expect(html).toContain("קודם, פגישה איתי. לא עם שאלון.");
+    expect(html).toContain('role="tabpanel"'); expect(html).toContain("קודם, פגישה אישית איתי, הילית כספי.");
     expect(html).not.toContain("מכאן, אני מחפשת עבורך.");
     expect(html).not.toMatch(/₪|2,550/);
   });

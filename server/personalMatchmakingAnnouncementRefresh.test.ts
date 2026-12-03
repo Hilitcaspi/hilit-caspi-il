@@ -72,76 +72,81 @@ afterEach(() => {
 });
 
 describe("personal matchmaking announcement refresh (offline)", () => {
-  it("SSR renders the short launch copy and exact existing attribution link without prices", () => {
+  it("clearly offers a personal meeting with Hilit and her chosen proposals through the unchanged link", () => {
     const html = render();
     expect(html).toContain("חדש · קליק אישי");
-    expect(html).toContain("נכיר באמת. ואז אחפש עבורך.");
-    expect(html).toContain("לגלות את הקליק");
+    expect(html).toContain("פגישה אישית עם הילית והצעות שהיא בוחרת עבורך.");
+    expect(html).toContain("לפרטים");
     expect(html).toContain('href="/personal-matchmaking?from=home_announcement"');
     expect(html.match(/<a\b/g)).toHaveLength(1);
-    expect(html).not.toMatch(/₪|2,550|2,251|utm_source|DATABASE299/);
+    expect(html).not.toMatch(/₪|2,550|2,251|utm_source|DATABASE299|נכיר באמת/);
+    expect(html.replace(/<[^>]*>/g, "")).not.toContain("/");
   });
 
-  it("preserves the RTL landmark, existing aria labels, and native keyboard controls", () => {
+  it("preserves the RTL landmark, native controls, accessible close label, and visible focus rings", () => {
     const html = render();
     expect(html).toContain('<aside aria-label="שירות חדש: קליק אישי" dir="rtl"');
     expect(html).toContain('<button type="button" aria-label="סגירת ההכרזה על קליק אישי"');
     expect(html.match(/focus-visible:outline-2/g)).toHaveLength(2);
     expect(html.match(/focus-visible:outline-offset-2/g)).toHaveLength(2);
-    expect(html.match(/focus-visible:outline-\[#ffe27c\]/g)).toHaveLength(2);
-    expect(html).not.toMatch(/tabindex="-1"|role="button"|autofocus/i);
+    expect(html.match(/focus-visible:outline-\[#684b7b\]/g)).toHaveLength(2);
+    expect(html).not.toMatch(/tabindex="-1"|role="button"|autofocus|overflow-hidden/i);
   });
 
-  it("uses brand colors and modest decorative SVGs without external image requests", () => {
+  it("uses a pale lavender surface, subtle border, and dark purple typography instead of purple and gold", () => {
     const html = render();
-    expect(html).toContain("bg-[#191265]");
-    expect(html).toContain("bg-[#ffe27c]");
-    expect(html).toContain("text-[#f8f4ed]");
-    expect(html).toContain("lucide-sparkles");
-    expect(html).toContain("lucide-heart");
-    expect(html).toContain('aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden"');
+    const aside = html.match(/<aside\b[^>]*>/)?.[0] ?? "";
+    expect(aside).toContain("bg-[#f4f0f8]");
+    expect(aside).toContain("border-b border-[#ded4e7]");
+    expect(aside).toContain("text-[#493754]");
+    expect(html).toContain("text-[#62546b]");
+    expect(html).toContain("text-[#684b7b]");
+    expect(html).not.toMatch(/#ffe27c|#191265|#f8f4ed|gold|yellow|shadow-|gradient/i);
     // SVG's xmlns URI is a namespace, not a network request.
     expect(html).not.toMatch(/<img\b|<iframe\b|(?:src|href)="https?:\/\/|url\(https?:\/\//);
   });
 
-  it("keeps mobile content shrinkable and stacked, with at least 44px action targets", () => {
+  it("keeps the mobile CTA beside the heading rather than adding a tall button row, with 44px controls", () => {
     const html = render();
     const anchor = html.match(/<a\b[^>]*>/)?.[0] ?? "";
     const button = html.match(/<button\b[^>]*>/)?.[0] ?? "";
-    expect(anchor).toContain("min-h-11");
-    expect(anchor).toContain("min-w-0");
-    expect(anchor).toContain("flex-1");
-    expect(anchor).toContain("grid-cols-1");
-    expect(anchor).toContain("sm:grid-cols-[minmax(0,1fr)_auto]");
+    expect(anchor).toContain("min-h-11 min-w-0 flex-1");
+    expect(anchor).toContain("grid-cols-[minmax(0,1fr)_auto]");
+    expect(anchor).toContain("gap-y-1");
+    expect(anchor).toContain("sm:grid-cols-[auto_minmax(0,1fr)_auto]");
+    expect(html).toMatch(/<span class="col-start-1 row-start-1[^>]*>חדש · קליק אישי<\/span>/);
+    expect(html).toMatch(/<span class="col-start-2 row-start-1[^>]*>לפרטים/);
+    expect(html).toContain("col-span-2 col-start-1 row-start-2");
+    expect(html).toContain("text-[13px] leading-5");
+    expect(html).toContain("px-3 py-2.5");
     expect(button).toContain("h-11 w-11 shrink-0");
-    expect(html).toContain("min-h-11 w-fit max-w-full");
-    expect(html).not.toMatch(/whitespace-nowrap|min-w-\[|w-screen/);
-    // Clip the absolutely positioned sheen, not the accessible content/focus ring.
-    expect(html.match(/overflow-hidden/g)).toHaveLength(1);
-    expect(html.match(/<aside\b[^>]*>/)?.[0]).not.toContain("overflow-hidden");
+    expect(html).not.toMatch(/whitespace-nowrap|min-w-\[|w-screen|py-[4-9]|min-h-\[/);
+    // These are layout contracts, not a browser-measured assertion of pixel height.
   });
 
-  it("limits sheen to one pass and twinkle to two, with explicit reduced-motion protection", () => {
-    expect(source).toContain("@media (prefers-reduced-motion: no-preference)");
-    expect(source).toContain("personal-announcement-sheen 1500ms cubic-bezier(.23, 1, .32, 1) 350ms 1 both");
-    expect(source).toContain("personal-announcement-twinkle 1200ms ease-in-out 500ms 2 both");
-    expect(source).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?animation: none/);
-    expect(source).not.toMatch(/\binfinite\b|animate-pulse|animate-bounce|setInterval|setTimeout/);
-    expect(source).toContain("motion-safe:transition-colors");
-    expect(source).toContain("motion-safe:active:scale-[.97]");
+  it("stays visually quiet with only functional icons and no decorative layers or motion", () => {
+    const html = render();
+    expect(html.match(/<svg\b/g)).toHaveLength(2);
+    expect(html).toContain("lucide-arrow-left");
+    expect(html).toContain("lucide-x");
+    expect(html.match(/aria-hidden="true"/g)).toHaveLength(2);
+    expect(html).not.toMatch(/<style\b|lucide-heart|lucide-sparkles|pointer-events-none|absolute/);
+    expect(source).not.toMatch(/@keyframes|animation:|animate-|transition-|scale-|sheen|twinkle|setInterval|setTimeout/);
   });
 
   it("SSR remains safe when sessionStorage is unavailable", () => {
     expect(() => render()).not.toThrow();
-    expect(render()).toContain("לגלות את הקליק");
+    expect(render()).toContain("לפרטים");
   });
 
-  it("honors the exact existing session dismissal key and sentinel", () => {
-    const getItem = vi.fn(() => "1");
+  it("honors only the existing session dismissal sentinel and reappears when that preference is cleared", () => {
+    const getItem = vi.fn((): string | null => "1");
     vi.stubGlobal("sessionStorage", { getItem });
     expect(render()).toBe("");
     expect(getItem).toHaveBeenCalledWith(DISMISS_KEY);
     getItem.mockReturnValue("true");
+    expect(render()).toContain("חדש · קליק אישי");
+    getItem.mockReturnValue(null);
     expect(render()).toContain("חדש · קליק אישי");
   });
 
@@ -150,7 +155,7 @@ describe("personal matchmaking announcement refresh (offline)", () => {
       getItem: vi.fn(() => { throw new Error("SecurityError"); }),
     });
     expect(() => render()).not.toThrow();
-    expect(render()).toContain("נכיר באמת. ואז אחפש עבורך.");
+    expect(render()).toContain("פגישה אישית עם הילית והצעות שהיא בוחרת עבורך.");
   });
 
   it("closes immediately and persists the unchanged session dismissal preference", () => {
@@ -171,7 +176,7 @@ describe("personal matchmaking announcement refresh (offline)", () => {
     expect(render()).toBe("");
   });
 
-  it("still closes in memory when writing sessionStorage throws", () => {
+  it("still closes in memory when storage writes fail, without permanently hiding a fresh mount", () => {
     const setItem = vi.fn(() => { throw new Error("QuotaExceededError"); });
     vi.stubGlobal("sessionStorage", { getItem: vi.fn(() => null), setItem });
     hook.enabled = true;
@@ -181,5 +186,7 @@ describe("personal matchmaking announcement refresh (offline)", () => {
     expect(setItem).toHaveBeenCalledWith(DISMISS_KEY, "1");
     expect(hook.setState).toHaveBeenCalledWith(true);
     expect(PersonalMatchmakingAnnouncement()).toBeNull();
+    hook.enabled = false;
+    expect(render()).toContain("חדש · קליק אישי");
   });
 });

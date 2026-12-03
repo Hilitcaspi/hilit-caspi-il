@@ -5,7 +5,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 export const PERSONAL_MATCHMAKING_JOURNEY = [
   {
     id: "meet", number: "60", unit: "דקות", label: "מכירים באמת", Icon: MessageCircle,
-    title: "קודם, פגישה איתי. לא עם שאלון.",
+    title: "קודם, פגישה אישית איתי, הילית כספי.",
     text: "שעה אישית עם הילית עצמה. על החיים, ההומור, הרצונות ואיך היית רוצה להרגיש בקשר הבא. ברמת השרון, בתל אביב או ב־Zoom.",
     note: "אחרי אישור התשלום ניצור קשר בתוך יום עסקים לתיאום הפגישה.",
   },
