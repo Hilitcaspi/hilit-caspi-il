@@ -18,36 +18,37 @@ describe("personal matchmaking brand and owner introduction", () => {
     "client/src/components/WaitingTreatmentTabs.tsx", "client/src/components/ProfileStaffMarkers.tsx",
     "client/src/lib/ga.ts", "shared/personalMatchmakingOffer.ts", "shared/blogPersonalMatchmaking.ts",
     "shared/siteSeoMetadata.ts", "server/seoRoutes.ts", "server/growPayment.ts",
-  ])("does not show the retired brand in %s", file => {
-    expect(read(file)).not.toContain("דוך שידוך");
-  });
-  it("adds a first-person introduction, intuition, lecturing and wider circles", () => {
-    expect(page).toContain("נעים להכיר, אני הילית כספי");
-    expect(page).toContain("האינטואיציה שלי עושה את ההבדל");
-    expect(page).toContain("מרצה");
-    expect(page).toContain("מעגלים רחבים של אנשים איכותיים");
-    expect(page).toContain("שידכתי בשנה האחרונה");
+  ])("does not show the retired brand in %s", file => { expect(read(file)).not.toContain("דוך שידוך"); });
+  it("adds a short first-person introduction, intuition, lecturing and wider circles", () => {
+    for (const text of ["נעים להכיר, אני הילית כספי", "האינטואיציה שלי עושה את ההבדל", "מרצה", "מעגלים רחבים של אנשים איכותיים", "בשנה האחרונה שידכתי מעל 400 זוגות"]) expect(page).toContain(text);
     expect(page).not.toContain("בכל שנה אני מחברת מעל 400");
   });
-  it("uses an existing third image with an accurate podcast description", () => {
-    expect(page).toContain("PERSONAL_MATCHMAKING_MEDIA.podcastImage");
-    expect(page).toContain("הילית כספי בהקלטת הפודקאסט");
-    expect(page).toContain("height={2730}");
-    expect(PERSONAL_MATCHMAKING_MEDIA.podcastImage).toContain("hilit-podcast_");
+  it("has three distinct locally hosted media thumbnails and the verified official podcast cover", () => {
+    expect(page).toContain("<PersonalMatchmakingMedia />");
+    expect(PERSONAL_MATCHMAKING_MEDIA.cards).toHaveLength(3);
+    expect(new Set(PERSONAL_MATCHMAKING_MEDIA.cards.map(card => card.image)).size).toBe(3);
+    for (const card of PERSONAL_MATCHMAKING_MEDIA.cards) {
+      expect(card.image).toMatch(/^\/manus-storage\/public\/.+\.webp$/); expect(card.alt).toContain("הילית כספי"); expect(card.credit).toBeTruthy();
+    }
+    const podcast = PERSONAL_MATCHMAKING_MEDIA.cards.find(card => card.id === "podcast")!;
+    expect(podcast.image).toBe(PERSONAL_MATCHMAKING_MEDIA.podcastImage);
+    expect(podcast.href).toBe("https://open.spotify.com/show/56zE77LSAS1RDvQbTwXq8n");
+    expect(podcast.alt).toContain("עדי קירשן");
   });
-  it("keeps verified article and social links secondary and opens a separate tab", () => {
+  it("preserves existing verified links and adds podcast and three social destinations", () => {
     expect(PERSONAL_MATCHMAKING_MEDIA.links).toHaveLength(4);
-    expect(PERSONAL_MATCHMAKING_MEDIA.links[0].label).toBe("לכתבה במגזין את");
     expect(PERSONAL_MATCHMAKING_MEDIA.links[0].href).toContain("atmag.co.il");
     expect(PERSONAL_MATCHMAKING_MEDIA.links[1]).toEqual({ label: "לראיון בפותחים יום, ערוץ 13", href: "https://www.instagram.com/reel/Df4-8TasyeI/" });
-    expect(page).toContain('target="_blank" rel="noopener noreferrer"');
-    expect(page).not.toContain("לאישה");
     expect(PERSONAL_MATCHMAKING_MEDIA.links[1].href).not.toContain("cnvx=");
+    expect(PERSONAL_MATCHMAKING_MEDIA.socialLinks.map(link => link.id)).toEqual(["instagram", "facebook", "tiktok"]);
+    expect(PERSONAL_MATCHMAKING_MEDIA.podcastPlatforms).toHaveLength(2);
+    expect(PERSONAL_MATCHMAKING_MEDIA.cards.find(card => card.id === "article")?.credit).toContain("כתבה מקודמת");
+    const component = read("client/src/components/PersonalMatchmakingMedia.tsx");
+    expect(component).toContain('target="_blank" rel="noopener noreferrer"');
+    expect(component).toContain('direction: "rtl"');
   });
   it("keeps the same introduction available in crawlable initial HTML", () => {
     const seo = read("server/seoRoutes.ts");
-    expect(seo).toContain("נעים להכיר, אני הילית כספי");
-    expect(seo).toContain("מרצה");
-    expect(seo).toContain("בשנה האחרונה שידכתי מעל 400 זוגות");
+    expect(seo).toContain("נעים להכיר, אני הילית כספי"); expect(seo).toContain("מרצה"); expect(seo).toContain("בשנה האחרונה שידכתי מעל 400 זוגות");
   });
 });

@@ -193,12 +193,17 @@ describe("PersonalMatchmakingStories rendering (offline)", () => {
     expect(render()).toContain("דור");
   });
 
-  it("renders only actual public quotes and uses no images when no authorized photoUrl exists", () => {
+  it("keeps atmosphere separate and never assigns a stock image to a quote without an authorized portrait", () => {
     useQuery.mockReturnValue({ data: [publicRow()], isError: false });
     const html = render();
     expect(html).toContain("ההיכרות הייתה נעימה ואישית.");
-    expect(html).not.toContain("<img");
-    expect(html).not.toMatch(/cloudfront|seed|wedding/);
+    expect(html).toContain('data-testid="pm-atmosphere-gallery"');
+    expect(html).toContain("צילומי אווירה. המצולמים אינם הממליצים.");
+    expect(html).not.toContain('data-testid="approved-recommender-portrait"');
+    const quotes = html.match(/<blockquote[\s\S]*?<\/blockquote>/g) ?? [];
+    expect(quotes.length).toBeGreaterThan(0);
+    for (const quote of quotes) expect(quote).not.toContain("<img");
+    expect(html).not.toMatch(/seed|wedding|unverified-historical/);
     expect(html).toContain("על הדרך עם הילית והמאגר");
   });
 
