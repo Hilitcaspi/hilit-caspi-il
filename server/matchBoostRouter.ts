@@ -830,10 +830,12 @@ async function dispatchAlgorithmicBoostProposal(db: any, requestId: number) {
   if (!match || match.status !== "pending" || match.returnedToPoolAt) {
     throw new TRPCError({ code: "CONFLICT", message: "ההתאמה אינה זמינה עוד. לא תישלח הצעה." });
   }
-  // Covers old links and payments started before the policy changed. Paid
-  // callbacks retain their reusable credit through the existing failure flow.
-  if (!isBoostCandidate(match)) {
-    throw new TRPCError({ code: "CONFLICT", message: "האפשרות אינה בטווח Boost של 60 עד 79 אחוז. לא תישלח הצעה; תשלום שאושר יישמר כקרדיט." });
+  // Verify the lane here, not the stored score: getMyStatus and checkout use
+  // a freshly computed score, which can differ from an old pending draft.
+  // The mutual eligibility and fresh 60–79 score checks below remain mandatory;
+  // regular-review drafts never become Boost merely because their score changed.
+  if (!String(match.notes || "").startsWith(BOOST_CANDIDATE_NOTE_MARKER)) {
+    throw new TRPCError({ code: "CONFLICT", message: "האפשרות אינה כרטיס Boost. לא תישלח הצעה; תשלום שאושר יישמר כקרדיט." });
   }
   const [singleA, singleB, memberships, exclusions, answerRows] = await Promise.all([
     db.select().from(singles).where(eq(singles.id, match.singleAId)).limit(1),

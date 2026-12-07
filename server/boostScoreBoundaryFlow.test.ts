@@ -1,11 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "./_core/context";
+import { matches, matchBoostRequests } from "../drizzle/schema";
 
 const mocks = vi.hoisted(() => ({
   getDb: vi.fn(),
   computeFullScore: vi.fn(),
   sendEmail: vi.fn(),
   sendInitialMatchSmsOnce: vi.fn(),
+  recordProposalEmailResults: vi.fn(),
+  queuePostBoostPlusUpsell: vi.fn(),
 }));
 
 vi.mock("./db", () => ({ getDb: mocks.getDb }));
@@ -15,6 +18,10 @@ vi.mock("./compatibility", async importOriginal => {
 });
 vi.mock("./brevo", () => ({ sendEmail: mocks.sendEmail }));
 vi.mock("./matchSms", () => ({ sendInitialMatchSmsOnce: mocks.sendInitialMatchSmsOnce }));
+vi.mock("./vibrate", () => ({ sendSMS: vi.fn(() => { throw new Error("provider forbidden in boundary tests"); }) }));
+vi.mock("./emailTemplates", () => ({ buildMatchProposalEmail: vi.fn(() => ({ subject: "synthetic", htmlBody: "synthetic" })) }));
+vi.mock("./matchDeliveryLog", () => ({ recordProposalEmailResults: mocks.recordProposalEmailResults }));
+vi.mock("./lifecycleEmailQueue", () => ({ queuePostBoostPlusUpsell: mocks.queuePostBoostPlusUpsell }));
 
 import {
   BOOST_CONSENT_VERSION,
@@ -223,23 +230,39 @@ function paymentDb(existingByTransaction: unknown[] = []) {
     notes: `${BOOST_MARKER} historic high pending`,
     returnedToPoolAt: null,
   };
-  const rows = [[owner], existingByTransaction, [request], [request], [highPending], [request]];
+  // Reach the real send-time recomputation. The old fixture stopped at the
+  // stored-score early gate, falsely "proving" fresh high-score rejection.
+  const rows = [
+    [owner], existingByTransaction, [request], [request], [highPending],
+    [owner], [candidate(20)], [membership(owner.id), membership(20)],
+    [], // excluded synthetic identities
+    [], // questionnaire answers
+    [request], // payment catch reload after fresh-score rejection
+  ];
   let selectIndex = 0;
   const patches: Array<Record<string, unknown>> = [];
+  const matchPatches: Array<Record<string, unknown>> = [];
   const db: any = {
     select: vi.fn(() => chain(rows[selectIndex++] ?? [])),
-    update: vi.fn(() => ({
+    update: vi.fn((table: unknown) => ({
       set: vi.fn((patch: Record<string, unknown>) => ({
         where: vi.fn(async () => {
-          patches.push(patch);
-          Object.assign(request, patch);
+          if (table === matchBoostRequests) {
+            patches.push(patch);
+            Object.assign(request, patch);
+          } else if (table === matches) {
+            matchPatches.push(patch);
+            Object.assign(highPending, patch);
+          } else {
+            throw new Error("Unexpected boundary fixture write");
+          }
           return [{ affectedRows: 1 }];
         }),
       })),
     })),
     transaction: vi.fn(),
   };
-  return { db, patches, request };
+  return { db, patches, matchPatches, request, highPending };
 }
 
 beforeEach(() => {
@@ -247,8 +270,11 @@ beforeEach(() => {
   mocks.computeFullScore.mockReset();
   mocks.sendEmail.mockResolvedValue({ success: true });
   mocks.sendInitialMatchSmsOnce.mockResolvedValue({ sentA: true, sentB: true });
+  mocks.recordProposalEmailResults.mockResolvedValue(undefined);
+  mocks.queuePostBoostPlusUpsell.mockResolvedValue(undefined);
   vi.stubGlobal("fetch", vi.fn(() => { throw new Error("network forbidden in boundary tests"); }));
 });
+afterEach(() => vi.unstubAllGlobals());
 
 describe("Boost score boundary candidate flows", () => {
   it("partitions deterministic mutually eligible candidates into Boost 60–79 and regular owner-review 80+ lanes", () => {
@@ -323,9 +349,9 @@ describe("Boost score boundary candidate flows", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("hides a stored Boost option whose current score is no longer 60-79 and keeps a fresh in-range one", async () => {
+  it("rejects a stored Boost option whose freshly recomputed score is 81 before Plus redemption can write", async () => {
     const harness = highCandidateContextDb();
-    // Stored score says 80 (not offerable); an option stored at 76 now scores 81 => hidden; stored 80 now 78 stays hidden by marker only if not Boost note.
+    // Both stored and current scores are high, but eligibility must be fresh.
     mocks.computeFullScore.mockReturnValue(scoreBreakdown(81));
     mocks.getDb.mockResolvedValue(harness.db);
     const caller = matchBoostRouter.createCaller(publicContext());
@@ -336,6 +362,7 @@ describe("Boost score boundary candidate flows", () => {
 
   it("turns a paid callback for a current high pending draft into a reusable credit without delivery", async () => {
     const harness = paymentDb();
+    mocks.computeFullScore.mockReturnValue(scoreBreakdown(80));
     mocks.getDb.mockResolvedValue(harness.db);
 
     await expect(fulfillPaidBoostPayment({
@@ -353,9 +380,20 @@ describe("Boost score boundary candidate flows", () => {
     expect(harness.patches[0]).toMatchObject({ status: "paid", providerTransactionId: "synthetic-transaction-71" });
     expect(harness.patches[1]).toMatchObject({ status: "refunded", expiresAt: null });
     expect(String(harness.patches[1]?.decisionReason)).toContain("boost_credit_available:");
+    expect(mocks.computeFullScore).toHaveBeenCalledOnce();
+    expect(mocks.computeFullScore).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 10 }), expect.objectContaining({ id: 20 }), [], [],
+    );
+    expect(harness.matchPatches).toEqual([expect.objectContaining({
+      score: 80, notes: "[REGULAR_REVIEW] historic high pending",
+    })]);
+    expect(harness.highPending.status).toBe("pending");
+    expect(harness.request.fulfilledAt).toBeNull();
     expect(harness.db.transaction).not.toHaveBeenCalled();
     expect(mocks.sendEmail).not.toHaveBeenCalled();
     expect(mocks.sendInitialMatchSmsOnce).not.toHaveBeenCalled();
+    expect(mocks.recordProposalEmailResults).not.toHaveBeenCalled();
+    expect(mocks.queuePostBoostPlusUpsell).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 
