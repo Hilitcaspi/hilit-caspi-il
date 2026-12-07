@@ -242,6 +242,8 @@ const STATUS_LABELS: Record<string, { label: string; color: string; bg: string; 
   proposed: { label: "הצעה נשלחה אליך", color: "#1565c0", bg: "#e3f2fd", icon: "💌" },
   matched: { label: "התאמה מוצלחת!", color: "#2e7d32", bg: "#e8f5e9", icon: "💚" },
   released: { label: "ההתאמה שוחררה", color: "#6b5b45", bg: "#f0eadc", icon: "🔓" },
+  ended: { label: "ההתאמה הסתיימה", color: "#6b5b45", bg: "#f0eadc", icon: "•" },
+  checking: { label: "סטטוס ההתאמה בבדיקה", color: "#727272", bg: "#f5f5f5", icon: "•" },
   rejected: { label: "לא התאים הפעם", color: "#727272", bg: "#f5f5f5", icon: "✕" },
   expired: { label: "פג תוקף", color: "#727272", bg: "#f5f5f5", icon: "⌛" },
 };
@@ -712,9 +714,13 @@ function MatchBoostCard({
 }
 
 // ─── Match Card ───────────────────────────────────────────────────────────────
-function MatchCard({ match, email, token }: { match: any; email: string; token: string }) {
+export function MatchCard({ match, email, token }: { match: any; email: string; token: string }) {
   const isReleased = Boolean(match.returnedToPoolAt);
-  const statusInfo = isReleased ? STATUS_LABELS.released : (STATUS_LABELS[match.status] || STATUS_LABELS.pending);
+  const isEnded = match.matchDetailStatus === "ended";
+  const isHistorical = isReleased || isEnded || match.status === "rejected" || match.status === "expired";
+  const statusInfo = isReleased ? STATUS_LABELS.released : isEnded ? STATUS_LABELS.ended
+    : match.status === "matched" && match.contactRevealed !== true ? STATUS_LABELS.checking
+    : (STATUS_LABELS[match.status] || STATUS_LABELS.pending);
   const [showReleaseConfirm, setShowReleaseConfirm] = useState(false);
   const utils = trpc.useUtils();
   const releaseMutation = trpc.matchmaking.returnToPool.useMutation({
@@ -750,6 +756,31 @@ function MatchCard({ match, email, token }: { match: any; email: string; token: 
         )}
       </div>
 
+      {isHistorical && match.other && (
+        <div className="flex items-start gap-4 px-5 pt-5" data-testid="historical-match-partner">
+          {match.other.photoUrl ? (
+            <img src={match.other.photoUrl} alt={match.other.firstName}
+              className="h-16 w-16 shrink-0 rounded-full border-2 border-[#ffe27c] object-cover" />
+          ) : (
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[#f0eadc] text-2xl">
+              {match.other.firstName?.[0] || "?"}
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <h4 className="text-lg font-black text-[#191265]">{match.other.firstName}</h4>
+            <p className="text-sm text-[#727272]">{match.other.age && match.other.age > 0 ? match.other.age : "?"} · {match.other.city}</p>
+          </div>
+        </div>
+      )}
+
+      {isHistorical && match.myResponse && (
+        <p className="px-5 pt-4 text-sm font-bold text-[#191265]" data-testid="historical-match-my-response">
+          {match.myResponse === "yes" ? "התשובה שלך: אישרת את ההצעה"
+            : match.myResponse === "no" ? "התשובה שלך: בחרת שלא להתקדם"
+            : "לא התקבלה תשובה שלך להצעה"}
+        </p>
+      )}
+
       {isReleased && (
         <div className="p-5 text-center">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#f0eadc] text-2xl">🔓</div>
@@ -758,7 +789,7 @@ function MatchCard({ match, email, token }: { match: any; email: string; token: 
         </div>
       )}
 
-      {!isReleased && match.status === 'proposed' && match.other && (
+      {!isHistorical && match.status === 'proposed' && match.other && (
         <div className="p-5">
           <div className="flex gap-4 items-start">
             {match.other.photoUrl ? (
@@ -782,7 +813,7 @@ function MatchCard({ match, email, token }: { match: any; email: string; token: 
           {!match.myConsent && (
             <div className="mt-4 bg-[#fff8e1] border border-[#ffe27c] rounded-xl p-3 text-sm text-right">
               <p className="font-bold text-[#191265] mb-1">💌 יש לך הצעת התאמה!</p>
-              <p className="text-[#555] text-xs">בדוק/י את המייל שלך לאישור ההצעה.</p>
+              <p className="text-[#555] text-xs">אפשר לפתוח את המייל ולאשר את ההצעה.</p>
               {expiresIn !== null && expiresIn > 0 && (
                 <p className="text-xs text-[#727272] mt-1">תוקף: עוד {expiresIn} שעות</p>
               )}
@@ -791,13 +822,13 @@ function MatchCard({ match, email, token }: { match: any; email: string; token: 
           {match.myConsent && !match.theirConsent && (
             <div className="mt-4 bg-[#e8f5e9] border border-[#a5d6a7] rounded-xl p-3 text-sm text-right">
               <p className="font-bold text-[#2e7d32]">✓ אישרת את ההצעה</p>
-              <p className="text-[#555] text-xs">ממתין/ה לאישור הצד השני...</p>
+              <p className="text-[#555] text-xs">ההצעה ממתינה לאישור הדדי.</p>
             </div>
           )}
         </div>
       )}
 
-      {!isReleased && match.status === 'matched' && match.other && (
+      {!isHistorical && match.status === 'matched' && match.other && match.contactRevealed === true && (
         <div className="p-5">
           <div className="bg-[#e8f5e9] rounded-xl p-4 mb-4 text-center">
             <p className="text-2xl mb-1">🎉</p>
@@ -874,22 +905,40 @@ function MatchCard({ match, email, token }: { match: any; email: string; token: 
         </div>
       )}
 
-      {!isReleased && (match.status === 'rejected' || match.status === 'expired') && (
-        <div className="p-5 text-center text-[#aaa] text-sm">
-          <p>ההצעה לא התאימה הפעם. הילית תמשיך לחפש עבורך.</p>
+      {!isReleased && !isEnded && match.status === 'expired' && (
+        <div className="p-5 text-center text-[#727272] text-sm">
+          <p>חלון האישור של ההצעה הסתיים. ההצעה והתגובה שלך נשמרות כאן בהיסטוריה.</p>
         </div>
       )}
 
-      {match.status === 'pending' && (
+      {!isReleased && !isEnded && match.status === 'rejected' && (
+        <div className="p-5 text-center text-[#727272] text-sm">
+          <p>ההצעה לא התאימה הפעם. ההצעה והתגובה שלך נשמרות כאן בהיסטוריה.</p>
+        </div>
+      )}
+
+      {!isReleased && isEnded && (
+        <div className="p-5 text-center text-[#727272] text-sm">
+          <p>ההתאמה הסתיימה. פרטי ההצעה והתגובה שלך נשמרים כאן בהיסטוריה.</p>
+        </div>
+      )}
+
+      {!isHistorical && match.status === 'matched' && match.contactRevealed !== true && (
+        <div className="p-5 text-center text-[#727272] text-sm">
+          <p>סטטוס ההתאמה נבדק. פרטי קשר יוצגו רק לאחר אימות אישור הדדי.</p>
+        </div>
+      )}
+
+      {!isHistorical && match.status === 'pending' && (
         <div className="p-5 text-center text-[#727272] text-sm">
           <p>הילית בוחנת את ההתאמה. תקבל/י עדכון בקרוב.</p>
           <p className="mt-2 text-xs leading-5 text-[#999]">אחוז ההתאמה משקף פוטנציאל לפי נתוני הפרופילים. לפני שליחה הילית בוחנת גם זמינות, סטטוס נוכחי והתאמה אנושית.</p>
         </div>
       )}
 
-      {match.proposedAt && (
+      {match.proposedAt && match.proposalSent !== false && (
         <div className="px-5 pb-4 text-xs text-[#aaa] text-left">
-          {new Date(match.proposedAt).toLocaleDateString("he-IL")}
+          נשלחה בתאריך {new Date(match.proposedAt).toLocaleDateString("he-IL")}
         </div>
       )}
     </div>
@@ -1161,13 +1210,15 @@ export default function UserDashboard() {
     );
   }
 
-  const activeMatches = myMatches.filter((m: any) => (m.status === "proposed" || m.status === "matched") && !m.returnedToPoolAt);
+  const activeMatches = myMatches.filter((m: any) => (m.status === "proposed" || m.status === "matched") && !m.returnedToPoolAt && m.matchDetailStatus !== "ended");
   const allPendingMatches = myMatches
-    .filter((m: any) => m.status === "pending" && !m.returnedToPoolAt)
+    .filter((m: any) => m.status === "pending" && !m.returnedToPoolAt && m.matchDetailStatus !== "ended")
     .sort((a: any, b: any) => Number(b.score || 0) - Number(a.score || 0));
   const preferredPendingMatches = allPendingMatches.filter((m: any) => Number(m.score || 0) >= 65);
   const pendingMatches = preferredPendingMatches.length > 0 ? preferredPendingMatches : allPendingMatches;
-  const historyMatches = myMatches.filter((m: any) => m.status === "rejected" || m.status === "expired" || m.returnedToPoolAt);
+  const historyMatches = myMatches
+    .filter((m: any) => m.status === "rejected" || m.status === "expired" || m.returnedToPoolAt || m.matchDetailStatus === "ended")
+    .sort((a: any, b: any) => Number(b.proposedAt || 0) - Number(a.proposedAt || 0) || Number(b.matchId || 0) - Number(a.matchId || 0));
 
   return (
     <div className="min-h-screen bg-[#f0eadc] font-rubik" dir="rtl">
@@ -1340,7 +1391,7 @@ export default function UserDashboard() {
                   )}
                   {historyMatches.length > 0 && (
                     <div>
-                      <h3 className="text-sm font-bold text-[#727272] mb-3 px-1">היסטוריה</h3>
+                      <h3 className="text-sm font-bold text-[#727272] mb-3 px-1">היסטוריית ההתאמות · {historyMatches.length}</h3>
                       <div className="space-y-3">
                         {historyMatches.map((m: any) => <MatchCard key={m.matchId} match={m} email={email} token={token} />)}
                       </div>

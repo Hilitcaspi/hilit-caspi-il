@@ -10,6 +10,7 @@ import { loadMatchScoreInputs, presentMatchScore } from "./pendingMatchScore";
 import { getCrmMatchIndex, getCrmMatchDetails } from "./crmMatchReadModel";
 import { getMatchResponseSummaries } from "./matchResponseMetrics";
 import { findBlockingMatchForSingle, visibleMatchSql, matchAvailabilityColumns, possibleBlockingMatchSql } from "./matchAvailabilityQueries";
+import { loadPersonalDashboardMatches } from "./personalDashboardMatches";
 import { getProposalDeadline, getMatchAvailability, isBlockingMatch } from "../shared/matchAvailability";
 import { pendingOwnerReviewSql, unclaimedHighBoostReviewSql } from "./boostRegularReview";
 import { regularReviewNotes } from "../shared/boostScorePolicy";
@@ -3048,43 +3049,8 @@ export const appRouter = router({
             ),
             visibleMatchSql(BOOST_CANDIDATE_NOTE_MARKER),
           ))
-          .orderBy(desc(matches.createdAt))
-          .limit(10);
-        const enrichedMatches = await Promise.all(
-          myMatches.map(async (m) => {
-            const isA = m.singleAId === profile.id;
-            const otherId = isA ? m.singleBId : m.singleAId;
-            const myConsent = isA ? m.approvedByA : m.approvedByB;
-            const theirConsent = isA ? m.approvedByB : m.approvedByA;
-            const proposalSource = String(m.autoExplanation || "").startsWith("[BOOST]") || String(m.notes || "").startsWith("[BOOST_SENT]")
-              ? "boost" as const
-              : "regular" as const;
-            if (m.status === 'matched' && m.approvedByA && m.approvedByB) {
-             const [other] = await db.select({
-               firstName: singles.firstName,
-               age: singles.age,
-               city: singles.city,
-               occupation: singles.occupation,
-               photoUrl: singles.photoUrl,
-               dnaType: singles.dnaType,
-               phone: singles.phone,
-               email: singles.email,
-              }).from(singles).where(eq(singles.id, otherId)).limit(1);
-              return { matchId: m.id, status: m.status, score: m.score, proposedAt: m.proposedAt, myConsent, theirConsent, approvalExpiresAt: m.approvalExpiresAt, other: other || null, contactRevealed: true, returnedToPoolAt: m.returnedToPoolAt, proposalSource };
-            }
-            if (m.status === 'proposed') {
-             const [other] = await db.select({
-               firstName: singles.firstName,
-               age: singles.age,
-               city: singles.city,
-               dnaType: singles.dnaType,
-               photoUrl: singles.photoUrl,
-              }).from(singles).where(eq(singles.id, otherId)).limit(1);
-              return { matchId: m.id, status: m.status, score: m.score, proposedAt: m.proposedAt, myConsent, theirConsent, approvalExpiresAt: m.approvalExpiresAt, other: other || null, contactRevealed: false, returnedToPoolAt: m.returnedToPoolAt, proposalSource };
-            }
-            return { matchId: m.id, status: m.status, score: m.score, proposedAt: m.proposedAt, myConsent, theirConsent, approvalExpiresAt: m.approvalExpiresAt, other: null, contactRevealed: false, returnedToPoolAt: m.returnedToPoolAt, proposalSource };
-          })
-        );
+          .orderBy(desc(matches.proposedAt), desc(matches.createdAt), desc(matches.id));
+        const enrichedMatches = await loadPersonalDashboardMatches(db, profile.id, myMatches);
         const [dnaResult] = await db.select().from(dnaQuizResults)
           .where(eq(dnaQuizResults.singleId, profile.id))
           .orderBy(desc(dnaQuizResults.createdAt))

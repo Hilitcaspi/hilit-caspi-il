@@ -65,7 +65,12 @@ describe("match availability read queries", () => {
     expect(create).toContain("findBlockingMatchForSingle(db, input.idA");
     expect(approve).toContain("findBlockingMatchForSingle(db, match.singleAId");
     expect(detail).toContain("findBlockingMatchForSingle(db, input.singleId");
-    expect(src).toContain("m.status === 'matched' && m.approvedByA && m.approvedByB");
+    const dashboard=src.slice(src.indexOf("getDashboard: publicProcedure"),src.indexOf("resumeEssentialEmails: publicProcedure"));
+    expect(dashboard).toContain("loadPersonalDashboardMatches(db, profile.id, myMatches)");
+    const projection=readFileSync("server/personalDashboardMatches.ts","utf8");
+    expect(projection).toContain('match.status === "matched"');
+    expect(projection).toContain("match.approvedByA === true && match.approvedByB === true");
+    expect(projection).toContain('match.returnedToPoolAt == null && match.matchDetailStatus !== "ended"');
     const list=src.slice(src.indexOf("listPendingMatches: teamProcedure"),src.indexOf("backfillMatchScores: teamProcedure"));
     expect(list).toContain("visibleMatchSql(BOOST_CANDIDATE_NOTE_MARKER)");
     expect(list).not.toContain("db.update");
