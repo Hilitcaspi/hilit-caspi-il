@@ -1,6 +1,7 @@
 import { isPlusBonusCouponCode } from "@shared/plusWednesdayOffer";
 import { LIVE_POST_DATABASE_CODE, LIVE_POST_PLUS_CODE } from "@shared/livePostOffer";
 import { boostEntryChannelFromSearch } from "../../../shared/boostEntryChannel";
+import { BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED } from "../../../shared/boostCheckoutRecovery";
 /*
  * GrowWallet — Payment component using Grow Wallet SDK
  * ─────────────────────────────────────────────────────────────────────────────
@@ -53,6 +54,7 @@ import {
   checkoutAttemptStorageKey,
   completeCheckoutOwner,
   createNextDiagnosticCheckoutAttempt,
+  createFreshProductionCheckoutAttempt,
   getOrCreateCheckoutAttemptId,
   isCheckoutAttemptCompleted,
   isCheckoutOwner,
@@ -479,6 +481,7 @@ export default function GrowWallet({
   const [paymentStatusAmbiguous, setPaymentStatusAmbiguous] = useState(false);
   const [checkingPayment, setCheckingPayment] = useState(false);
   const [paymentCompleted, setPaymentCompleted] = useState(false);
+  const [boostRecoveryAvailable, setBoostRecoveryAvailable] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [ageConfirmed, setAgeConfirmed] = useState(false);
   const instanceId = useId();
@@ -1319,11 +1322,24 @@ export default function GrowWallet({
       const safeInputRejection = failureStage === "createProcess" &&
         isDefinitivePreProviderValidationRejection(err) &&
         !attempt.outcomeUnknown && !attempt.authCode && !attempt.processToken && !attempt.purchaseTrackingToken;
+      const verifiedBoostRecovery = product === "match_boost" && failureStage === "createProcess" &&
+        err?.data?.code === "CONFLICT" && technicalMessage === BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED &&
+        attempt.couponCode !== "TEST1" && !attempt.outcomeUnknown &&
+        !attempt.authCode && !attempt.processToken && !attempt.purchaseTrackingToken &&
+        !isCheckoutAttemptCompleted(attempt.attemptId);
       stage(expectedRejection || safeInputRejection ? "rejected" : "error", classifyCheckoutErrorReason(technicalMessage));
       logStep(expectedRejection || safeInputRejection ? "REJECTED" : "ERROR", errDetail);
       releaseRecoverableAttempt(
         !safeInputRejection && Boolean(attempt.authCode || attempt.processCreated)
       );
+      if (verifiedBoostRecovery) {
+        // Only the server's authenticated, request-specific proof offers this
+        // action. Keep payment blocked until the buyer deliberately prepares a
+        // new UUID; never discard an authorization or browser terminal marker.
+        setBoostRecoveryAvailable(true);
+        attempt.statusToastId = toast.message(BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED);
+        return;
+      }
       if (safeInputRejection) {
         // Retire the rejected input snapshot, not the stored UUID. The next click
         // snapshots corrected fields/coupon under the SAME idempotency key. Ref
@@ -1709,9 +1725,25 @@ export default function GrowWallet({
 
       {paymentStatusAmbiguous && !walletLoading && !walletOpen && !paymentCompleted && (
         <div className="mt-3 rounded-xl bg-amber-50 p-4 text-center text-sm leading-6 text-amber-900" role="status" aria-live="polite">
-          <p>{checkingPayment
+          <p>{boostRecoveryAvailable ? BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED : checkingPayment
             ? "בודקים את אישור העסקה מול האתר. אין צורך לשלם שוב."
             : "אישור העסקה עדיין לא אומת באתר. כדי להימנע מחיוב נוסף, אין לשלם שוב."}</p>
+          {boostRecoveryAvailable && product === "match_boost" && (
+            <button type="button" className="mt-2 font-bold underline" onClick={() => {
+              const prior = checkoutAttemptRef.current;
+              if (!prior || prior.terminal || prior.authCode || prior.processToken || prior.purchaseTrackingToken ||
+                  !createFreshProductionCheckoutAttempt({ product, email: prior.email, boostMatchId }, prior.couponCode, prior.attemptId)) {
+                toast.message("לא ניתן להכין תשלום חדש כרגע. אין לשלם שוב לפני בדיקה.");
+                return;
+              }
+              if (prior.statusToastId !== undefined) toast.dismiss(prior.statusToastId);
+              checkoutAttemptRef.current = null;
+              checkoutLockRef.current = false;
+              setBoostRecoveryAvailable(false);
+              setPaymentStatusAmbiguous(false);
+              toast.message("ניסיון חדש הוכן. אפשר להמשיך לתשלום Boost; הזכאות תיבדק שוב בשרת.");
+            }}>הכנת תשלום חדש לבוסט הזה</button>
+          )}
           {!checkingPayment && checkoutAttemptRef.current?.purchaseTrackingToken && checkoutAttemptRef.current?.processToken && (
             <button type="button" className="mt-2 font-bold underline" onClick={() => void checkoutAttemptRef.current?.checkStatus?.()}>
               בדיקת אישור התשלום בלבד

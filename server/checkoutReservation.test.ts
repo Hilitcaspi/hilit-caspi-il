@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED } from "../shared/boostCheckoutRecovery";
 import {
   CHECKOUT_RESERVATION_MESSAGES,
   CheckoutReservationConflictError,
@@ -264,6 +265,126 @@ describe("withCheckoutReservation", () => {
     await expect(withCheckoutReservation({ email: "buyer@example.test", product: "match_boost", boostMatchId: 202, checkoutAttemptId: ATTEMPT_A, fingerprint: boostFingerprint }, async () => ({ processToken: "boost-202" })))
       .resolves.toEqual({ processToken: "boost-202" });
     expect(store.legacyCalls).toBe(0);
+  });
+
+  describe("consumed paid Boost retarget recovery", () => {
+    const boost = () => input({
+      product: "match_boost", boostMatchId: 101, boostPersonalToken: "synthetic-personal-token",
+      fingerprint: createCheckoutReservationFingerprint({ email: "buyer@example.test", product: "match_boost", personalToken: "synthetic-personal-token" }),
+    });
+    const oldResult = { processToken: "paid-original-process", authCode: "never-replay-paid-auth", boostRequestId: 321 };
+
+    it.each(["open", "completed"] as const)("rotates a provider-confirmed %s Boost only after the paid request was consumed on another match", async state => {
+      const create = vi.fn(async () => ({ processToken: "new-process", boostRequestId: 322 }));
+      await withCheckoutReservation(boost(), async () => oldResult);
+      [...store.rows.values()][0].state = state;
+      store.evidence = { ...noPaid, exactProviderProcessConfirmed: state === "open", consumedRetargetedBoost: true };
+      const evidence = vi.spyOn(store, "findPaidEvidence");
+      await expect(withCheckoutReservation({ ...boost(), checkoutAttemptId: ATTEMPT_B }, create))
+        .resolves.toEqual({ processToken: "new-process", boostRequestId: 322 });
+      expect(evidence).toHaveBeenCalledWith(expect.objectContaining({
+        email: "buyer@example.test", boostRequestId: 321, boostMatchId: "101", boostPersonalToken: "synthetic-personal-token",
+      }));
+      expect(create).toHaveBeenCalledOnce();
+      expect(store.rows.size).toBe(1);
+      expect([...store.rows.values()][0]).toMatchObject({ state: "open", attemptId: ATTEMPT_B, scopeKind: "match_boost:101" });
+      expect(store.takeOverCalls).toBe(0);
+    });
+
+    it.each([undefined, false])("blocks a completed Boost when same-match/missing/ambiguous proof is %s", async consumedRetargetedBoost => {
+      await withCheckoutReservation(boost(), async () => oldResult);
+      [...store.rows.values()][0].state = "completed";
+      store.evidence = { ...noPaid, consumedRetargetedBoost };
+      const create = vi.fn(async () => ({ processToken: "never" }));
+      expect((await conflict(withCheckoutReservation({ ...boost(), checkoutAttemptId: ATTEMPT_B }, create))).state).toBe("completed");
+      expect(create).not.toHaveBeenCalled();
+      expect(store.takeOverCalls).toBe(0);
+    });
+
+    it.each(["missing-attempt", "missing-token", "missing-request", "malformed-request"])("cannot rotate with %s even if a store would otherwise return positive evidence", async missing => {
+      await withCheckoutReservation(boost(), async () => oldResult);
+      const row = [...store.rows.values()][0];
+      row.state = "completed";
+      if (missing === "missing-request") row.resultJson = JSON.stringify({ processToken: "paid-original-process" });
+      if (missing === "malformed-request") row.resultJson = JSON.stringify({ ...oldResult, boostRequestId: "321" });
+      store.evidence = { ...noPaid, consumedRetargetedBoost: true };
+      store.evidenceCalls = 0;
+      const next = { ...boost(), checkoutAttemptId: missing === "missing-attempt" ? undefined : ATTEMPT_B,
+        boostPersonalToken: missing === "missing-token" ? undefined : "synthetic-personal-token" };
+      const create = vi.fn(async () => ({ processToken: "never" }));
+      expect((await conflict(withCheckoutReservation(next, create))).state).toBe("completed");
+      expect(create).not.toHaveBeenCalled();
+      expect(store.evidenceCalls).toBe(0);
+    });
+
+    it.each([true, false])("same attempt never creates, and only verified retarget proof (%s) offers new-attempt preparation", async proof => {
+      await withCheckoutReservation(boost(), async () => oldResult);
+      [...store.rows.values()][0].state = "completed";
+      store.evidence = { ...noPaid, consumedRetargetedBoost: proof };
+      const create = vi.fn(async () => ({ processToken: "never" }));
+      const blocked = await conflict(withCheckoutReservation(boost(), create));
+      expect(blocked.state).toBe("completed");
+      expect(blocked.safeMessage).toBe(proof ? BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED : CHECKOUT_RESERVATION_MESSAGES.completed);
+      expect(create).not.toHaveBeenCalled();
+      expect([...store.rows.values()][0]).toMatchObject({ state: "completed", attemptId: ATTEMPT_A });
+    });
+
+    it("never treats consumed-request evidence alone as provider confirmation", async () => {
+      await withCheckoutReservation(boost(), async () => oldResult);
+      store.evidence = { ...noPaid, consumedRetargetedBoost: true };
+      const create = vi.fn(async () => ({ processToken: "never" }));
+      expect((await conflict(withCheckoutReservation({ ...boost(), checkoutAttemptId: ATTEMPT_B }, create))).state).toBe("creating");
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("does not use retarget recovery to release creating or uncertain attempts", async () => {
+      await withCheckoutReservation(boost(), async () => oldResult);
+      store.evidence = { ...noPaid, exactProviderProcessConfirmed: true, consumedRetargetedBoost: true };
+      const create = vi.fn(async () => ({ processToken: "never" }));
+      for (const state of ["creating", "uncertain"] as const) {
+        [...store.rows.values()][0].state = state;
+        expect((await conflict(withCheckoutReservation({ ...boost(), checkoutAttemptId: ATTEMPT_B }, create))).state).toBe("creating");
+      }
+      expect(create).not.toHaveBeenCalled();
+      expect(store.takeOverCalls).toBe(0);
+    });
+
+    it("allows a completed different candidate independently of paid and pending global Boost history", async () => {
+      await withCheckoutReservation(boost(), async () => oldResult);
+      [...store.rows.values()][0].state = "completed";
+      store.evidence = { ...noPaid, paidForProductFamily: true };
+      store.legacyPending = true;
+      await expect(withCheckoutReservation({ ...boost(), boostMatchId: 202 }, async () => ({ processToken: "different-match" })))
+        .resolves.toEqual({ processToken: "different-match" });
+      expect(store.rows.size).toBe(2);
+      expect(store.legacyCalls).toBe(0);
+    });
+
+    it("elects one owner when two new attempts race to rotate the same consumed retargeted Boost", async () => {
+      await withCheckoutReservation(boost(), async () => oldResult);
+      [...store.rows.values()][0].state = "completed";
+      store.evidence = { ...noPaid, consumedRetargetedBoost: true };
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const create = vi.fn(async () => { await gate; return { processToken: "winner", boostRequestId: 322 }; });
+      const next = { ...boost(), checkoutAttemptId: ATTEMPT_B };
+      const winner = withCheckoutReservation(next, create);
+      await expect.poll(() => create.mock.calls.length).toBe(1);
+      expect((await conflict(withCheckoutReservation({ ...next, checkoutAttemptId: "33333333-3333-4333-8333-333333333333" }, create))).state).toBe("creating");
+      release();
+      await expect(winner).resolves.toEqual({ processToken: "winner", boostRequestId: 322 });
+      expect(create).toHaveBeenCalledOnce();
+    });
+
+    it("fails closed when consumed-Boost rotation loses its CAS", async () => {
+      await withCheckoutReservation(boost(), async () => oldResult);
+      [...store.rows.values()][0].state = "completed";
+      store.evidence = { ...noPaid, consumedRetargetedBoost: true };
+      store.rotateOpen = async () => false;
+      const create = vi.fn(async () => ({ processToken: "never" }));
+      expect((await conflict(withCheckoutReservation({ ...boost(), checkoutAttemptId: ATTEMPT_B }, create))).state).toBe("creating");
+      expect(create).not.toHaveBeenCalled();
+    });
   });
 
   it("keeps an explicit diagnostic reservation independent of historic paid evidence", async () => {

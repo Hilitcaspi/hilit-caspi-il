@@ -8368,6 +8368,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           email: normalizedCheckoutEmail,
           product: input.product,
           boostMatchId: input.boostMatchId ? String(input.boostMatchId) : undefined,
+          boostPersonalToken: input.product === "match_boost" ? input.personalToken : undefined,
           checkoutAttemptId: input.checkoutAttemptId,
           diagnosticTest,
           verifiedOpenResume,

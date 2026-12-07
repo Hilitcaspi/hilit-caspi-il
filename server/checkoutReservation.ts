@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { getDb } from "./db";
+import { BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED } from "../shared/boostCheckoutRecovery";
 
 /**
  * Durable, cross-instance checkout reservation.
@@ -17,6 +18,8 @@ export interface CheckoutReservationInput {
   email: string;
   product: string;
   boostMatchId?: string | number;
+  /** Personal-link proof, checked by the store for consumed, retargeted Boost recovery; never persisted. */
+  boostPersonalToken?: string;
   /** A client-generated UUID. A new UUID is mandatory when rotating repeatable purchases. */
   checkoutAttemptId?: string;
   /** Server-generated, keyed fingerprint; never send or store raw identity secrets here. */
@@ -66,6 +69,8 @@ export interface CheckoutPaidEvidence {
   exactProviderProcessConfirmed: boolean;
   /** Database registration has independently reached a paid state. */
   databaseProfilePaid: boolean;
+  /** SELECT-only proof: this owned paid request was consumed on a different match. */
+  consumedRetargetedBoost?: boolean;
 }
 
 export interface CheckoutReservationStore {
@@ -90,6 +95,9 @@ export interface CheckoutReservationStore {
     product: string;
     productAliases: string[];
     providerProcessToken?: string;
+    boostRequestId?: number;
+    boostMatchId?: string;
+    boostPersonalToken?: string;
   }): Promise<CheckoutPaidEvidence>;
   hasRecentLegacyPending(context: { email: string; productAliases: string[]; sinceMs: number }): Promise<boolean>;
 }
@@ -299,6 +307,16 @@ function resultProviderProcessToken(resultJson: string | null): string | undefin
   return undefined;
 }
 
+function resultBoostRequestId(resultJson: string | null): number | undefined {
+  if (!resultJson) return undefined;
+  try {
+    const id: unknown = JSON.parse(resultJson)?.boostRequestId;
+    return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseResult<Result>(record: CheckoutReservationRecord): Result {
   if (!record.resultJson) throw new CheckoutReservationConflictError("uncertain", UNCERTAIN_MESSAGE);
   try {
@@ -390,7 +408,16 @@ export async function withCheckoutReservation<Result>(
       if (production) throw new CheckoutReservationConflictError("creating", CREATING_MESSAGE);
       throw new CheckoutReservationConflictError("uncertain", UNCERTAIN_MESSAGE);
     }
-    if (existing.state === "completed" && !scope.repeatable) throw new CheckoutReservationConflictError("completed", PAID_MESSAGE);
+    // A redeemed paid credit can move its request to another match, leaving the
+    // original match's completed reservation behind. Only inspect this exception
+    // with an explicit attempt and the old server-saved request identity.
+    const boostRequestId = product === "match_boost" ? resultBoostRequestId(existing.resultJson) : undefined;
+    const mayInspectRetargetedBoost = production && product === "match_boost"
+      && Boolean(input.checkoutAttemptId)
+      && Boolean(boostRequestId) && Boolean(input.boostPersonalToken);
+    if (existing.state === "completed" && !scope.repeatable && !mayInspectRetargetedBoost) {
+      throw new CheckoutReservationConflictError("completed", PAID_MESSAGE);
+    }
 
     if (existing.state === "failed") {
       // Failed is reusable only because the previous owner positively classified the
@@ -404,6 +431,11 @@ export async function withCheckoutReservation<Result>(
         product,
         productAliases: scope.aliases,
         providerProcessToken: resultProviderProcessToken(existing.resultJson),
+        ...(mayInspectRetargetedBoost ? {
+          boostRequestId,
+          boostMatchId: normalizeMatchId(input.boostMatchId),
+          boostPersonalToken: input.boostPersonalToken,
+        } : {}),
       });
       // A server-verified marker survives later purchases overwriting the legacy
       // email/product-wide payment_leads row.
@@ -416,7 +448,18 @@ export async function withCheckoutReservation<Result>(
         && Boolean(input.checkoutAttemptId)
         && existing.attemptId !== attemptId
         && evidence.exactProviderProcessConfirmed;
-      if (mayRotateCompletedRepeatable) {
+      const verifiedRetargetedBoost = mayInspectRetargetedBoost
+        && ["open", "completed"].includes(existing.state)
+        && evidence.exactProviderProcessConfirmed
+        && evidence.consumedRetargetedBoost === true;
+      if (verifiedRetargetedBoost && existing.attemptId === attemptId) {
+        // A persisted browser UUID is not a new purchase. The explicit UI action
+        // may prepare a fresh label, but this request never starts another flow.
+        throw new CheckoutReservationConflictError("completed", BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED);
+      }
+      const mayRotateRetargetedBoost = verifiedRetargetedBoost && existing.attemptId !== attemptId;
+      const mayRotatePaidReservation = mayRotateCompletedRepeatable || mayRotateRetargetedBoost;
+      if (mayRotatePaidReservation) {
         if (!(await store.rotateOpen(candidate, existing.attemptId))) {
           throw new CheckoutReservationConflictError("creating", CREATING_MESSAGE);
         }
@@ -424,8 +467,8 @@ export async function withCheckoutReservation<Result>(
 
       // An exact confirmation belongs to this reservation's saved provider process.
       // Never replay its authorization after it has become a paid checkout.
-      if (evidence.exactProviderProcessConfirmed && !mayRotateCompletedRepeatable) {
-        if (!scope.repeatable) await store.updateOwned(existing.reservationKey, existing.ownerToken, "open", { state: "completed", updatedAt: Date.now() });
+      if (evidence.exactProviderProcessConfirmed && !mayRotatePaidReservation) {
+        if (!scope.repeatable && existing.state === "open") await store.updateOwned(existing.reservationKey, existing.ownerToken, "open", { state: "completed", updatedAt: Date.now() });
         throw new CheckoutReservationConflictError("completed", PAID_MESSAGE);
       }
 
@@ -437,14 +480,14 @@ export async function withCheckoutReservation<Result>(
         throw new CheckoutReservationConflictError("completed", PAID_MESSAGE);
       }
 
-      if (!mayRotateCompletedRepeatable && staleRecoverable) {
+      if (!mayRotatePaidReservation && staleRecoverable) {
         // No paid evidence for the abandoned request: hand the reservation to
         // this request. CAS on the exact previous owner and state.
         if (!(await store.takeOver(candidate, existing.ownerToken, existing.state))) {
           throw new CheckoutReservationConflictError("creating", CREATING_MESSAGE);
         }
         takenOver = true;
-      } else if (!mayRotateCompletedRepeatable) {
+      } else if (!mayRotatePaidReservation) {
         // A production authorization is replayed only while it is still fresh;
         // an older open process may already be expired at the provider.
         const replayable = existing.state === "open" && (!production || ageMs < OPEN_REPLAY_MAX_AGE_MS);
@@ -613,7 +656,10 @@ class MysqlCheckoutReservationStore implements CheckoutReservationStore {
     return affected(result);
   }
 
-  async findPaidEvidence(context: { email: string; product: string; productAliases: string[]; providerProcessToken?: string }): Promise<CheckoutPaidEvidence> {
+  async findPaidEvidence(context: {
+    email: string; product: string; productAliases: string[]; providerProcessToken?: string;
+    boostRequestId?: number; boostMatchId?: string; boostPersonalToken?: string;
+  }): Promise<CheckoutPaidEvidence> {
     const aliases = context.productAliases.length ? context.productAliases : [context.product];
     const placeholders = aliases.map(() => "?").join(",");
     const completed = await this.pool.execute(
@@ -633,7 +679,18 @@ class MysqlCheckoutReservationStore implements CheckoutReservationStore {
       );
       exactProviderProcessConfirmed = rowsOf(exact).length > 0;
     }
-    return { paidForProductFamily: rowsOf(completed).length > 0, exactProviderProcessConfirmed, databaseProfilePaid };
+    let consumedRetargetedBoost = false;
+    if (context.product === "match_boost" && context.boostRequestId && context.boostMatchId && context.boostPersonalToken) {
+      // Both ownership and personal-link authentication are checked here, not
+      // inferred from a client flag or email-wide purchase history. Missing or
+      // unresolved requests (including available credits) never release a lock.
+      const retargeted = await this.pool.execute(
+        "SELECT 1 FROM match_boost_requests br INNER JOIN singles s ON s.id = br.single_id INNER JOIN matches m ON m.id = ? AND (m.singleAId = s.id OR m.singleBId = s.id) WHERE br.id = ? AND LOWER(TRIM(s.email)) = ? AND BINARY s.questionnaireToken = BINARY ? AND br.source = 'paid' AND br.paid_at > 0 AND br.fulfilled_at > 0 AND br.status IN ('approved','rejected') AND br.match_id IS NOT NULL AND br.match_id <> m.id AND m.status = 'pending' AND m.returnedToPoolAt IS NULL LIMIT 1",
+        [context.boostMatchId, context.boostRequestId, context.email, context.boostPersonalToken],
+      );
+      consumedRetargetedBoost = rowsOf(retargeted).length > 0;
+    }
+    return { paidForProductFamily: rowsOf(completed).length > 0, exactProviderProcessConfirmed, databaseProfilePaid, consumedRetargetedBoost };
   }
 
   async hasRecentLegacyPending(context: { email: string; productAliases: string[]; sinceMs: number }): Promise<boolean> {

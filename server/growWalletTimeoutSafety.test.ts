@@ -9,6 +9,7 @@ import * as identity from "../shared/checkoutIdentity";
 import { normalizeIsraeliPhone } from "../shared/profileValidation";
 import * as checkoutFunnel from "../shared/checkoutFunnel";
 import * as paymentFailureClassification from "../shared/paymentFailureClassification";
+import { BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED } from "../shared/boostCheckoutRecovery";
 
 const ATTEMPT_ID = "11111111-1111-4111-8111-111111111111";
 const EXPIRY = "התשלום נכשל: נגמר הזמן לתשלום. אנא רענן את הדף ונסה שנית";
@@ -22,7 +23,7 @@ type WalletProduct = "database" | "guide" | "course" | "coaching" | "coaching_ma
 function walletHarness(servicesLoaded = true, visible = true, withTrackingProof = false,
   opts: { showCoupon?: boolean; validateCoupon?: ReturnType<typeof vi.fn>;
     applePay?: ReturnType<typeof vi.fn>; product?: WalletProduct; prefillCoupon?: string;
-    prefillEmail?: string; keepDetailsVisible?: boolean } = {}) {
+    prefillEmail?: string; keepDetailsVisible?: boolean; boostMatchId?: number } = {}) {
   const storage = new Map<string, string>();
   const sessionStorage = {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -119,6 +120,7 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
     "@shared/plusWednesdayOffer": { isPlusBonusCouponCode: () => false },
     "@shared/livePostOffer": { LIVE_POST_DATABASE_CODE: "LIVEPOST", LIVE_POST_PLUS_CODE: "LIVEPOSTPLUS" },
     "../../../shared/boostEntryChannel": { boostEntryChannelFromSearch: () => undefined },
+    "../../../shared/boostCheckoutRecovery": { BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED },
   };
   const context = createContext({
     window: windowMock,
@@ -153,7 +155,7 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
   }
   function render() {
     stateIndex = 0; refIndex = 0; effectIndex = 0;
-    const tree = Component({ product: opts.product ?? "guide", prefillCoupon: opts.prefillCoupon, prefillName: "Synthetic Buyer", prefillEmail: opts.prefillEmail ?? "synthetic@example.test", prefillPhone: "0500000000", showCoupon: opts.showCoupon ?? false, keepDetailsVisible: opts.keepDetailsVisible, onSuccess: success, onFailure: failure });
+    const tree = Component({ product: opts.product ?? "guide", boostMatchId: opts.boostMatchId, personalToken: opts.product === "match_boost" ? "synthetic-personal-token" : undefined, prefillCoupon: opts.prefillCoupon, prefillName: "Synthetic Buyer", prefillEmail: opts.prefillEmail ?? "synthetic@example.test", prefillPhone: "0500000000", showCoupon: opts.showCoupon ?? false, keepDetailsVisible: opts.keepDetailsVisible, onSuccess: success, onFailure: failure });
     effects.splice(0).forEach(effect => effect());
     const all = nodes(tree);
     return { tree, button: all.find(node => node.type === "button" && node.props.onClick && node.props.className?.includes("bg-[#ffe27c]")) ?? all.find(node => node.type === "button" && node.props.onClick),
@@ -161,7 +163,8 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
       name: all.find(node => node.type === "Input" && String(node.props.id).startsWith("gw-name-")),
       email: all.find(node => node.type === "Input" && String(node.props.id).startsWith("gw-email-")),
       phone: all.find(node => node.type === "Input" && String(node.props.id).startsWith("gw-phone-")),
-      removeCoupon: all.find(node => node.type === "button" && node.props.children === "✕") };
+      removeCoupon: all.find(node => node.type === "button" && node.props.children === "✕"),
+      boostRecovery: all.find(node => node.type === "button" && node.props.children === "הכנת תשלום חדש לבוסט הזה") };
   }
   const initial = render();
   initial.age.props.onCheckedChange(true);
@@ -195,6 +198,55 @@ afterEach(() => {
 });
 
 describe("Grow wallet payment timeout safety (isolated real component)", () => {
+  it("prepares a new Boost UUID only after the proof-gated server conflict and an explicit click", async () => {
+    const h = walletHarness(true, true, false, { product: "match_boost", boostMatchId: 101 });
+    h.createProcess.mockRejectedValueOnce(Object.assign(new Error(BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED), { data: { code: "CONFLICT" } }));
+    const paying = h.pay();
+    await vi.advanceTimersByTimeAsync(700); await paying;
+    expect(h.createProcess).toHaveBeenCalledOnce();
+    expect(h.renderPaymentOptions).not.toHaveBeenCalled();
+    expect(h.render().button.props.disabled).toBe(true);
+    expect(h.render().boostRecovery).toBeDefined();
+    expect(h.attempt().attemptId).toBe(ATTEMPT_ID);
+    const fresh = "22222222-2222-4222-8222-222222222222";
+    vi.stubGlobal("crypto", { randomUUID: () => fresh });
+    h.render().boostRecovery.props.onClick();
+    expect(h.createProcess).toHaveBeenCalledOnce(); // Preparation is local only.
+    expect(h.attempt()).toBeUndefined();
+    expect(h.render().button.props.disabled).toBe(false);
+    const next = h.pay();
+    await vi.advanceTimersByTimeAsync(700); await next;
+    expect(h.createProcess).toHaveBeenCalledTimes(2);
+    expect(h.createProcess.mock.calls[1][0]).toMatchObject({ product: "match_boost", boostMatchId: 101, checkoutAttemptId: fresh, personalToken: "synthetic-personal-token" });
+    expect(h.renderPaymentOptions).toHaveBeenCalledOnce();
+  });
+
+  it.each(["generic-paid", "wrong-code", "different-product"])("never offers Boost preparation for %s", async scenario => {
+    const h = walletHarness(true, true, false, { product: scenario === "different-product" ? "guide" : "match_boost", boostMatchId: 101 });
+    h.createProcess.mockRejectedValueOnce(Object.assign(new Error(scenario === "generic-paid" ? "התשלום עבור מוצר זה כבר זוהה. אין צורך לפתוח תהליך תשלום נוסף." : BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED), { data: { code: scenario === "wrong-code" ? "BAD_REQUEST" : "CONFLICT" } }));
+    const paying = h.pay();
+    await vi.advanceTimersByTimeAsync(700); await paying;
+    expect(h.render().boostRecovery).toBeUndefined();
+    await h.pay();
+    expect(h.createProcess).toHaveBeenCalledOnce();
+  });
+
+  it("cannot prepare Boost recovery when a browser terminal marker exists or another SDK owner holds a lease", async () => {
+    const h = walletHarness(true, true, false, { product: "match_boost", boostMatchId: 101 });
+    h.createProcess.mockRejectedValueOnce(Object.assign(new Error(BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED), { data: { code: "CONFLICT" } }));
+    const paying = h.pay();
+    await vi.advanceTimersByTimeAsync(700); await paying;
+    vi.stubGlobal("crypto", { randomUUID: () => "22222222-2222-4222-8222-222222222222" });
+    const owner = safety.acquireCheckoutOwner(ATTEMPT_ID, "other-wallet", h.sessionStorage);
+    h.render().boostRecovery.props.onClick();
+    expect(h.attempt().attemptId).toBe(ATTEMPT_ID);
+    safety.completeCheckoutOwner(owner, h.sessionStorage);
+    h.render().boostRecovery.props.onClick();
+    expect(h.attempt().attemptId).toBe(ATTEMPT_ID);
+    expect(safety.isCheckoutAttemptCompleted(ATTEMPT_ID, h.sessionStorage)).toBe(true);
+    expect(h.createProcess).toHaveBeenCalledOnce();
+  });
+
   it("preloads Apple on wallet mount and an immediate pay click waits for script readiness before draw", async () => {
     let ready!: () => void;
     const applePay = vi.fn(() => new Promise<void>(resolve => { ready = resolve; }));
