@@ -137,7 +137,7 @@ const PRODUCT_CONFIGS: Record<
   personal_matchmaking: {
     description: "קליק אישי - מסלול השידוכים האישי עם הילית כספי",
     sum: 2550,
-    paymentNum: 1,
+    maxPaymentNum: 5,
   },
   session: {
     description: "פגישה בודדת עם הילית כספי",
@@ -1824,6 +1824,7 @@ export default function GrowWallet({
       {product === "personal_matchmaking" && (
         <div data-testid="personal-matchmaking-total" aria-live="polite" aria-atomic="true" className="mb-4 rounded-xl border border-[#ded5eb] bg-[#f3eef8] p-4 text-[#191265]">
           <p className="text-sm font-bold">סיכום המחיר והמסלול</p>
+          <p className="mt-2 text-sm">אפשר לשלם בעד 5 תשלומים</p>
           {matchmakingQuoteLoading ? <p className="mt-2 text-sm">בודקים את המחיר וההטבות מול המערכת...</p> :
             currentMatchmakingQuote?.requiresIdentityVerification ? <div className="mt-2 text-sm leading-7">
               <p>נדרש אימות חברות דרך הקישור האישי כדי לאשר את קוד המאגר ואת הטבות Plus. לא נפתח תשלום במחיר אחר במקום ההטבה שהתבקשה.</p>
@@ -1835,7 +1836,7 @@ export default function GrowWallet({
                 <div className="flex items-start justify-between gap-3"><dt>מחיר המסלול</dt><dd className="whitespace-nowrap">{formatPersonalMatchmakingMoney(currentMatchmakingQuote.baseAgorot)}</dd></div>
                 <div className="flex items-start justify-between gap-3"><dt>קיזוז רכישת מאגר קודמת</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.databaseCreditAgorot > 0 ? "−" : ""}{formatPersonalMatchmakingMoney(currentMatchmakingQuote.databaseCreditAgorot)}</dd></div>
                 <div className="flex items-start justify-between gap-3"><dt>{currentMatchmakingQuote.launchDiscountAgorot > 0 ? "10% הנחת השקה על היתרה" : "הנחת השקה"}</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.launchDiscountAgorot > 0 ? "−" : ""}{formatPersonalMatchmakingMoney(currentMatchmakingQuote.launchDiscountAgorot)}</dd></div>
-                <div className="flex items-start justify-between gap-3 border-t border-[#ded5eb] pt-3 font-bold"><dt>סה״כ לתשלום חד־פעמי</dt><dd className="whitespace-nowrap text-xl">{formatPersonalMatchmakingMoney(currentMatchmakingQuote.amountAgorot)}</dd></div>
+                <div className="flex items-start justify-between gap-3 border-t border-[#ded5eb] pt-3 font-bold"><dt>סה״כ לתשלום</dt><dd className="whitespace-nowrap text-xl">{formatPersonalMatchmakingMoney(currentMatchmakingQuote.amountAgorot)}</dd></div>
               </dl>
               <p className="mt-3 text-sm font-bold">המסלול שאושר: לפחות {currentMatchmakingQuote.proposalTarget} הצעות אישיות ופגישה של 60 דקות עם הילית.</p>
               {currentMatchmakingQuote.priorityMeeting && <p className="mt-2 text-xs leading-6">{PERSONAL_MATCHMAKING_PRIORITY_TEXT}</p>}
@@ -1948,7 +1949,7 @@ export default function GrowWallet({
         ) : product === "live_october" ? (
           <span>✓ שובר אישי לאחר אישור התשלום</span>
         ) : product === "personal_matchmaking" ? (
-          <span>תשלום חד־פעמי</span>
+          <span>פריסה לבחירה</span>
         ) : (
           <span>⚡ גישה מיידית</span>
         )}

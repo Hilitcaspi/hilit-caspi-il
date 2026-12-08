@@ -174,7 +174,13 @@ describe("Grow createPaymentProcess ambiguity safeguards", () => {
     const body = new URLSearchParams(String(fetchMock.mock.calls[0][1]?.body));
     expect(body.get("successUrl")).toBe(successUrl);
     expect(body.get("sum")).toBe(sum);
-    expect(body.get("paymentNum")).toBe("1");
+    if (product === "personal_matchmaking" && !diagnosticTest) {
+      expect(body.get("maxPaymentNum")).toBe("5");
+      expect(body.has("paymentNum")).toBe(false);
+    } else {
+      expect(body.get("paymentNum")).toBe("1");
+      expect(body.has("maxPaymentNum")).toBe(false);
+    }
     expect(body.get("notifyUrl")).toBe("https://hilitcaspi.com/api/grow/webhook");
     expect(body.get("cancelUrl")).toBe("https://hilitcaspi.com");
     expect(new URL(body.get("successUrl")!).searchParams.has("email")).toBe(false);

@@ -168,7 +168,7 @@ export const PRODUCT_CONFIGS: Record<string, ProductConfig> = {
   course:       { description: "קורס המסע של הילית כספי",                             sum: 249,  paymentNum: 1 },
   coaching:     { description: "ליווי אישי - תהליך הבנה (8 פגישות) עם הילית כספי",  sum: 3360, maxPaymentNum: 8 },
   coaching_mas: { description: "ליווי אישי - תהליך המסע (12 פגישות) עם הילית כספי", sum: 4800, maxPaymentNum: 10 },
-  personal_matchmaking: { description: "קליק אישי - מסלול השידוכים האישי עם הילית כספי", sum: 2550, paymentNum: 1 },
+  personal_matchmaking: { description: "קליק אישי - מסלול השידוכים האישי עם הילית כספי", sum: 2550, maxPaymentNum: 5 },
   session:      { description: "פגישת היכרות עם הילית כספי",                          sum: 500,  paymentNum: 1 },
   bundle_tubav: { description: "חבילת טו באב - מאגר + מדריך לבחור נכון",            sum: 349,  paymentNum: 1 },
   bundle_new_year: { description: "חבילת שנה חדשה - מאגר + מדריך לבחור נכון + קורס המסע", sum: 399, paymentNum: 1 },
