@@ -33,6 +33,8 @@ export default function WaitingTreatmentTabs({ value, onChange, summary, nonresp
         </button>;
       })}
     </div>
-    <p className="mt-2 px-1 text-[11px] text-[#727272]">אותו פרופיל יכול להופיע בכמה קבוצות. הסימונים אינם מבטלים זה את זה.</p>
+    <p className="mt-2 px-1 text-[11px] text-[#727272]">{value === "difficulty"
+      ? "הרשימה מציגה מסומנים שטרם קיבלו הצעה או שחלפו יותר מ־14 יום מהמסירה האחרונה. הצעה פעילה מסתירה אותם זמנית; הסימון והסיבה נשמרים."
+      : "אותו פרופיל יכול להופיע בכמה קבוצות. הסימונים אינם מבטלים זה את זה."}</p>
   </div>;
 }

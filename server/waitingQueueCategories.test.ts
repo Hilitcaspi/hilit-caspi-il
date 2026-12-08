@@ -62,11 +62,12 @@ describe("waiting category policy (actual API helper, synthetic data only)", () 
     expect(selectWaitingQueueCategory(profiles, facts, { now, category: "difficulty" }).items[0]).toMatchObject({ id: 1, isCoachingClient: true, isNotBasic: true });
   });
 
-  it("only overdue excludes active recipient-delivered connections; all other operational categories remain independent", () => {
+  it("overdue and difficulty exclude active recipient-delivered connections; persistent tracking categories remain independent", () => {
     const profiles = [profile(1, 40, { isMatchingDifficult: true, photoUrl: null }), profile(2, 40)];
     const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[1, now - 30 * day]]), activeDeliveredConnectionIds: new Set([1]), blockingIds: new Set([1, 2]), feedbackAttentionIds: new Set([1]) });
     expect(selectWaitingQueueCategory(profiles, facts, { now }).items.map(p => p.id)).toEqual([2]);
-    for (const category of ["feedback", "difficulty", "missingPhoto", "blocked"] as const) expect(selectWaitingQueueCategory(profiles, facts, { category, now }).items.some(p => p.id === 1)).toBe(true);
+    expect(selectWaitingQueueCategory(profiles, facts, { category: "difficulty", now }).items).toEqual([]);
+    for (const category of ["feedback", "missingPhoto", "blocked"] as const) expect(selectWaitingQueueCategory(profiles, facts, { category, now }).items.some(p => p.id === 1)).toBe(true);
   });
 
   it("uses latest accepted per-recipient delivery and ignores invalid timestamps", () => {

@@ -534,7 +534,14 @@ export default function CRMMatchmaking() {
     // one-row cache and must never outlive a refreshed index. Refresh response
     // summaries too so externally recorded answers clear nonresponse warnings.
     await trpcUtils.matchmaking.getCrmMatchDetails.invalidate(undefined, { refetchType: "none" });
-    return Promise.all([refetchMatchIndex(), refetchResponses()]);
+    // Invalidate every category/page/search key, including tabs currently hidden.
+    // A successful send, release, decline or outcome change must not leave a
+    // cached treatment count behind while the index already shows the new state.
+    return Promise.all([
+      refetchMatchIndex(),
+      refetchResponses(),
+      trpcUtils.matchmaking.getSinglesWithoutMatches.invalidate(),
+    ]);
   }, [refetchMatchIndex, refetchResponses, trpcUtils]);
   const matchIndexReady = !matchIndexLoading && !matchIndexError;
   const { data: tokens = [], refetch: refetchTokens } = trpc.invites.getAll.useQuery(undefined, {
@@ -545,8 +552,8 @@ export default function CRMMatchmaking() {
   });
   const { data: unmatchedResult = { items: [], total: 0, page: 1, limit: 40, summary: { over14: 0, fromFeedback: 0, neverDelivered: 0, blocked: 0, missingPhoto: 0, difficulty: 0, personalMatchmaking: 0, vipWeekly: 0 } }, refetch: refetchUnmatched, isLoading: unmatchedLoading, isFetching: unmatchedFetching, isError: unmatchedError } = (trpc.matchmaking as any).getSinglesWithoutMatches.useQuery({ page: unmatchedPage, limit: 40, search: debouncedUnmatchedNameSearch || undefined, sortOrder: unmatchedSortOrder, category: unmatchedView === "nonresponse" ? "over14" : unmatchedView }, {
     enabled: !!user && user.role === "admin" && activeTab === "unmatched",
-    staleTime: 30_000,
-    refetchOnWindowFocus: false,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     trpc: { context: { skipBatch: true } },
   });
   const singlesWithoutMatches = unmatchedResult.items ?? [];

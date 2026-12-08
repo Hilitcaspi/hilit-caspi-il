@@ -112,7 +112,8 @@ describe("waiting category router wiring and eligibility", () => {
     const caller = testRouter.createCaller(context());
     const overdue = await caller.getSinglesWithoutMatches();
     expect(overdue.items.map((p: any) => p.id)).toEqual([2]);
-    expect(overdue.summary).toMatchObject({ over14: 1, fromFeedback: 1, difficulty: 1, neverDelivered: 1, blocked: 2 });
+    expect(overdue.summary).toMatchObject({ over14: 1, fromFeedback: 1, difficulty: 0, neverDelivered: 1, blocked: 2 });
+    expect((await caller.getSinglesWithoutMatches({ category: "difficulty" })).items).toEqual([]);
     expect((await caller.getSinglesWithoutMatches({ category: "feedback" })).items.map((p: any) => p.id)).toEqual([1]);
     expect((await caller.getSinglesWithoutMatches({ category: "blocked" })).items).toHaveLength(2);
   });

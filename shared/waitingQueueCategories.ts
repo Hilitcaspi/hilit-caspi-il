@@ -36,7 +36,8 @@ export function emptyWaitingQueueSummary(): WaitingQueueSummary {
  * The caller supplies only active, paid, non-seed, consent-eligible profiles with
  * a completed questionnaire. Categories are independent operational views, not
  * authorization to send: blocked/missing-photo profiles remain unsendable.
- * Only the overdue category excludes active, recipient-delivered connections.
+ * Overdue and difficulty are actionable queues, excluding active recipient-
+ * delivered connections. Long-term priority markers remain independent.
  */
 export function selectWaitingQueueCategory<T extends WaitingCategoryProfile>(
   eligibleProfiles: readonly T[],
@@ -64,14 +65,21 @@ export function selectWaitingQueueCategory<T extends WaitingCategoryProfile>(
   const summary = emptyWaitingQueueSummary();
   const selected: T[] = [];
   for (const profile of base) {
+    const lastAcceptedAt = evidence.lastAcceptedDeliveryBySingle.get(profile.id);
+    const hasActiveDeliveredConnection = evidence.activeDeliveredConnectionIds.has(profile.id);
     const flags: Record<WaitingQueueCategory, boolean> = {
-      over14: !evidence.activeDeliveredConnectionIds.has(profile.id)
+      over14: !hasActiveDeliveredConnection
         && getWaitingFrom(profile, evidence.lastAcceptedDeliveryBySingle, now) < cutoff,
       neverDelivered: !evidence.lastAcceptedDeliveryBySingle.has(profile.id),
       feedback: evidence.feedbackAttentionIds.has(profile.id),
       missingPhoto: !profile.photoUrl?.trim(),
       blocked: evidence.blockingIds.has(profile.id),
-      difficulty: profile.isMatchingDifficult === true,
+      // Hide a treated recipient, not their permanent staff flag/private reason.
+      // A failed opposite-side delivery never removes this person from the queue.
+      // Never-delivered marked profiles are actionable even before day fourteen.
+      difficulty: profile.isMatchingDifficult === true
+        && !hasActiveDeliveredConnection
+        && (!lastAcceptedAt || lastAcceptedAt < cutoff),
       personalMatchmaking: profile.isPersonalMatchmaking === true,
       // VIP is an operational weekly-priority view. It intentionally includes
       // the explicit sun marker as well as the existing staff-priority markers.

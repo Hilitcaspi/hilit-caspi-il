@@ -21,7 +21,10 @@ function mockedRefresh(name: string, dependencies: Record<string, unknown>): () 
 }
 function queryMocks() {
   return {
-    trpcUtils: { matchmaking: { getCrmMatchDetails: { invalidate: vi.fn().mockResolvedValue(undefined) } } },
+    trpcUtils: { matchmaking: {
+      getCrmMatchDetails: { invalidate: vi.fn().mockResolvedValue(undefined) },
+      getSinglesWithoutMatches: { invalidate: vi.fn().mockResolvedValue(undefined) },
+    } },
     refetchMatchIndex: vi.fn().mockResolvedValue({ data: [] }),
     refetchResponses: vi.fn().mockResolvedValue({ data: {} }),
   };
@@ -57,6 +60,7 @@ describe("CRM response refresh — offline source-extracted callbacks with mocks
     expect(mocks.trpcUtils.matchmaking.getCrmMatchDetails.invalidate).toHaveBeenCalledWith(undefined, { refetchType: "none" });
     expect(mocks.refetchMatchIndex).toHaveBeenCalledOnce();
     expect(mocks.refetchResponses).toHaveBeenCalledOnce();
+    expect(mocks.trpcUtils.matchmaking.getSinglesWithoutMatches.invalidate).toHaveBeenCalledWith();
     expect(completed).toBe(false);
     resolveResponses({ data: {} });
     await pending;
