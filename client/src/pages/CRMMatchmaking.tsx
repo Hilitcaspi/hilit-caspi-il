@@ -12,6 +12,8 @@ import ProfileStaffMarkers, { profileStaffSurface } from "@/components/ProfileSt
 import { PairCriteriaLegend } from "@/components/PairCriterionIndicator";
 import { buildAdvancedMatchExclusions, isAdvancedMatchCandidate } from "@shared/advancedMatchCandidates";
 import { getAdvancedMatchFilterDefaults } from "@shared/advancedMatchFilterDefaults";
+import { matchesAdvancedMatchSearchFilters } from "@shared/advancedMatchSearchFilters";
+import { ISRAELI_SEARCH_REGIONS, type IsraeliSearchRegion } from "@shared/israeliSearchRegions";
 import { filterProfilesByName, getProfileNameSuggestions } from "@shared/profileNameSearch";
 import ResponseFollowupSection from "@/components/ResponseFollowupSection";
 import WaitingMemberProfile from "@/components/WaitingMemberProfile";
@@ -69,14 +71,6 @@ const MARITAL_LABELS: Record<string, string> = {
   widowed:  "אלמן/ה",
 };
 
-// Area/region groupings for city filter
-const AREA_CITIES: Record<string, string[]> = {
-  "מרכז": ["תל אביב", "רמת גן", "גבעתיים", "הרצליה", "רמת השרון", "כפר סבא", "רעננה", "פתח תקווה", "הוד השרון", "נתניה", "ראשון לציון", "בת ים", "בני ברק", "חולון", "רחובות", "יהוד", "אור יהודה", "גבעתיים", "קרית אונו", "קרית מוצקין"],
-  "שרון": ["נתניה", "רעננה", "כפר סבא", "ראש העין", "הרצליה", "פתח תקווה", "הוד השרון", "רמת השרון"],
-  "דרום": ["באר שבע", "אשדוד", "אשקלון", "נתיבות", "אופקים", "קרית גת"],
-  "צפון": ["חיפה", "נשר הגליל", "עתלית", "קריות", "טירת הכרמל", "זכרון יעקב", "עפולה"],
-  "ירושלים": ["ירושלים", "מודיעין", "מעלה אדומים", "בית שמש", "מבשרת"],
-};
 const GENDER_LABELS: Record<string, string> = {
   female: "אישה",
   male:   "גבר",
@@ -405,10 +399,11 @@ export default function CRMMatchmaking() {
   const [filterMaritalStatus, setFilterMaritalStatus] = useState("");
   const [filterWantsKids, setFilterWantsKids] = useState("");
   const [filterHasKids, setFilterHasKids] = useState("");
-  const [filterArea, setFilterArea] = useState("");
+  const [filterShabbatOnly, setFilterShabbatOnly] = useState(false);
+  const [filterRegions, setFilterRegions] = useState<IsraeliSearchRegion[]>([]);
   const [filterVisibleLimit, setFilterVisibleLimit] = useState(10);
   const [unmatchedView, setUnmatchedView] = useState<WaitingTreatmentView>("over14");
-  useEffect(() => { setFilterVisibleLimit(10); }, [filterCompatTarget, filterGender, filterMinAge, filterMaxAge, filterCity, filterReligiosity, filterDna, filterName, filterMinHeight, filterMaxHeight, filterMaritalStatus, filterWantsKids, filterHasKids, filterArea]);
+  useEffect(() => { setFilterVisibleLimit(10); }, [filterCompatTarget, filterGender, filterMinAge, filterMaxAge, filterCity, filterReligiosity, filterDna, filterName, filterMinHeight, filterMaxHeight, filterMaritalStatus, filterWantsKids, filterHasKids, filterShabbatOnly, filterRegions]);
   const filterTargetRef = useRef(filterCompatTarget);
   const batchGeneration = useRef(0);
   // Manual previews are also asynchronous. Keep their request generation and
@@ -617,7 +612,8 @@ export default function CRMMatchmaking() {
     setFilterCity("");
     setFilterReligiosity(""); setFilterDna(""); setFilterName("");
     setFilterMaritalStatus("");
-    setFilterWantsKids(""); setFilterHasKids(""); setFilterArea("");
+    setFilterWantsKids(""); setFilterHasKids("");
+    setFilterShabbatOnly(false); setFilterRegions([]);
     setFilterCompatTarget(single.id);
     setFilterCompatSearch(`${single.firstName} ${single.lastName || ""}`.trim());
     setFilterCompatResult({});
@@ -1358,12 +1354,9 @@ export default function CRMMatchmaking() {
             if (filterGender && s.gender !== filterGender) return false;
             if (filterMinAge && s.age < parseInt(filterMinAge)) return false;
             if (filterMaxAge && s.age > parseInt(filterMaxAge)) return false;
-            if (filterArea) {
-              const areaCities = AREA_CITIES[filterArea] || [];
-              const sCity = (s.city || "").toLowerCase();
-              if (!areaCities.some(c => sCity.includes(c.toLowerCase()) || c.toLowerCase().includes(sCity))) return false;
-            }
-            if (filterCity && !filterArea && !(s.city || "").toLowerCase().includes(filterCity.toLowerCase())) return false;
+            if (!matchesAdvancedMatchSearchFilters(s, {
+              shabbatOnly: filterShabbatOnly, regions: filterRegions, city: filterCity,
+            })) return false;
             if (filterReligiosity && s.religiosity !== filterReligiosity) return false;
             if (filterDna && s.dnaType !== filterDna) return false;
             if (filterMinHeight && (!(s as any).height || (s as any).height < parseInt(filterMinHeight))) return false;
@@ -1430,9 +1423,9 @@ export default function CRMMatchmaking() {
                   </div>
                   {/* City */}
                   <div>
-                    <label className="block text-xs text-[#727272] mb-1">אזור / עיר</label>
-                    <input type="text" value={filterCity} onChange={e => setFilterCity(e.target.value)}
-                      placeholder="תל אביב, ירושלים..."
+                    <label htmlFor="advanced-filter-city" className="block text-xs text-[#727272] mb-1">עיר (אופציונלי)</label>
+                    <input id="advanced-filter-city" type="text" value={filterCity} onChange={e => setFilterCity(e.target.value)}
+                      placeholder="שם עיר, למשל תל אביב"
                       className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]" />
                   </div>
                   {/* Religiosity */}
@@ -1443,6 +1436,13 @@ export default function CRMMatchmaking() {
                       <option value="">הכל</option>
                       {Object.entries(RELIGIOSITY_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                     </select>
+                  </div>
+                  <div>
+                    <span className="block text-xs text-[#727272] mb-1">שמירת שבת</span>
+                    <label htmlFor="advanced-filter-shabbat" className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm text-[#191265] ${filterShabbatOnly ? "border-[#191265] bg-violet-50" : "border-[#e9e8e8]"}`}>
+                      <input id="advanced-filter-shabbat" type="checkbox" checked={filterShabbatOnly} onChange={event => setFilterShabbatOnly(event.target.checked)} className="size-4 accent-[#191265]" />
+                      שומרי שבת בלבד
+                    </label>
                   </div>
                   {/* DNA type */}
                   <div>
@@ -1484,15 +1484,16 @@ export default function CRMMatchmaking() {
                       <option value="no">לא, אין ילדים</option>
                     </select>
                   </div>
-                  {/* Area */}
-                  <div>
-                    <label className="block text-xs text-[#727272] mb-1">אזור</label>
-                    <select value={filterArea} onChange={e => { setFilterArea(e.target.value); if (e.target.value) setFilterCity(""); }}
-                      className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]">
-                      <option value="">הכל</option>
-                      {Object.keys(AREA_CITIES).map(area => <option key={area} value={area}>{area}</option>)}
-                    </select>
-                  </div>
+                  <fieldset className="col-span-2 min-w-0" aria-describedby="advanced-regions-help">
+                    <legend className="mb-1 text-xs text-[#727272]">אזורי מגורים</legend>
+                    <div className="flex flex-wrap gap-2">
+                      {ISRAELI_SEARCH_REGIONS.map(region => <label key={region.id} className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm text-[#191265] ${filterRegions.includes(region.id) ? "border-[#191265] bg-violet-50" : "border-[#e9e8e8]"}`}>
+                        <input type="checkbox" checked={filterRegions.includes(region.id)} onChange={() => setFilterRegions(current => current.includes(region.id) ? current.filter(id => id !== region.id) : [...current, region.id])} className="size-4 accent-[#191265]" />
+                        {region.label}
+                      </label>)}
+                    </div>
+                    <p id="advanced-regions-help" className="mt-2 text-[11px] text-[#727272]">אפשר לסמן כמה אזורים יחד; ללא סימון מוצגים כל האזורים. המרכז כולל את השרון, השפלה, ירושלים ויהודה ושומרון. החלוקה לפי מחוזות היישובים, לא זמן נסיעה. יישוב שלא זוהה לא יוצג כשנבחר סינון אזורים.</p>
+                  </fieldset>
                   {/* Height range */}
                   <div>
                     <label className="block text-xs text-[#727272] mb-1">גובה מינימלי (ס"מ)</label>
@@ -1545,7 +1546,7 @@ export default function CRMMatchmaking() {
                   </div>}
                 </div>
                 <div className="flex items-center gap-3 flex-wrap">
-                  <button onClick={() => { batchGeneration.current += 1; setBatchProgress(null); setFilterVisibleLimit(10); setFilterGender(""); setFilterMinAge(""); setFilterMaxAge(""); setFilterCity(""); setFilterReligiosity(""); setFilterDna(""); setFilterName(""); if (!embedded) { setFilterCompatTarget(null); setFilterCompatSearch(""); } setFilterCompatResult({}); setFilterMinHeight(""); setFilterMaxHeight(""); setFilterMaritalStatus(""); setFilterWantsKids(""); setFilterHasKids(""); setFilterArea(""); }}
+                  <button onClick={() => { batchGeneration.current += 1; setBatchProgress(null); setFilterVisibleLimit(10); setFilterGender(""); setFilterMinAge(""); setFilterMaxAge(""); setFilterCity(""); setFilterReligiosity(""); setFilterDna(""); setFilterName(""); if (!embedded) { setFilterCompatTarget(null); setFilterCompatSearch(""); } setFilterCompatResult({}); setFilterMinHeight(""); setFilterMaxHeight(""); setFilterMaritalStatus(""); setFilterWantsKids(""); setFilterHasKids(""); setFilterShabbatOnly(false); setFilterRegions([]); }}
                     className="text-xs text-[#727272] underline">נקה הכל</button>
                   {embedded && <button type="button" onClick={closeWaitingSearch} className="text-xs underline text-[#191265]">סגור חיפוש</button>}
                   <span className="text-sm font-bold text-[#191265]">{filteredResults.length} תוצאות · מוצגות {Math.min(filterVisibleLimit, filteredResults.length)}</span>
