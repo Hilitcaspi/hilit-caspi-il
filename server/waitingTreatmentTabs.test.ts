@@ -12,11 +12,20 @@ describe('waiting treatment sub-tabs', () => {
  });
  it('provides every requested group even when the count is zero', () => {
   const html=renderToStaticMarkup(React.createElement(WaitingTreatmentTabs,{value:'over14',onChange:()=>{},summary,nonresponseCount:4}));
-  expect((html.match(/<button/g)||[]).length).toBe(9);
+  expect((html.match(/<button/g)||[]).length).toBe(WAITING_TREATMENT_TABS.length);
   for(const tab of WAITING_TREATMENT_TABS) expect(html).toContain(tab.label);
   expect(html).toContain('אותו פרופיל יכול להופיע בכמה קבוצות');
   expect(html).toContain('aria-pressed="true"');
   expect(html).toContain('dir="rtl"');
+ });
+ it('removes the open-proposal tab while retaining all useful groups and counts', () => {
+  expect(WAITING_TREATMENT_TABS.map(tab=>tab.id)).toEqual(['over14','personalMatchmaking','vipWeekly','nonresponse','neverDelivered','feedback','missingPhoto','difficulty']);
+  const html=renderToStaticMarkup(React.createElement(WaitingTreatmentTabs,{value:'difficulty',onChange:()=>{},summary:{...summary,blocked:226},nonresponseCount:4}));
+  expect(html).not.toContain('הצעה פתוחה לטיפול');
+  expect(html).not.toContain('226');
+  expect(html).toContain('קושי במציאת התאמה');
+  expect(html).toContain('אי־מענה חוזר להצעות');
+  expect(html).toContain('aria-pressed="true"');
  });
  it('gives difficulty its green selected state independently of other counts', () => {
   const html=renderToStaticMarkup(React.createElement(WaitingTreatmentTabs,{value:'difficulty',onChange:()=>{},summary}));

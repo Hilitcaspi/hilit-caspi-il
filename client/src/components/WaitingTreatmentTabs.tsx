@@ -1,6 +1,6 @@
 import React from "react";
 
-export type WaitingTreatmentView = "over14" | "personalMatchmaking" | "vipWeekly" | "nonresponse" | "neverDelivered" | "feedback" | "missingPhoto" | "difficulty" | "blocked";
+export type WaitingTreatmentView = "over14" | "personalMatchmaking" | "vipWeekly" | "nonresponse" | "neverDelivered" | "feedback" | "missingPhoto" | "difficulty";
 export type WaitingTreatmentSummary = { over14: number; fromFeedback: number; neverDelivered: number; missingPhoto: number; difficulty: number; blocked: number; personalMatchmaking: number; vipWeekly: number };
 export const WAITING_TREATMENT_TABS: { id: WaitingTreatmentView; label: string; count?: keyof WaitingTreatmentSummary }[] = [
   { id: "over14", label: "לא קיבלו התאמה מעל 14 יום", count: "over14" },
@@ -11,7 +11,6 @@ export const WAITING_TREATMENT_TABS: { id: WaitingTreatmentView; label: string; 
   { id: "feedback", label: "בעקבות משוב", count: "fromFeedback" },
   { id: "missingPhoto", label: "חסרי תמונה", count: "missingPhoto" },
   { id: "difficulty", label: "קושי במציאת התאמה", count: "difficulty" },
-  { id: "blocked", label: "הצעה פתוחה לטיפול", count: "blocked" },
 ];
 export function waitingTreatmentTitle(view: WaitingTreatmentView): string {
   return WAITING_TREATMENT_TABS.find(tab => tab.id === view)?.label || WAITING_TREATMENT_TABS[0].label;
