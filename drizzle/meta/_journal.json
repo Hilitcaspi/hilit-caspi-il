@@ -358,6 +358,20 @@
       "when": 1796146185732,
       "tag": "0050_bored_vivisector",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "5",
+      "when": 1796752619766,
+      "tag": "0051_personal_matchmaking_launch",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "5",
+      "when": 1796753381702,
+      "tag": "0052_personal_matchmaking_receipt_proof",
+      "breakpoints": true
     }
   ]
 }

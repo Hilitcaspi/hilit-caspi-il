@@ -1,0 +1,1 @@
+ALTER TABLE `personal_matchmaking_orders` ADD `tracking_token_hash` varchar(64);

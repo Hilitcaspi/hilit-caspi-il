@@ -5,6 +5,11 @@ import {
   PERSONAL_MATCHMAKING_PRODUCT as PRODUCT,
   readPersonalMatchmakingCheckoutProof,
   personalMatchmakingReceiptStatus,
+  personalMatchmakingReceiptBenefits,
+  personalMatchmakingReceiptLinks,
+  PERSONAL_MATCHMAKING_PRIORITY_TEXT,
+  type PersonalMatchmakingReceiptBenefits,
+  type PersonalMatchmakingReceiptLinks,
   type PersonalMatchmakingReceiptStatus as ReceiptStatus,
 } from "@/lib/personalMatchmakingCheckout";
 
@@ -26,6 +31,8 @@ export default function ThankYouPersonalMatchmaking() {
   // independently and must never change which checkout is being verified here.
   const [proof] = useState(readPersonalMatchmakingCheckoutProof);
   const [receiptStatus, setReceiptStatus] = useState<ReceiptStatus>(proof ? "checking" : "unavailable");
+  const [receiptBenefits, setReceiptBenefits] = useState<PersonalMatchmakingReceiptBenefits>();
+  const [receiptLinks, setReceiptLinks] = useState<PersonalMatchmakingReceiptLinks>();
   const [checkCycle, setCheckCycle] = useState(0);
   const checking = useRef(false);
   const utils = trpc.useUtils();
@@ -50,7 +57,7 @@ export default function ThankYouPersonalMatchmaking() {
       let status: ReceiptStatus;
       try {
         const result = await Promise.race([
-          utils.client.payment.checkoutStatus.query({
+          utils.client.personalMatchmaking.receiptStatus.query({
             trackingToken: proof.trackingToken,
             processToken: proof.processToken,
             expectedProduct: PRODUCT,
@@ -62,6 +69,8 @@ export default function ThankYouPersonalMatchmaking() {
         ]);
         if (stopped) return;
         status = personalMatchmakingReceiptStatus(result);
+        setReceiptBenefits(personalMatchmakingReceiptBenefits(result));
+        setReceiptLinks(personalMatchmakingReceiptLinks(result, window.location.origin));
       } catch {
         if (stopped) return;
         // Stop on network/timeout errors instead of stacking requests.
@@ -122,13 +131,19 @@ export default function ThankYouPersonalMatchmaking() {
         <div className="space-y-7 p-6 md:p-10">
           {confirmed ? (
             <>
+              {receiptLinks?.registrationUrl ? <section className="rounded-2xl border border-[#ded5eb] bg-[#f3eef8] p-5">
+                <h2 className="font-bold">השלמת הפרופיל היא השלב הבא</h2>
+                <p className="mt-2 text-sm leading-7 text-[#55516c]">הגישה למאגר כלולה במחיר המסלול. ההרשמה והשלמת הפרופיל נעשות בנפרד, ללא תשלום נוסף.</p>
+                <a href={receiptLinks.registrationUrl} referrerPolicy="no-referrer" className="mt-4 inline-flex min-h-12 items-center justify-center rounded-xl bg-[#ffe27c] px-5 py-3 text-sm font-bold text-[#191265]">להשלמת ההרשמה למאגר, ללא תשלום נוסף</a>
+              </section> : receiptLinks?.personalAreaUrl ? <a href={receiptLinks.personalAreaUrl} referrerPolicy="no-referrer" className="inline-flex min-h-12 items-center justify-center rounded-xl bg-[#ffe27c] px-5 py-3 text-sm font-bold">כניסה לאזור האישי שלך</a> :
+                <p className="rounded-2xl bg-[#f3eef8] p-5 text-sm leading-7 text-[#55516c]">אם נדרשת השלמת הרשמה, הצוות יסביר כיצד להמשיך ללא תשלום נוסף. הצוות ייצור קשר בתוך יום עסקים אחד לתיאום הפגישה.</p>}
               <section aria-labelledby="personal-matchmaking-next-steps">
                 <h2 id="personal-matchmaking-next-steps" className="text-2xl font-black">מה קורה עכשיו?</h2>
                 <ol className="mt-5 space-y-5">
                   {[
                     { title: "תיאום הפגישה", text: "הצוות ייצור קשר בתוך יום עסקים אחד. יחד נתאם פגישה אישית של 60 דקות עם הילית, להיכרות ולדיוק מה שחשוב בקשר." },
-                    { title: "חיפוש אישי אחרי הפגישה", text: "לאחר הפגישה מתחיל החיפוש האישי של הילית. המסלול כולל לפחות 5 הצעות התאמה, עם יעד להציג אותן בתוך 3 חודשים ממועד הפגישה. אם נדרש זמן נוסף, החיפוש יימשך עד להשלמת 5 הצעות לפחות." },
-                    { title: "המאגר כלול במסלול", text: "ההצטרפות למאגר כלולה ללא תשלום נוסף. הצוות יסביר על השלמת הפרופיל ועל הגישה למאגר כחלק מהתהליך." },
+                    { title: "חיפוש אישי אחרי הפגישה", text: receiptBenefits ? `לאחר הפגישה מתחיל החיפוש האישי של הילית. המסלול שאושר כולל לפחות ${receiptBenefits.proposalTarget} הצעות התאמה במהלך 3 חודשים ממועד הפגישה בפועל. אם נדרש זמן נוסף, החיפוש יימשך עד להשלמת כל ${receiptBenefits.proposalTarget} ההצעות ללא תוספת תשלום.` : "לאחר הפגישה בפועל מתחיל החיפוש האישי של הילית. פרטי יעד ההצעות במסלול יופיעו לאחר אימות פרטי השירות במערכת." },
+                    { title: "המאגר כלול במסלול", text: "ללקוחות חדשים, הגישה למאגר כלולה במחיר. השלמת הפרופיל היא שלב נפרד, והצוות יסביר כיצד להשלים אותו. קיזוז בגין רכישת מאגר קודמת אינו החזר כספי." },
                   ].map((step, index) => (
                     <li key={step.title} className="flex items-start gap-4">
                       <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#ffe27c] font-black">{index + 1}</span>
@@ -137,11 +152,12 @@ export default function ThankYouPersonalMatchmaking() {
                   ))}
                 </ol>
               </section>
+              {receiptBenefits?.priorityMeeting && <p className="rounded-2xl border border-[#ded5eb] bg-[#f3eef8] p-5 text-sm leading-7">{PERSONAL_MATCHMAKING_PRIORITY_TEXT}</p>}
               <section className="rounded-2xl border border-[#191265]/15 bg-[#f6efe7] p-5">
                 <h2 className="flex items-center gap-2 font-bold"><ShieldCheck aria-hidden="true" className="h-5 w-5 shrink-0" />הפרטיות נשמרת בכל שלב</h2>
-                <p className="mt-2 text-sm leading-7 text-[#55516c]">פרטי קשר נמסרים רק אחרי אישור הדדי של שני הצדדים. הצעת התאמה אינה הבטחה לדייט, לאישור של הצד השני או לזוגיות.</p>
+                <p className="mt-2 text-sm leading-7 text-[#55516c]">פרטי קשר נמסרים רק אחרי אישור הדדי של שני הצדדים. אין התחייבות לדייט או לזוגיות.</p>
               </section>
-              <p className="text-sm leading-7 text-[#55516c]">אפשר לבדוק אם אישור הרכישה הגיע לכתובת המייל שנמסרה בקופה, כולל בתיקיות הספאם וקידומי המכירות. העמוד הזה מאמת את התשלום בלבד, ולא את שליחת המייל או את הפעלת הגישה למאגר.</p>
+              <p className="text-sm leading-7 text-[#55516c]">העמוד מאמת את התשלום ואת פרטי השירות הזמינים במערכת. יצירת הקשר בתוך יום עסקים היא לצורך תיאום, ולא התחייבות שהפגישה תתקיים באותו יום.</p>
             </>
           ) : pending ? (
             <p className="rounded-2xl bg-[#f6efe7] p-5 text-sm leading-7 text-[#55516c]">ממתינים לאישור מאובטח. העמוד יתעדכן אם יתקבל אישור בזמן הבדיקה. תיאום הפגישה והשלבים הבאים יוצגו רק אחרי אימות הרכישה.</p>

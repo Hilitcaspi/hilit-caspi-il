@@ -119,6 +119,50 @@ describe("verifyGrowTransaction", () => {
     });
   });
 
+  it.each([
+    ["personalpage", "personalpage"],
+    [undefined, "databasepage"],
+  ])("verifies personal matchmaking using its checkout page or database fallback (%s)", async (configured, expectedPage) => {
+    setProductionCredentials();
+    if (configured) process.env.GROW_PAGE_CODE_PERSONAL_MATCHMAKING = configured;
+    else delete process.env.GROW_PAGE_CODE_PERSONAL_MATCHMAKING;
+    const fetchMock = mockFetchResponse({ status: 1, data: { status: "שולם", statusCode: 2, sum: "2025.90" } });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(verifyGrowTransaction({ ...validInput, product: "personal_matchmaking", expectedAmountAgorot: 202590 })).resolves.toMatchObject({
+      state: "confirmed", verified: { providerAmountAgorot: 202590 },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const form = new URLSearchParams(fetchMock.mock.calls[0][1].body);
+    expect(form.get("userId")).toBe("merchantuser");
+    expect(form.get("pageCode")).toBe(expectedPage);
+  });
+
+  it("keeps personal matchmaking unavailable without either checkout page", async () => {
+    setProductionCredentials();
+    delete process.env.GROW_PAGE_CODE_PERSONAL_MATCHMAKING;
+    delete process.env.GROW_PAGE_CODE_DATABASE;
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(verifyGrowTransaction({ ...validInput, product: "personal_matchmaking", expectedAmountAgorot: 202590 })).resolves.toEqual({ state: "unavailable" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a personal quote amount that differs from the provider amount", async () => {
+    setProductionCredentials();
+    process.env.GROW_PAGE_CODE_PERSONAL_MATCHMAKING = "personalpage";
+    vi.stubGlobal("fetch", mockFetchResponse({ status: 1, data: { status: "שולם", statusCode: 2, sum: "2025.91" } }));
+    await expect(verifyGrowTransaction({ ...validInput, product: "personal_matchmaking", expectedAmountAgorot: 202590 })).resolves.toMatchObject({ state: "mismatch" });
+  });
+
+  it("never calls the personal live inquiry from development", async () => {
+    setProductionCredentials();
+    process.env.NODE_ENV = "development";
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(verifyGrowTransaction({ ...validInput, product: "personal_matchmaking", expectedAmountAgorot: 202590 })).resolves.toEqual({ state: "unavailable" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("does not invent payment confirmation from an undocumented or non-paid response", async () => {
     setProductionCredentials();
     const fetchMock = mockFetchResponse({

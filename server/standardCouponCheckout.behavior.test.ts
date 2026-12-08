@@ -210,12 +210,14 @@ describe("existing special coupon and product guards remain intact", () => {
     expect(mocks.createPaymentProcess).not.toHaveBeenCalled();
   });
 
-  it("applies DATABASE299 only to personal matchmaking and produces 2251 NIS", async () => {
+  it("does not grant DATABASE299 from a typed email without a verified personal quote", async () => {
     const stored = { ...coupon, code: "DATABASE299", product: "personal_matchmaking", discountAmount: 299, discountPercent: null };
     const h = checkoutDb([[stored]]);
-    await appRouter.createCaller(context()).payment.createProcess({ ...personalInput, couponCode: "database299" });
-    expect(mocks.createPaymentProcess).toHaveBeenCalledWith(expect.objectContaining({ product: "personal_matchmaking", sum: 2251 }));
-    expect(h.db.update).toHaveBeenCalledOnce();
+    await expect(appRouter.createCaller(context()).payment.createProcess({ ...personalInput, couponCode: "database299" }))
+      .rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("לאמת הצעת מחיר") });
+    expect(mocks.createPaymentProcess).not.toHaveBeenCalled();
+    expect(h.db.insert).not.toHaveBeenCalled();
+    expect(h.db.update).not.toHaveBeenCalled();
   });
 
   it("keeps NOVEMBER10's existing whole-shekel discount", async () => {

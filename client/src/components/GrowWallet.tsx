@@ -24,7 +24,15 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { gaBeginCheckout } from "@/lib/ga";
 import { trackInitiateCheckout } from "@/lib/metaPixel";
-import { rememberPersonalMatchmakingCheckoutProof } from "@/lib/personalMatchmakingCheckout";
+import {
+  rememberPersonalMatchmakingCheckoutProof,
+  personalMatchmakingQuoteInput,
+  personalMatchmakingQuoteKey,
+  readPersonalMatchmakingQuote,
+  formatPersonalMatchmakingMoney,
+  PERSONAL_MATCHMAKING_PRIORITY_TEXT,
+  type PersonalMatchmakingQuote,
+} from "@/lib/personalMatchmakingCheckout";
 import { preloadApplePaySDKScript } from "@/lib/applePaySdk";
 import { track, trackCheckoutStage } from "@/lib/track";
 import { classifyCheckoutErrorReason, type CheckoutReason, type CheckoutStage } from "@shared/checkoutFunnel";
@@ -391,6 +399,8 @@ interface GrowWalletProps {
   onFailure?: (response: any) => void;
   termsPath?: string;
   personalToken?: string;
+  /** Campaign intent only. Pricing and entitlements are verified by the server. */
+  personalMatchmakingLaunchRequested?: boolean;
   /** Unpredictable draft bearer proof; only the server may authorize its use. */
   registrationResumeToken?: string;
   boostMatchId?: number;
@@ -437,6 +447,9 @@ interface LocalCheckoutAttempt {
   email: string;
   phone: string;
   couponCode?: string;
+  personalMatchmakingQuote?: PersonalMatchmakingQuote;
+  personalMatchmakingQuoteKey?: string;
+  personalToken?: string;
   callbacks: CheckoutCallbacks;
   lease?: CheckoutOwnerLease;
   authCode?: string;
@@ -464,6 +477,7 @@ export default function GrowWallet({
   onFailure,
   termsPath,
   personalToken,
+  personalMatchmakingLaunchRequested = false,
   registrationResumeToken,
   boostMatchId,
   showCoupon = true,
@@ -494,15 +508,10 @@ export default function GrowWallet({
   } | null>(null);
   const [couponError, setCouponError] = useState("");
   const [couponLoading, setCouponLoading] = useState(false);
-  // Display only a validated offer. The server rechecks it before charging.
-  const matchmakingBasePrice = PRODUCT_CONFIGS.personal_matchmaking.sum;
-  const matchmakingDisplayPrice = couponApplied?.fixedPrice
-    ? Math.max(1, couponApplied.fixedPrice)
-    : couponApplied?.discountAmount
-      ? Math.max(1, matchmakingBasePrice - couponApplied.discountAmount)
-      : couponApplied?.discountPercent
-        ? Math.max(1, Math.round(matchmakingBasePrice * (1 - couponApplied.discountPercent / 100)))
-        : matchmakingBasePrice;
+  const [matchmakingQuote, setMatchmakingQuote] = useState<{ key: string; generation: number; quote: PersonalMatchmakingQuote } | null>(null);
+  const [matchmakingQuoteLoading, setMatchmakingQuoteLoading] = useState(false);
+  const [matchmakingQuoteError, setMatchmakingQuoteError] = useState("");
+  const [matchmakingLaunchDeclined, setMatchmakingLaunchDeclined] = useState(false);
 
   const validateCouponMutation = trpc.coupons.validate.useMutation();
   const saveLeadMutation = trpc.coupons.saveLead.useMutation();
@@ -515,7 +524,83 @@ export default function GrowWallet({
   const checkoutLockRef = useRef(false);
   const checkoutAttemptRef = useRef<LocalCheckoutAttempt | null>(null);
   const identityTouchedRef = useRef({ name: false, email: false, phone: false });
-  const customerInputFrozen = walletLoading || walletOpen || paymentStatusAmbiguous || paymentCompleted;
+  const customerInputFrozen = walletLoading || walletOpen || paymentStatusAmbiguous || paymentCompleted ||
+    (product === "personal_matchmaking" && Boolean(checkoutAttemptRef.current?.processCreated));
+  const quoteRequestRef = useRef<{ key: string; generation: number; promise: Promise<CouponApplyOutcome> } | null>(null);
+  const quoteGenerationRef = useRef(0);
+  const quoteInput = personalMatchmakingQuoteInput({ email, personalToken, couponCode, launchRequested: personalMatchmakingLaunchRequested && !matchmakingLaunchDeclined });
+  const quoteKey = personalMatchmakingQuoteKey(quoteInput);
+  const latestQuoteKeyRef = useRef(quoteKey);
+  latestQuoteKeyRef.current = quoteKey;
+  // An already-created provider process retains its original server price.
+  // Quote expiry forbids a new process, not displaying/reopening that same one.
+  const boundQuote = checkoutAttemptRef.current?.processCreated && checkoutAttemptRef.current.personalMatchmakingQuoteKey === quoteKey
+    ? checkoutAttemptRef.current.personalMatchmakingQuote : undefined;
+  const currentMatchmakingQuote = boundQuote || (matchmakingQuote?.key === quoteKey
+    ? readPersonalMatchmakingQuote(matchmakingQuote.quote) : undefined);
+
+  const invalidateMatchmakingQuote = () => {
+    if (product !== "personal_matchmaking") return;
+    quoteGenerationRef.current += 1;
+    quoteRequestRef.current = null;
+    pendingPayAfterCouponRef.current = false;
+    setMatchmakingQuote(null);
+    setMatchmakingQuoteLoading(false);
+    setMatchmakingQuoteError("");
+  };
+
+  const requestMatchmakingQuote = (): Promise<CouponApplyOutcome> => {
+    if (product !== "personal_matchmaking" || customerInputFrozen || checkoutLockRef.current) return Promise.resolve("invalid");
+    if (!isValidCheckoutEmail(quoteInput.email)) {
+      setMatchmakingQuoteError("כדי לבדוק את המחיר וההטבות, יש להזין כתובת אימייל תקינה.");
+      return Promise.resolve("invalid");
+    }
+    const inFlight = quoteRequestRef.current;
+    if (inFlight?.key === quoteKey && inFlight.generation === quoteGenerationRef.current) return inFlight.promise;
+    const generation = ++quoteGenerationRef.current;
+    setMatchmakingQuote(null);
+    setMatchmakingQuoteLoading(true);
+    setMatchmakingQuoteError("");
+    const promise = (async (): Promise<CouponApplyOutcome> => {
+      try {
+        const result = await utils.client.personalMatchmaking.quote.mutate(quoteInput);
+        if (!mountedRef.current || generation !== quoteGenerationRef.current || latestQuoteKeyRef.current !== quoteKey) return "invalid";
+        const quote = readPersonalMatchmakingQuote(result);
+        if (!quote) throw new Error("הצעת המחיר אינה זמינה או שפג תוקפה. יש לבדוק שוב לפני התשלום.");
+        setMatchmakingQuote({ key: quoteKey, generation, quote });
+        return quote.requiresIdentityVerification ? "invalid" : "applied";
+      } catch (error: unknown) {
+        if (mountedRef.current && generation === quoteGenerationRef.current && latestQuoteKeyRef.current === quoteKey) {
+          setMatchmakingQuoteError(error instanceof Error ? error.message : "לא ניתן לאמת כרגע את המחיר וההטבות. אפשר לבדוק שוב.");
+        }
+        return "error";
+      } finally {
+        if (mountedRef.current && generation === quoteGenerationRef.current) {
+          quoteRequestRef.current = null;
+          setMatchmakingQuoteLoading(false);
+        }
+      }
+    })();
+    quoteRequestRef.current = { key: quoteKey, generation, promise };
+    return promise;
+  };
+
+  useEffect(() => {
+    if (product !== "personal_matchmaking" || customerInputFrozen) return;
+    invalidateMatchmakingQuote();
+    if (!isValidCheckoutEmail(quoteInput.email)) return;
+    const timer = setTimeout(() => { void requestMatchmakingQuote(); }, 300);
+    return () => clearTimeout(timer);
+  }, [product, quoteKey, customerInputFrozen]);
+
+  useEffect(() => {
+    if (product !== "personal_matchmaking" || !currentMatchmakingQuote || customerInputFrozen) return;
+    const timer = setTimeout(() => {
+      invalidateMatchmakingQuote();
+      setMatchmakingQuoteError("תוקף הצעת המחיר הסתיים. יש לבדוק מחדש את המחיר וההטבות.");
+    }, Math.min(currentMatchmakingQuote.expiresAt - Date.now(), 2_147_483_647));
+    return () => clearTimeout(timer);
+  }, [product, matchmakingQuote, customerInputFrozen]);
 
   // A saved registration draft can arrive after the wallet has mounted. Keep a
   // pristine wallet synchronized with it, but never overwrite a user's edit or
@@ -528,7 +613,7 @@ export default function GrowWallet({
   }, [prefillName, prefillEmail, prefillPhone, customerInputFrozen]);
 
   // The landing offer can arrive after mount, before an email is entered.
-  // Show the code only: the existing server validation below must still apply it.
+  // Show the code only: the dedicated server quote must still verify it.
   useEffect(() => {
     if (product !== "personal_matchmaking" || checkoutAttemptRef.current ||
         checkoutLockRef.current || customerInputFrozen) return;
@@ -538,8 +623,8 @@ export default function GrowWallet({
 
   useEffect(() => {
     // A late landing-offer click must not change an in-flight personal checkout.
-    if (product === "personal_matchmaking" && (checkoutAttemptRef.current ||
-        checkoutLockRef.current || customerInputFrozen)) return;
+    // Personal matchmaking uses only its dedicated server quote, never coupons.validate.
+    if (product === "personal_matchmaking") return;
     const requestedCode = prefillCoupon?.trim().toUpperCase();
     const normalizedEmail = email.trim().toLowerCase();
     if (!requestedCode || !normalizedEmail) return;
@@ -585,6 +670,7 @@ export default function GrowWallet({
   const couponInputId = `gw-coupon-${instanceId}`;
 
   const handleApplyCoupon = (): Promise<CouponApplyOutcome> => {
+    if (product === "personal_matchmaking") return requestMatchmakingQuote();
     const normalizedCode = couponCode.trim();
     if (!normalizedCode) return Promise.resolve("invalid");
     const inFlight = couponValidationRef.current;
@@ -720,7 +806,7 @@ export default function GrowWallet({
     if (phone !== userPhone) setPhone(userPhone);
     if (!ageConfirmed) {
       stage("validation_error", "age");
-      toast.error("יש לאשר שאתה/את בן/בת 18 ומעלה.");
+      toast.error(product === "personal_matchmaking" ? "יש לאשר שהגיל הוא 18 ומעלה." : "יש לאשר שאתה/את בן/בת 18 ומעלה.");
       return;
     }
     if (termsPath && !termsAccepted) {
@@ -741,7 +827,35 @@ export default function GrowWallet({
       );
       return;
     }
+    if (product === "personal_matchmaking") {
+      const prior = checkoutAttemptRef.current;
+      if (prior?.personalMatchmakingQuoteKey && prior.personalMatchmakingQuoteKey !== quoteKey &&
+          (prior.processCreated || prior.authCode || prior.processToken)) {
+        toast.error("כבר נפתח תהליך תשלום לפרטים הקודמים. יש לבדוק את אותו תהליך לפני כל שינוי.");
+        return;
+      }
+      // A closed wallet reopens its exact immutable process, even after quote expiry.
+      // No process exists yet: require a current, displayed, authenticated quote.
+      if (!prior?.authCode) {
+        if (currentMatchmakingQuote && matchmakingQuote?.generation !== quoteGenerationRef.current) {
+          // Input handlers invalidate this ref synchronously, before React can
+          // commit the disabled state or replace an old click handler closure.
+          toast.error("הפרטים השתנו. יש לבדוק מחדש את המחיר וההטבות לפני התשלום.");
+          return;
+        }
+        if (!currentMatchmakingQuote) {
+          const outcome = await requestMatchmakingQuote();
+          if (outcome === "applied") toast.message("המחיר וההטבות נבדקו. יש לעיין בסיכום וללחוץ שוב כדי להמשיך לתשלום.");
+          return;
+        }
+        if (currentMatchmakingQuote.requiresIdentityVerification) {
+          toast.error("נדרש אימות דרך הקישור האישי כדי לקבל את הטבת החברות. אפשר גם להסיר את קוד המאגר ולבדוק מחיר ללא הקיזוז.");
+          return;
+        }
+      }
+    }
     if (
+      product !== "personal_matchmaking" &&
       showCoupon &&
       couponCode.trim() &&
       couponApplied?.code !== couponCode.trim().toUpperCase()
@@ -789,13 +903,28 @@ export default function GrowWallet({
         fullName,
         email: userEmail,
         phone: userPhone,
-        couponCode: couponApplied?.code,
+        couponCode: product === "personal_matchmaking" ? quoteInput.couponCode : couponApplied?.code,
+        personalMatchmakingQuote: product === "personal_matchmaking" ? currentMatchmakingQuote : undefined,
+        personalMatchmakingQuoteKey: product === "personal_matchmaking" ? quoteKey : undefined,
+        personalToken,
         // Snapshot callbacks with the identity. A later render must not make a
         // delayed SDK callback act on a different customer or component.
         callbacks: { ...callbacksRef.current },
         terminal: false,
       };
       checkoutAttemptRef.current = attempt;
+    }
+    if (product === "personal_matchmaking" && !attempt.processCreated && !attempt.authCode && !attempt.processToken) {
+      // Before provider creation, replace a stale input/quote snapshot while
+      // preserving the existing idempotency key. After creation it is immutable.
+      attempt.fullName = fullName;
+      attempt.email = userEmail;
+      attempt.phone = userPhone;
+      attempt.couponCode = quoteInput.couponCode;
+      attempt.personalToken = personalToken;
+      attempt.personalMatchmakingQuote = currentMatchmakingQuote;
+      attempt.personalMatchmakingQuoteKey = quoteKey;
+      attempt.callbacks = { ...callbacksRef.current };
     }
 
     if (isCheckoutAttemptCompleted(attempt.attemptId)) {
@@ -1072,7 +1201,9 @@ export default function GrowWallet({
       // outcomes/expiry are blocked; never mint another purchase or nonce here.
       if (!attempt.authCode) {
         const baseCheckoutPrice = PRODUCT_CONFIGS[product]?.sum ?? 0;
-        const trackedCheckoutPrice = (isPlusBonusCouponCode(attempt.couponCode) || attempt.couponCode === LIVE_POST_PLUS_CODE)
+        const trackedCheckoutPrice = product === "personal_matchmaking"
+          ? attempt.personalMatchmakingQuote!.amountAgorot / 100
+          : (isPlusBonusCouponCode(attempt.couponCode) || attempt.couponCode === LIVE_POST_PLUS_CODE)
           ? baseCheckoutPrice
           : (couponApplied?.fixedPrice ??
             (couponApplied?.discountAmount
@@ -1212,7 +1343,8 @@ export default function GrowWallet({
           ga4SessionId,
           fbp,
           fbc,
-          personalToken,
+          personalToken: attempt.personalToken,
+          quoteToken: product === "personal_matchmaking" ? attempt.personalMatchmakingQuote?.quoteToken : undefined,
           // A server-verified registration token may only continue an existing
           // matching open database checkout; it is never a provider credential.
           registrationResumeToken:
@@ -1389,6 +1521,11 @@ export default function GrowWallet({
     personalToken,
     registrationResumeToken,
     boostMatchId,
+    quoteKey,
+    currentMatchmakingQuote,
+    matchmakingQuote,
+    personalMatchmakingLaunchRequested,
+    matchmakingLaunchDeclined,
     couponApplied,
     couponCode,
     showCoupon,
@@ -1401,6 +1538,7 @@ export default function GrowWallet({
 
   // Continue the click that validated a typed code, after React committed it.
   useEffect(() => {
+    if (product === "personal_matchmaking") return;
     if (!pendingPayAfterCouponRef.current) return;
     if (!couponApplied || couponApplied.code !== couponCode.trim().toUpperCase()) return;
     pendingPayAfterCouponRef.current = false;
@@ -1457,6 +1595,7 @@ export default function GrowWallet({
               disabled={customerInputFrozen}
               onChange={e => {
                 identityTouchedRef.current.email = true;
+                invalidateMatchmakingQuote();
                 setEmail(e.target.value);
                 setCouponApplied(null);
                 setCouponError("");
@@ -1492,7 +1631,27 @@ export default function GrowWallet({
       )}
 
       {/* Coupon field */}
-      {showCoupon && (
+      {showCoupon && product === "personal_matchmaking" && (
+        <div className="mb-4">
+          <Label htmlFor={couponInputId} className="mb-1.5 block text-sm font-bold">יש לך קוד הטבה?</Label>
+          <div className="flex gap-2">
+            <Input id={couponInputId} value={couponCode} disabled={customerInputFrozen}
+              onChange={e => { invalidateMatchmakingQuote(); setCouponCode(e.target.value.toUpperCase()); }}
+              onBlur={() => { if (couponCode.trim() && !customerInputFrozen) void requestMatchmakingQuote(); }}
+              onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void requestMatchmakingQuote(); } }}
+              placeholder="קוד הטבה" dir="ltr" className="text-right text-sm" />
+            <button type="button" onClick={() => { void requestMatchmakingQuote(); }}
+              disabled={matchmakingQuoteLoading || customerInputFrozen || !couponCode.trim()}
+              className="shrink-0 rounded-xl bg-[#191265] px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+              {matchmakingQuoteLoading ? "בודקים..." : "בדיקת הקוד"}
+            </button>
+          </div>
+          <p className="mt-2 text-xs leading-6 text-[#746d7c]">לחברי מאגר בתשלום: DATABASE10, קיזוז המאגר ו־10% על היתרה, לאחר אימות ועד סוף 11.12.2026 לפי שעון ישראל. DATABASE299 נשאר קוד לקיזוז המאגר בלבד, ויכול להשתלב בהנחת ההשקה מהקישור.</p>
+          {quoteInput.launchRequested && <p className="mt-1 text-xs leading-6 text-[#59406f]">10% הנחת ההשקה מתבקשים בנפרד משדה הקוד. ההנחה מחושבת פעם אחת ומאומתת בשרת. קוד אחר אינו משתלב בה אוטומטית.</p>}
+          {!personalToken && <p className="mt-2 text-xs leading-6 text-[#746d7c]">כדי לאמת חברות במאגר או Plus, יש להיכנס דרך הקישור האישי. הקלדת אימייל אינה אימות. <a href="/my-profile" className="font-bold underline underline-offset-2">כניסה לאזור האישי ולקישור שלך</a></p>}
+        </div>
+      )}
+      {showCoupon && product !== "personal_matchmaking" && (
         <div
           className={
             product === "live_october"
@@ -1663,24 +1822,47 @@ export default function GrowWallet({
       )}
 
       {product === "personal_matchmaking" && (
-        <div data-testid="personal-matchmaking-total" aria-live="polite" className="mb-4 rounded-xl bg-[#f6f2e9] p-4 text-[#191265]">
-          <p className="text-sm">סכום לתשלום חד־פעמי</p>
-          <p className="mt-1 flex flex-wrap items-baseline gap-3">
-            {matchmakingDisplayPrice < matchmakingBasePrice && <s className="text-sm text-[#746d7c] line-through">{matchmakingBasePrice.toLocaleString("he-IL")} ₪</s>}
-            <strong className="text-2xl">{matchmakingDisplayPrice.toLocaleString("he-IL")} ₪</strong>
-          </p>
+        <div data-testid="personal-matchmaking-total" aria-live="polite" aria-atomic="true" className="mb-4 rounded-xl border border-[#ded5eb] bg-[#f3eef8] p-4 text-[#191265]">
+          <p className="text-sm font-bold">סיכום המחיר והמסלול</p>
+          {matchmakingQuoteLoading ? <p className="mt-2 text-sm">בודקים את המחיר וההטבות מול המערכת...</p> :
+            currentMatchmakingQuote?.requiresIdentityVerification ? <div className="mt-2 text-sm leading-7">
+              <p>נדרש אימות חברות דרך הקישור האישי כדי לאשר את קוד המאגר ואת הטבות Plus. לא נפתח תשלום במחיר אחר במקום ההטבה שהתבקשה.</p>
+              <a href="/my-profile" className="mt-2 inline-block font-bold underline underline-offset-2">כניסה לאזור האישי ולקישור שלך</a>
+              <button type="button" disabled={customerInputFrozen} className="mt-2 block text-sm font-bold underline underline-offset-2"
+                onClick={() => { invalidateMatchmakingQuote(); setCouponCode(""); }}>הסרת קוד המאגר ובדיקת מחיר ללא קיזוז</button>
+            </div> : currentMatchmakingQuote ? <>
+              <dl className="mt-3 space-y-2 text-sm">
+                <div className="flex items-start justify-between gap-3"><dt>מחיר המסלול</dt><dd className="whitespace-nowrap">{formatPersonalMatchmakingMoney(currentMatchmakingQuote.baseAgorot)}</dd></div>
+                <div className="flex items-start justify-between gap-3"><dt>קיזוז רכישת מאגר קודמת</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.databaseCreditAgorot > 0 ? "−" : ""}{formatPersonalMatchmakingMoney(currentMatchmakingQuote.databaseCreditAgorot)}</dd></div>
+                <div className="flex items-start justify-between gap-3"><dt>{currentMatchmakingQuote.launchDiscountAgorot > 0 ? "10% הנחת השקה על היתרה" : "הנחת השקה"}</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.launchDiscountAgorot > 0 ? "−" : ""}{formatPersonalMatchmakingMoney(currentMatchmakingQuote.launchDiscountAgorot)}</dd></div>
+                <div className="flex items-start justify-between gap-3 border-t border-[#ded5eb] pt-3 font-bold"><dt>סה״כ לתשלום חד־פעמי</dt><dd className="whitespace-nowrap text-xl">{formatPersonalMatchmakingMoney(currentMatchmakingQuote.amountAgorot)}</dd></div>
+              </dl>
+              <p className="mt-3 text-sm font-bold">המסלול שאושר: לפחות {currentMatchmakingQuote.proposalTarget} הצעות אישיות ופגישה של 60 דקות עם הילית.</p>
+              {currentMatchmakingQuote.priorityMeeting && <p className="mt-2 text-xs leading-6">{PERSONAL_MATCHMAKING_PRIORITY_TEXT}</p>}
+              <p className="mt-2 text-xs leading-6">3 חודשים ממועד הפגישה בפועל. ממשיכים עד השלמת כל {currentMatchmakingQuote.proposalTarget} ההצעות ללא תוספת תשלום. אין התחייבות לדייט או לזוגיות.</p>
+              {currentMatchmakingQuote.databaseCreditAgorot > 0 && <p className="mt-1 text-xs leading-6">קיזוז רכישת המאגר אינו החזר כספי.</p>}
+              {currentMatchmakingQuote.launchActive && <p className="mt-1 text-xs leading-6">הטבות ההשקה בתוקף עד סוף יום שישי, 11.12.2026, לפי שעון ישראל. הזכאות נבדקת שוב לפני פתיחת התשלום.</p>}
+            </> : <p className="mt-2 text-sm leading-7">המחיר וההטבות יוצגו לאחר בדיקה בשרת. יש להזין אימייל ולבדוק את הסיכום לפני התשלום.</p>}
+          {matchmakingQuoteError && <p role="alert" className="mt-2 text-sm leading-6 text-red-700">{matchmakingQuoteError}</p>}
+          {!customerInputFrozen && !matchmakingQuoteLoading && <button type="button" onClick={() => { void requestMatchmakingQuote(); }} className="mt-3 min-h-10 text-sm font-bold underline underline-offset-2">{currentMatchmakingQuote ? "בדיקה מחדש של המחיר וההטבות" : "בדיקת מחיר והטבות"}</button>}
+          {quoteInput.launchRequested && matchmakingQuoteError && !customerInputFrozen && !matchmakingQuoteLoading && <button type="button" className="mt-2 block min-h-10 text-xs font-bold underline underline-offset-2" onClick={() => {
+            invalidateMatchmakingQuote();
+            setMatchmakingLaunchDeclined(true);
+            if (["CLICK10", "DATABASE10"].includes(couponCode.trim().toUpperCase())) setCouponCode("");
+          }}>בחירה בהסרת קוד ההשקה ובבדיקת מחיר ללא הטבת ההשקה</button>}
         </div>
       )}
 
       <button
         onClick={handlePay}
         disabled={
-          walletLoading || walletOpen || paymentCompleted || paymentStatusAmbiguous || !ageConfirmed || (!!termsPath && !termsAccepted)
+          walletLoading || walletOpen || paymentCompleted || paymentStatusAmbiguous || !ageConfirmed || (!!termsPath && !termsAccepted) ||
+          (product === "personal_matchmaking" && !checkoutAttemptRef.current?.authCode && (matchmakingQuoteLoading || !currentMatchmakingQuote || currentMatchmakingQuote.requiresIdentityVerification))
         }
         className={`w-full flex items-center justify-center gap-2 bg-[#ffe27c] text-[#191265] font-bold text-lg py-4 rounded-2xl hover:bg-[#ffd84a] transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] shadow-lg disabled:opacity-60 disabled:cursor-not-allowed disabled:scale-100 ${buttonClassName}`}
       >
         {paymentCompleted ? (
-          <span>התשלום הושלם</span>
+          <span>{product === "personal_matchmaking" ? "בקשת התשלום הסתיימה. האישור נבדק מול השרת" : "התשלום הושלם"}</span>
         ) : walletLoading ? (
           <>
             <Loader2 className="w-5 h-5 animate-spin" />
@@ -1773,7 +1955,7 @@ export default function GrowWallet({
         {product === "live_october" ? (
           <span>✓ קישור כניסה יישלח לקראת האירוע</span>
         ) : product === "personal_matchmaking" ? (
-          <span>תיאום בתוך יום עסקים</span>
+          <span>יצירת קשר לתיאום בתוך יום עסקים</span>
         ) : (
           product !== "match_boost" && <span>✓ תוכן מעשי וישים</span>
         )}

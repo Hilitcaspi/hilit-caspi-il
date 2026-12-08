@@ -276,6 +276,7 @@ export function createCheckoutReservationFingerprint(input: {
   couponCode?: string;
   personalToken?: string;
   identity?: string;
+  personalQuoteBinding?: string;
 }): string {
   const email = normalizeEmail(input.email);
   const product = normalizeProduct(input.product);
@@ -288,7 +289,7 @@ export function createCheckoutReservationFingerprint(input: {
     (input.personalToken || "").trim(),
     (input.identity || "").trim(),
   ].join("\u0000");
-  return hmac(value);
+  return hmac(product === "personal_matchmaking" ? `${value}\u0000${input.personalQuoteBinding || "personal-base-v1"}` : value);
 }
 
 function resultProviderProcessToken(resultJson: string | null): string | undefined {
@@ -400,12 +401,12 @@ export async function withCheckoutReservation<Result>(
     const ageMs = Math.max(0, now - Number(existing.updatedAt || existing.createdAt || 0));
     // Production only (owner-approved 7.11.2026): an abandoned creating/uncertain
     // request no longer blocks the buyer forever. Paid evidence below still wins.
-    const staleRecoverable = production
+    const staleRecoverable = production && product !== "personal_matchmaking"
       && (existing.state === "creating" || existing.state === "uncertain")
       && ageMs >= STALE_TAKEOVER_MS;
     if (existing.state === "creating" && !staleRecoverable) throw new CheckoutReservationConflictError("creating", CREATING_MESSAGE);
     if (existing.state === "uncertain" && !staleRecoverable) {
-      if (production) throw new CheckoutReservationConflictError("creating", CREATING_MESSAGE);
+      if (production && product !== "personal_matchmaking") throw new CheckoutReservationConflictError("creating", CREATING_MESSAGE);
       throw new CheckoutReservationConflictError("uncertain", UNCERTAIN_MESSAGE);
     }
     // A redeemed paid credit can move its request to another match, leaving the
@@ -490,7 +491,7 @@ export async function withCheckoutReservation<Result>(
       } else if (!mayRotatePaidReservation) {
         // A production authorization is replayed only while it is still fresh;
         // an older open process may already be expired at the provider.
-        const replayable = existing.state === "open" && (!production || ageMs < OPEN_REPLAY_MAX_AGE_MS);
+        const replayable = existing.state === "open" && (product === "personal_matchmaking" || !production || ageMs < OPEN_REPLAY_MAX_AGE_MS);
         // An open reservation can be replayed only by the same secure binding and
         // only after paid evidence has been rechecked.
         if (replayable && existing.bindingHmac === bindingHmac && existing.attemptId === attemptId) return parseResult<Result>(existing);
@@ -506,7 +507,7 @@ export async function withCheckoutReservation<Result>(
           && Boolean(input.verifiedOpenResume)) {
           return parseResult<Result>(existing);
         }
-        if (!production || existing.state !== "open") throw new CheckoutReservationConflictError("open", OPEN_MESSAGE);
+        if (product === "personal_matchmaking" || !production || existing.state !== "open") throw new CheckoutReservationConflictError("open", OPEN_MESSAGE);
         // Production returning buyer (other device/tab/email link, or an expired
         // process): after the paid-evidence recheck above, open a fresh process.
         // A very recent open process is protected against double clicks.

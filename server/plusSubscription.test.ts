@@ -47,6 +47,24 @@ describe("Database Plus billing cycle", () => {
     expect(progress.remaining).toBe(1);
   });
 
+  it.each([true, 1, "1", "true", " TRUE "])("excludes an assigned recipient only with flag %s", flag => {
+    const start = Date.UTC(2026, 11, 8);
+    const end = Date.UTC(2027, 0, 8);
+    const match = { id: 1, singleAId: 7, singleBId: 8, ownerApprovedAt: start + 1, proposedAt: start + 1000, personalAssignedA: flag, personalAssignedB: 0 };
+    const member = { singleId: 7, billingCycleStartedAt: start, billingCycleEndsAt: end };
+    expect(calculatePlusCycleProgress(member, [match], start + 2000).delivered).toBe(0);
+    expect(calculatePlusCycleProgress({ ...member, singleId: 8 }, [match], start + 2000).delivered).toBe(1);
+    expect(calculatePlusCycleProgress({ ...member, singleId: 8 }, [{ ...match, personalAssignedA: 0, personalAssignedB: flag }], start + 2000).delivered).toBe(0);
+  });
+
+  it.each([false, 0, "0", "false", " FALSE ", "", null, undefined])("does not misread unassigned flag %s as a personal delivery", flag => {
+    const start = Date.UTC(2026, 11, 8);
+    const end = Date.UTC(2027, 0, 8);
+    expect(calculatePlusCycleProgress({ singleId: 7, billingCycleStartedAt: start, billingCycleEndsAt: end }, [
+      { id: 1, singleAId: 7, singleBId: 8, ownerApprovedAt: start + 1, proposedAt: start + 1000, personalAssignedA: flag },
+    ], start + 2000).delivered).toBe(1);
+  });
+
   it("turns red and creates a team task in the final seven days when the target is not met", () => {
     const start = Date.UTC(2026, 7, 1);
     const end = Date.UTC(2026, 8, 1);

@@ -1,0 +1,135 @@
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { TRPCError } from "@trpc/server";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { completedPayments, personalMatchmakingOrders, plusPilotMembers, singles } from "../drizzle/schema";
+import { getDb } from "./db";
+import { hasActivePlusCouponEntitlement } from "./couponPolicy";
+import { calculatePersonalMatchmakingPrice, isPersonalMatchmakingLaunchActive, PERSONAL_MATCHMAKING_LAUNCH, type PersonalMatchmakingPrice, type PersonalMatchmakingQuote } from "../shared/personalMatchmakingLaunch";
+
+export const PERSONAL_CODES = ["CLICK10", "DATABASE299", "DATABASE10"] as const;
+export type PersonalQuoteInput = { email: string; personalToken?: string; couponCode?: string; launchRequested: boolean };
+export interface PersonalQuoteClaims extends PersonalMatchmakingPrice {
+  version: string;
+  id: string;
+  emailHmac: string;
+  identityHmac: string;
+  verifiedSingleId: number | null;
+  issuedAt: number;
+  expiresAt: number;
+  couponCode: string;
+}
+function secret() {
+  const value = process.env.JWT_SECRET;
+  if (!value || value.length < 16) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "לא ניתן לאמת כרגע את הצעת המחיר" });
+  return value;
+}
+export function personalIdentityHmac(email: string, token = "") {
+  return createHmac("sha256", secret()).update(`click-personal-identity-v1\0${email.trim().toLowerCase()}\0${token}`).digest("hex");
+}
+function quoteKey() { return createHash("sha256").update(`click-personal-quote-v1:${secret()}`).digest(); }
+export function signPersonalQuote(claims: PersonalQuoteClaims): string {
+  const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", quoteKey(), iv);
+  const bytes = Buffer.concat([cipher.update(JSON.stringify(claims), "utf8"), cipher.final()]);
+  return ["cp1", iv.toString("base64url"), cipher.getAuthTag().toString("base64url"), bytes.toString("base64url")].join(".");
+}
+export function verifyPersonalQuote(token: string, email: string, personalToken?: string, couponCode?: string): PersonalQuoteClaims {
+  try {
+    const [prefix, iv, tag, bytes, extra] = token.split(".");
+    if (prefix !== "cp1" || extra || !iv || !tag || !bytes) throw new Error();
+    const decipher = createDecipheriv("aes-256-gcm", quoteKey(), Buffer.from(iv, "base64url"));
+    decipher.setAuthTag(Buffer.from(tag, "base64url"));
+    const claims: PersonalQuoteClaims = JSON.parse(Buffer.concat([decipher.update(Buffer.from(bytes, "base64url")), decipher.final()]).toString("utf8"));
+    if (claims.version !== PERSONAL_MATCHMAKING_LAUNCH.policyVersion || !claims.id ||
+      claims.emailHmac !== personalIdentityHmac(email) || claims.identityHmac !== personalIdentityHmac(email, personalToken) ||
+      !Number.isSafeInteger(claims.amountAgorot) || claims.amountAgorot <= 0 || !Number.isSafeInteger(claims.expiresAt) ||
+      (couponCode !== undefined && couponCode.trim().toUpperCase() !== claims.couponCode)) throw new Error();
+    // Expiry is checked only in the reservation-winning callback. A retry must
+    // retain and replay the original open process without repricing after expiry.
+    return claims;
+  } catch {
+    throw new TRPCError({ code: "FORBIDDEN", message: "הצעת המחיר אינה תואמת לפרטי הרכישה. יש לאמת שוב את הפרטים" });
+  }
+}
+
+/** Token ownership is byte-exact; an inactive historical profile is allowed for credit.
+ * isPaid alone is insufficient because free-access profiles also carry that flag. */
+export async function verifiedPersonalMember(email: string, token?: string, now = Date.now()) {
+  if (!token) return null;
+  const db = await getDb();
+  if (!db) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "לא ניתן לאמת כרגע את חברות המאגר" });
+  const normalizedEmail = email.trim().toLowerCase();
+  const [profile] = await db.select().from(singles).where(and(
+    sql`LOWER(TRIM(${singles.email})) = ${normalizedEmail}`, sql`BINARY ${singles.questionnaireToken} = BINARY ${token}`,
+  )).limit(1);
+  if (!profile || profile.questionnaireToken !== token || profile.email?.trim().toLowerCase() !== normalizedEmail ||
+    !profile.isPaid || profile.isSeed || (profile.market != null && profile.market !== "il")) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "יש לפתוח את הקישור האישי של חברות המאגר כדי לאמת זכאות" });
+  }
+  const [purchase] = await db.select({ id: completedPayments.id }).from(completedPayments).where(and(
+    sql`LOWER(TRIM(${completedPayments.email})) = ${normalizedEmail}`,
+    inArray(completedPayments.product, ["database", "bundle", "bundle_tubav", "bundle_new_year", "bundle_november"]),
+    eq(completedPayments.amountSource, "grow"), sql`${completedPayments.amountAgorot} > 100`,
+    sql`(${completedPayments.couponCode} IS NULL OR UPPER(TRIM(${completedPayments.couponCode})) <> 'TEST1')`,
+  )).limit(1);
+  // Legacy numeric Grow paymentRef is trusted historical paid evidence. Free
+  // access tokens and Plus intents cannot satisfy this fallback.
+  const paidDatabase = Boolean(purchase || /^\d{3,30}$/.test(profile.paymentRef || ""));
+  const [plus] = paidDatabase ? await db.select().from(plusPilotMembers).where(eq(plusPilotMembers.singleId, profile.id)).limit(1) : [];
+  const paidPlus = Boolean(plus?.lastPaymentAt && /^\d{3,30}$/.test(plus.lastPaymentTransactionId || "") && hasActivePlusCouponEntitlement(plus, now));
+  return { singleId: profile.id, paidDatabase, paidPlus };
+}
+
+export async function quotePersonalMatchmaking(input: PersonalQuoteInput, now = Date.now()): Promise<PersonalMatchmakingQuote> {
+  const code = input.couponCode?.trim().toUpperCase() || "";
+  if (code && !(PERSONAL_CODES as readonly string[]).includes(code)) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "בקליק אישי ניתן להשתמש רק ב־CLICK10, DATABASE299 או DATABASE10. אין שילוב עם קופון אחר" });
+  }
+  const launchRequested = input.launchRequested || code === "CLICK10" || code === "DATABASE10";
+  if (launchRequested && !isPersonalMatchmakingLaunchActive(now)) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "הטבת ההשקה הסתיימה. יש לבחור במפורש הצעת מחיר ללא ההטבה" });
+  }
+  const databaseCreditRequested = code === "DATABASE299" || code === "DATABASE10";
+  const member = await verifiedPersonalMember(input.email, input.personalToken, now);
+  if (databaseCreditRequested && member && !member.paidDatabase) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "זיכוי המאגר מיועד למי שכבר רכשו חברות בתשלום במאגר" });
+  }
+  const price = calculatePersonalMatchmakingPrice({ launchRequested, databaseCreditRequested, verifiedPaidDatabase: !!member?.paidDatabase, verifiedPaidPlus: !!member?.paidPlus, now });
+  const requiresIdentityVerification = databaseCreditRequested && !member;
+  const expiresAt = Math.min(now + PERSONAL_MATCHMAKING_LAUNCH.quoteTtlMs,
+    price.launchActive || price.priorityMeeting ? PERSONAL_MATCHMAKING_LAUNCH.endsAt : Number.MAX_SAFE_INTEGER);
+  const claims: PersonalQuoteClaims = { ...price, version: PERSONAL_MATCHMAKING_LAUNCH.policyVersion, id: randomUUID(),
+    emailHmac: personalIdentityHmac(input.email), identityHmac: personalIdentityHmac(input.email, input.personalToken),
+    verifiedSingleId: member?.singleId ?? null, issuedAt: now, expiresAt, couponCode: code };
+  return { ...price, expiresAt, requiresIdentityVerification, quoteToken: requiresIdentityVerification ? "" : signPersonalQuote(claims) };
+}
+
+export async function preparePersonalMatchmakingOrder(claims: PersonalQuoteClaims, input: { email: string; fullName: string; phone?: string; personalToken?: string; trackingToken: string }, now = Date.now()): Promise<string> {
+  if (claims.expiresAt <= now || claims.issuedAt > now || ((claims.launchActive || claims.priorityMeeting) && !isPersonalMatchmakingLaunchActive(now))) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "תוקף הצעת המחיר הסתיים. יש לבקש הצעה חדשה לפני פתיחת תשלום" });
+  }
+  const member = claims.verifiedSingleId ? await verifiedPersonalMember(input.email, input.personalToken, now) : null;
+  if (claims.verifiedSingleId && (member?.singleId !== claims.verifiedSingleId ||
+    (claims.databaseCreditAgorot > 0 && !member.paidDatabase) || (claims.priorityMeeting && !member.paidPlus))) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "הזכאות השתנתה. יש לאמת הצעת מחיר חדשה" });
+  }
+  const db = await getDb();
+  if (!db) throw new Error("personal_order_database_unavailable");
+  if (!/^[a-f0-9]{64}$/.test(input.trackingToken)) throw new Error("personal_order_tracking_proof_invalid");
+  const id = randomUUID();
+  await db.insert(personalMatchmakingOrders).values({
+    id, email: input.email.trim().toLowerCase(), fullName: input.fullName.trim().slice(0, 200), phone: input.phone || "",
+    policyVersion: claims.version, identityHmac: claims.identityHmac, verifiedSingleId: claims.verifiedSingleId,
+    trackingTokenHash: createHash("sha256").update(input.trackingToken).digest("hex"),
+    amountAgorot: claims.amountAgorot, baseAgorot: claims.baseAgorot, databaseCreditAgorot: claims.databaseCreditAgorot,
+    launchDiscountAgorot: claims.launchDiscountAgorot, proposalTarget: claims.proposalTarget,
+    priorityMeeting: claims.priorityMeeting, launchActive: claims.launchActive, createdAt: now,
+  });
+  return id;
+}
+export async function bindPersonalMatchmakingProcess(orderId: string, processToken?: string) {
+  if (!processToken || processToken.length > 255) throw new Error("personal_order_missing_process");
+  const db = await getDb(); if (!db) throw new Error("personal_order_database_unavailable");
+  await db.update(personalMatchmakingOrders).set({ processToken }).where(and(eq(personalMatchmakingOrders.id, orderId), sql`${personalMatchmakingOrders.processToken} IS NULL`));
+  const [bound] = await db.select().from(personalMatchmakingOrders).where(eq(personalMatchmakingOrders.id, orderId)).limit(1);
+  if (!bound || bound.processToken !== processToken) throw new Error("personal_order_process_binding_failed");
+}

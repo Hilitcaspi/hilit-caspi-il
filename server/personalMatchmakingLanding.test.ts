@@ -44,7 +44,9 @@ describe("personal matchmaking conversion and service contract", () => {
     const answer = PERSONAL_MATCHMAKING_FAQ.find(i => i.question.includes("כבר שילמתי"))?.answer;
     expect(answer).toContain("2,251 ₪"); expect(answer).toContain("למי שכבר רכשו");
     expect(page).toContain('goToCheckout("member_offer", true)');
-    expect(page).toContain("prefillCoupon={couponRequested ? PERSONAL_MATCHMAKING_OFFER.coupon : undefined}");
+    expect(page).toContain('setRequestedCoupon(memberLaunch ? "DATABASE10" : PERSONAL_MATCHMAKING_OFFER.coupon)');
+    expect(page).toContain("prefillCoupon={requestedCoupon}");
+    expect(page).toContain("personalToken={entry.token || undefined}");
   });
   it("starts after the meeting and continues until five distinct proposals", () => {
     expect(terms).toContain("3 חודשים ממועד הפגישה");

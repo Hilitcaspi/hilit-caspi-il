@@ -113,6 +113,7 @@ import { requestRegistrationResumeLink } from "./registrationResumeLink";
 import { isSafeBlogCoverImage, sanitizeBlogContent } from "./blogContent";
 import { mergePersonalMatchmakingArticles, personalMatchmakingArticle } from "../shared/personalMatchmakingArticles";
 import { hanukkah80Price, isHanukkah80Code, isHanukkah80Product } from "../shared/hanukkah80Offer";
+import { personalMatchmakingRouter } from "./personalMatchmakingRouter";
 
 // ─── Payment log ring buffer (in-memory, last 200 entries) ─────────────────────
 const PAYMENT_LOG_BUFFER: string[] = [];
@@ -693,6 +694,7 @@ export async function generateMatchesForSingle(singleId: number, gender: "female
 
 // ─── App Router ───────────────────────────────────────────────────────────────
 export const appRouter = router({
+  personalMatchmaking: personalMatchmakingRouter,
   system: systemRouter,
   serviceHealth: router({
     check: publicProcedure.query(() => getServiceHealth()),
@@ -8185,6 +8187,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         registrationResumeToken: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
         // Client passes coupon code; server validates and computes final price
         couponCode: z.string().max(50).optional(),
+        // Dedicated personal price/benefit proof; opaque authenticated server quote.
+        quoteToken: z.string().min(20).max(4096).optional(),
         // UTM tracking
         firstTouch: acquisitionInputSchema.optional(),
         utmSource: z.string().max(100).optional(),
@@ -8233,6 +8237,19 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         }
         const normalizedCheckoutEmail = input.email.trim().toLowerCase();
         const reservedCode = input.couponCode?.trim().toUpperCase();
+        const { PERSONAL_CODES, quotePersonalMatchmaking, verifyPersonalQuote, preparePersonalMatchmakingOrder, bindPersonalMatchmakingProcess } = await import("./personalMatchmakingQuote");
+        if (input.product !== "personal_matchmaking" && ((PERSONAL_CODES as readonly string[]).includes(reservedCode || "") && reservedCode !== "DATABASE299")) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "קוד ההשקה תקף לקליק אישי בלבד" });
+        }
+        if (input.product !== "personal_matchmaking" && input.quoteToken) throw new TRPCError({ code: "BAD_REQUEST", message: "הצעת המחיר תקפה לקליק אישי בלבד" });
+        let personalQuote: ReturnType<typeof verifyPersonalQuote> | null = null;
+        if (input.product === "personal_matchmaking" && reservedCode !== "TEST1") {
+          // Preserve anonymous legacy base checkout while requiring proof for every
+          // discount. New campaign UI supplies the opaque token from quote.
+          if (!input.quoteToken && reservedCode) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "יש לאמת הצעת מחיר לקליק אישי לפני פתיחת התשלום" });
+          const quoteToken = input.quoteToken || (await quotePersonalMatchmaking({ email: normalizedCheckoutEmail, personalToken: input.personalToken, launchRequested: false })).quoteToken;
+          personalQuote = verifyPersonalQuote(quoteToken, normalizedCheckoutEmail, input.personalToken, input.couponCode);
+        }
         if (reservedCode === NOVEMBER_COUPON_CODE) {
           if (!isNovemberCouponAllowed(input.product)) throw new TRPCError({ code: "BAD_REQUEST", message: NOVEMBER_COUPON_ERROR });
           const { discountCodes } = await import("../drizzle/schema");
@@ -8342,10 +8359,15 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
             email: normalizedCheckoutEmail, product: input.product, phone: input.phone,
             couponCode: reservedCode, personalToken: input.personalToken,
             identity: input.fullName.trim(),
+            personalQuoteBinding: personalQuote ? JSON.stringify([personalQuote.amountAgorot, personalQuote.databaseCreditAgorot, personalQuote.launchDiscountAgorot, personalQuote.proposalTarget, personalQuote.priorityMeeting, personalQuote.launchActive, personalQuote.verifiedSingleId, personalQuote.identityHmac, personalQuote.couponCode]) : undefined,
           }),
         }, async () => {
         const paymentTracking = createPurchaseTrackingIdentity();
         let paymentTrackingSaved = false;
+        const preparedPersonalOrderId = personalQuote ? await preparePersonalMatchmakingOrder(personalQuote, {
+          email: normalizedCheckoutEmail, fullName: input.fullName, phone: input.phone, personalToken: input.personalToken,
+          trackingToken: paymentTracking.trackingToken,
+        }) : null;
 
         let preparedBoostRequestId: number | null = null;
         let preparedBoostCheckoutReference: string | null = null;
@@ -8543,7 +8565,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         // derive 269.10 through generic whole-shekel coupon rounding.
         if (validatedRecoveryCode) finalSum = recoveryFixedPrice;
         if (choose50FixedPrice !== undefined) finalSum = choose50FixedPrice;
-        if (input.couponCode && db && choose50FixedPrice === undefined && !validatedRecoveryCode && input.product !== "plus" && input.product !== "match_boost" && reservedCode !== "LIVE" && reservedCode !== "LIVE48" && reservedCode !== "LIVEPLUS" && reservedCode !== "FRIENDS" && reservedCode !== "TEST1") {
+        if (personalQuote) finalSum = personalQuote.amountAgorot / 100;
+        if (input.couponCode && db && !personalQuote && choose50FixedPrice === undefined && !validatedRecoveryCode && input.product !== "plus" && input.product !== "match_boost" && reservedCode !== "LIVE" && reservedCode !== "LIVE48" && reservedCode !== "LIVEPLUS" && reservedCode !== "FRIENDS" && reservedCode !== "TEST1") {
           const { discountCodes } = await import("../drizzle/schema");
           const [code] = await db.select().from(discountCodes)
             .where(eq(discountCodes.code, reservedCode!))
@@ -8735,6 +8758,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
             recoveryWebhookReference: preparedRecoveryCheckoutReference || undefined,
           });
           providerCreateAccepted = true;
+          if (preparedPersonalOrderId) await bindPersonalMatchmakingProcess(preparedPersonalOrderId, result.processToken);
           if (preparedRecoveryCheckoutReference && recoveryProduct) {
             // A successful create-process response can represent a provider
             // process even if its token is unexpectedly absent. Preserve the

@@ -111,7 +111,8 @@ describe("public personal matchmaking SEO", () => {
       "utf8"
     );
     expect(source).toContain("PERSONAL_MATCHMAKING_FAQ.map");
-    expect(source).toContain("PERSONAL_MATCHMAKING_OFFER.price");
+    expect(source).toContain('product="personal_matchmaking"');
+    expect(source).toContain("personalMatchmakingLaunchRequested={entry.launchRequested}");
     expect(source).toContain("אהבה שמתאימה לך.");
     expect(source).toContain("שידוך שמתחיל איתי.");
   });

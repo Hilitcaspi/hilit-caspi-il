@@ -10,6 +10,7 @@ import ProfileEditForm from "@/components/ProfileEditForm";
 import DatabaseExpectations from "@/components/DatabaseExpectations";
 import LiveVoucherCard from "@/components/LiveVoucherCard";
 import { PlusCycleProgressCard } from "@/components/PlusCycleProgressCard";
+import PersonalMatchmakingMemberOffer from "@/components/PersonalMatchmakingMemberOffer";
 import EssentialEmailOptIn from "@/components/EssentialEmailOptIn";
 import GrowWallet from "@/components/GrowWallet";
 import AnonymousBoostSilhouette from "@/components/AnonymousBoostSilhouette";
@@ -1314,6 +1315,7 @@ export default function UserDashboard() {
               className="space-y-4">
               <DatabaseExpectations compact showStats={false} />
               <PlusPilotCard email={email} token={token} />
+              <PersonalMatchmakingMemberOffer email={profile.email || email} token={token} />
               <LiveVoucherCard email={email} token={token} />
               <MissingFieldsBanner profile={profile} onEditClick={() => setOpenProfileEditor(true)} />
               <ProfileSection profile={profile} />

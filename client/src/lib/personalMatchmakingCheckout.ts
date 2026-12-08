@@ -70,3 +70,108 @@ export function personalMatchmakingReceiptStatus(result: unknown): PersonalMatch
     receipt.confirmedAt > 0 && receipt.confirmedAt <= Date.now()) return "confirmed";
   return "needs_help";
 }
+
+export const PERSONAL_MATCHMAKING_PRIORITY_TEXT = "קדימות בקבלת תאריך לפגישה עם הילית, בהתאם לזמינות. מספר שעות הפגישה מוגבל.";
+export const PERSONAL_MATCHMAKING_LAUNCH_CODE = "CLICK10";
+
+export type PersonalMatchmakingQuoteInput = {
+  email: string;
+  personalToken?: string;
+  couponCode?: string;
+  launchRequested: boolean;
+};
+export type PersonalMatchmakingQuote = {
+  amountAgorot: number;
+  baseAgorot: number;
+  databaseCreditAgorot: number;
+  launchDiscountAgorot: number;
+  proposalTarget: 5 | 6;
+  priorityMeeting: boolean;
+  launchActive: boolean;
+  quoteToken: string;
+  expiresAt: number;
+  requiresIdentityVerification?: boolean;
+};
+
+/** Campaign parameters express intent only. They never establish membership. */
+export function personalMatchmakingLaunchFromSearch(search: string): boolean {
+  return new URLSearchParams(search).get("offer")?.trim().toUpperCase() === PERSONAL_MATCHMAKING_LAUNCH_CODE;
+}
+
+export function personalMatchmakingQuoteInput(input: {
+  email: string;
+  personalToken?: string;
+  couponCode?: string;
+  launchRequested: boolean;
+}): PersonalMatchmakingQuoteInput {
+  const couponCode = input.couponCode?.trim().toUpperCase() || undefined;
+  // A different manual coupon must not silently stack with the campaign.
+  const allowsCampaign = !couponCode || couponCode === "DATABASE299" || couponCode === "DATABASE10" || couponCode === PERSONAL_MATCHMAKING_LAUNCH_CODE;
+  return {
+    email: input.email.trim().toLowerCase(),
+    personalToken: input.personalToken || undefined,
+    couponCode,
+    launchRequested: couponCode === PERSONAL_MATCHMAKING_LAUNCH_CODE || couponCode === "DATABASE10" || (input.launchRequested && allowsCampaign),
+  };
+}
+
+/** In-memory only: the identity proof must never be persisted or logged. */
+export function personalMatchmakingQuoteKey(input: PersonalMatchmakingQuoteInput): string {
+  return JSON.stringify([input.email, input.personalToken || "", input.couponCode || "", input.launchRequested]);
+}
+
+export function readPersonalMatchmakingQuote(value: unknown, now = Date.now()): PersonalMatchmakingQuote | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const quote = value as PersonalMatchmakingQuote;
+  const amounts = [quote.amountAgorot, quote.baseAgorot, quote.databaseCreditAgorot, quote.launchDiscountAgorot];
+  if (!amounts.every(amount => Number.isSafeInteger(amount) && amount >= 0) || quote.amountAgorot < 1 || quote.baseAgorot < 1 ||
+      quote.amountAgorot > quote.baseAgorot || quote.databaseCreditAgorot + quote.launchDiscountAgorot > quote.baseAgorot ||
+      (quote.proposalTarget !== 5 && quote.proposalTarget !== 6) || typeof quote.priorityMeeting !== "boolean" ||
+      typeof quote.launchActive !== "boolean" || typeof quote.quoteToken !== "string" ||
+      (!quote.quoteToken.trim() && quote.requiresIdentityVerification !== true) ||
+      !Number.isSafeInteger(quote.expiresAt) || quote.expiresAt <= now ||
+      (quote.requiresIdentityVerification !== undefined && typeof quote.requiresIdentityVerification !== "boolean")) return undefined;
+  // Never invent an amount, round to whole shekels, or derive entitlements here.
+  return quote;
+}
+
+export function formatPersonalMatchmakingMoney(amountAgorot: number): string {
+  return new Intl.NumberFormat("he-IL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amountAgorot / 100) + " ₪";
+}
+
+export type PersonalMatchmakingReceiptBenefits = {
+  proposalTarget: 5 | 6;
+  priorityMeeting: boolean;
+};
+
+/** Read entitlement snapshots only from the same strictly confirmed server receipt. */
+export function personalMatchmakingReceiptBenefits(result: unknown): PersonalMatchmakingReceiptBenefits | undefined {
+  if (personalMatchmakingReceiptStatus(result) !== "confirmed") return undefined;
+  // Dedicated receiptStatus internally repeats the original checkout proof.
+  // Pending/review purchases do not confer entitlement claims in the browser.
+  const data = result as Partial<PersonalMatchmakingReceiptBenefits> & { serviceStatus?: unknown };
+  if (!["pending_profile", "awaiting_meeting", "active", "continuing", "completed"].includes(String(data.serviceStatus))) return undefined;
+  if ((data.proposalTarget !== 5 && data.proposalTarget !== 6) || typeof data.priorityMeeting !== "boolean") return undefined;
+  return { proposalTarget: data.proposalTarget, priorityMeeting: data.priorityMeeting };
+}
+
+export type PersonalMatchmakingReceiptLinks = { registrationUrl?: string; personalAreaUrl?: string };
+
+/** Links are server-provided receipt metadata, not reconstructed from typed email. */
+export function personalMatchmakingReceiptLinks(result: unknown, origin: string): PersonalMatchmakingReceiptLinks | undefined {
+  if (!personalMatchmakingReceiptBenefits(result)) return undefined;
+  const receipt = result as Record<string, unknown>;
+  const safePath = (value: unknown, paths: string[]): string | undefined => {
+    if (typeof value !== "string" || !value || value.length > 4096) return undefined;
+    try {
+      const url = new URL(value, origin);
+      if (![origin, "https://hilitcaspi.com"].includes(url.origin) || !paths.includes(url.pathname) || url.username || url.password) return undefined;
+      return url.origin === origin ? url.pathname + url.search + url.hash : url.toString();
+    } catch { return undefined; }
+  };
+  return {
+    registrationUrl: safePath(receipt.registrationUrl, ["/join", "/join/questionnaire"]),
+    // The actual backend field can carry either registration or an existing-member URL.
+    personalAreaUrl: safePath(receipt.personalAreaUrl || receipt.registrationUrl, ["/my-profile"]),
+  };
+}

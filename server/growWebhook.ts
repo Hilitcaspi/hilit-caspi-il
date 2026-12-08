@@ -967,17 +967,24 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
   }
   // 4. If still no product, detect by amount.
   if (!product) product = detectProductByAmount(sum);
+  if (liveProcessToken && (product === "personal_matchmaking" || descProduct === "personal_matchmaking")) {
+    const { personalMatchmakingOrders } = await import("../drizzle/schema");
+    const db = await getDb();
+    const [order] = db ? await db.select().from(personalMatchmakingOrders)
+      .where(sql`BINARY ${personalMatchmakingOrders.processToken} = BINARY ${liveProcessToken}`).limit(1) : [];
+    if (order?.processToken === liveProcessToken) product = "personal_matchmaking";
+  }
   // 5. Final override: if processToken matched "database" or "guide" but sum is 349 (bundle price), it's actually bundle_tubav
   // The bundle uses the DATABASE pageCode, but Grow may return a processToken that matches guide hash.
   if ((product === "database" || product === "guide") && sum === 349) {
     console.log(`[GrowWebhook] Overriding product from ${product} to bundle_tubav based on sum=349`);
     product = "bundle_tubav";
   }
-  if (product !== "bundle_new_year" && product !== NOVEMBER_BUNDLE_PRODUCT && (sum === 399 || sum === 449)) {
+  if (product !== "personal_matchmaking" && product !== "bundle_new_year" && product !== NOVEMBER_BUNDLE_PRODUCT && (sum === 399 || sum === 449)) {
     console.log(`[GrowWebhook] Overriding product from ${product || "unknown"} to bundle_new_year based on sum=${sum}`);
     product = "bundle_new_year";
   }
-  if (product !== "match_boost" && sum >= 19 && sum <= 21) {
+  if (product !== "personal_matchmaking" && product !== "match_boost" && sum >= 19 && sum <= 21) {
     console.log(`[GrowWebhook] Overriding product from ${product || "unknown"} to match_boost based on sum=${sum}`);
     product = "match_boost";
   }
@@ -1008,7 +1015,9 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
         // November cannot use the legacy email/product fallback: its 349 ILS
         // price historically identifies Tu B'Av. The callback must resolve to
         // this exact server-created process before the later binding check.
-        const trackingWhere = product === NOVEMBER_BUNDLE_PRODUCT
+        const trackingWhere = product === "personal_matchmaking"
+          ? and(sql`BINARY ${paymentLeads.providerProcessToken} = BINARY ${liveProcessToken}`, eq(paymentLeads.email, email), eq(paymentLeads.product, product))
+          : product === NOVEMBER_BUNDLE_PRODUCT
           ? and(eq(paymentLeads.providerProcessToken, liveProcessToken), eq(paymentLeads.email, email), eq(paymentLeads.product, product))
           : verifiedLiveTier
           ? and(eq(paymentLeads.providerProcessToken, liveProcessToken), eq(paymentLeads.email, email), eq(paymentLeads.product, product))
@@ -1203,6 +1212,15 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
   // durably recorded, no approval, fulfillment, subscription/match mutation,
   // email/SMS, campaign queue, or conversion event may run.
   if (accountingInput.testCheckout) return;
+  if (product === "personal_matchmaking") {
+    if (!["recorded", "duplicate"].includes(accountingResult)) return;
+    // Repair fulfillment on every verified retry BEFORE legacy idempotency.
+    // Dedicated fulfillment rechecks encrypted receipt + ledger + immutable order.
+    // No session confirmation, feedback messaging, or email-product dedupe applies.
+    const { fulfillPersonalMatchmaking } = await import("./personalMatchmakingService");
+    await fulfillPersonalMatchmaking({ transactionId, processToken: liveProcessToken, email,
+      amountAgorot: accountingInput.amountAgorot, fullName: name, phone });
+  }
   if (verifiedRecoveryReference) {
     await redeemPurchaseRecoveryOffer({
       reference: context.recoveryCheckoutReference,
@@ -1248,6 +1266,9 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
     const { approveTransaction } = await import("./growPayment");
     await approveTransaction(transactionId, data, product ?? undefined);
   }
+  // Personal fulfillment ran before shared measurement/acknowledgment so retries
+  // repair it; no legacy session, email or temporal idempotency applies afterward.
+  if (product === "personal_matchmaking") return;
 
   // ── Idempotency guard: skip duplicate webhook deliveries ─────────────────
   // Grow sends the webhook TWICE per purchase:
@@ -1335,7 +1356,6 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
       case "coaching":     await handleCoaching(email, name); break;
       case "coaching_mas": await handleCoachingMas(email, name, accountingInput.amountAgorot / 100); break;
       case "session":  await handleSession(email, name); break;
-      case "personal_matchmaking": await handleSession(email, name); break;
       case "database": {
         if (verifiedLiveTier !== "database_live_test") {
           await handleDatabase(email, name, phone, transactionId, purchaseTracking?.couponCode);

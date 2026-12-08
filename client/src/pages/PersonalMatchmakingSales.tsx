@@ -8,6 +8,8 @@ import PersonalMatchmakingMedia from "@/components/PersonalMatchmakingMedia";
 import { track } from "@/lib/track";
 import { trackLead, trackViewContent } from "@/lib/metaPixel";
 import { PERSONAL_MATCHMAKING_FAQ, PERSONAL_MATCHMAKING_OFFER } from "@shared/personalMatchmakingOffer";
+import { personalMatchmakingLaunchFromSearch, PERSONAL_MATCHMAKING_PRIORITY_TEXT } from "@/lib/personalMatchmakingCheckout";
+import { isPersonalMatchmakingLaunchActive } from "@shared/personalMatchmakingLaunch";
 
 const HERO_IMG = "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-hero_30e4b53c.png";
 const ABOUT_IMG = "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-about_1da3754a.jpg";
@@ -17,8 +19,17 @@ const includes = ["60 דקות איתי, הילית כספי, באופן איש�
 
 export default function PersonalMatchmakingSales() {
   const [showSticky, setShowSticky] = useState(false);
-  const [couponRequested, setCouponRequested] = useState(() => new URLSearchParams(window.location.search).get("coupon")?.toUpperCase() === PERSONAL_MATCHMAKING_OFFER.coupon);
+  const [requestedCoupon, setRequestedCoupon] = useState(() => {
+    const code = new URLSearchParams(window.location.search).get("coupon")?.trim().toUpperCase();
+    return code && ["DATABASE299", "DATABASE10", "CLICK10"].includes(code) ? code : undefined;
+  });
+  const [entry] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const coupon = params.get("coupon")?.trim().toUpperCase();
+    return { email: params.get("email")?.trim() || "", token: params.get("token") || "", launchRequested: personalMatchmakingLaunchFromSearch(window.location.search) || coupon === "CLICK10" || coupon === "DATABASE10" };
+  });
   const [checkoutVisible, setCheckoutVisible] = useState(false);
+  const memberLaunch = entry.launchRequested || isPersonalMatchmakingLaunchActive();
 
   useEffect(() => {
     document.title = "שידוך אישי עם הילית כספי | קליק אישי, בדרך לאהבה";
@@ -40,7 +51,7 @@ export default function PersonalMatchmakingSales() {
     document.getElementById(id)?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
   }
   function goToCheckout(placement: string, withCoupon = false) {
-    if (withCoupon) setCouponRequested(true);
+    if (withCoupon) setRequestedCoupon(memberLaunch ? "DATABASE10" : PERSONAL_MATCHMAKING_OFFER.coupon);
     track({ eventType: "product_click", page: "/personal-matchmaking", utmCampaign: CAMPAIGN, metadata: { placement, action: "checkout_scroll", product: "personal_matchmaking" } });
     scrollTo("personal-matchmaking-checkout");
   }
@@ -96,6 +107,12 @@ export default function PersonalMatchmakingSales() {
           </div>
         </div>
       </section>
+
+      {entry.launchRequested && <aside aria-label="הטבת השקה לקליק אישי" className="mx-auto mt-5 max-w-3xl rounded-2xl border border-[#ded5eb] bg-[#f3eef8] px-5 py-4 text-sm leading-7 text-[#59406f]">
+        <p className="font-bold">לרגל השקת קליק אישי: 10% הנחה עד סוף יום שישי, 11.12.2026, לפי שעון ישראל.</p>
+        <p>ההנחה מתבקשת אוטומטית מהקישור ומאומתת בקופה. לחברי מאגר בתשלום, קוד DATABASE10 נותן קיזוז המאגר ו־10% על היתרה, לאחר אימות דרך הקישור האישי.</p>
+        <p>לחברי Plus פעילים שהזכאות שלהם אומתה: 6 הצעות במקום 5. {PERSONAL_MATCHMAKING_PRIORITY_TEXT} גם הטבות אלה מסתיימות באותו מועד.</p>
+      </aside>}
 
       <section id="process" className="px-5 pb-10 pt-9 md:px-8 md:py-16">
         <div className="mx-auto max-w-3xl">
@@ -154,14 +171,14 @@ export default function PersonalMatchmakingSales() {
           <div className="grid overflow-hidden rounded-[1.5rem] border border-[#191265]/10 bg-white shadow-[0_16px_50px_rgba(25,18,101,.06)] md:grid-cols-2">
             <div className="bg-[#191265] p-6 text-white md:p-8">
               <p className="text-sm font-medium text-[#ffe27c]">קליק אישי עם הילית כספי</p><h3 className="mt-2 text-xl font-bold">פגישה אחת. חיפוש אישי. חיבורים חדשים.</h3>
-              <div className="my-6"><span className="text-4xl font-bold">{PERSONAL_MATCHMAKING_OFFER.price.toLocaleString("he-IL")} ₪</span><p className="mt-2 text-xs text-white/75">תשלום חד־פעמי · ללא תוספת תשלום להשלמת 5 ההצעות</p></div>
+              <div className="my-6"><p className="text-sm font-bold">המחיר וההטבות המאומתים מופיעים בסיכום הקופה</p><p className="mt-2 text-xs text-white/75">תשלום חד־פעמי · המשך חיפוש עד השלמת כל 5 או 6 ההצעות במסלול שאושר, ללא תוספת תשלום</p></div>
               <ul className="space-y-3">{includes.map(item => <li key={item} className="flex items-start gap-2 text-sm leading-6 text-white/90"><Check size={16} className="mt-1 shrink-0 text-[#ffe27c]" aria-hidden="true"/>{item}</li>)}</ul>
-              <div className="mt-6 rounded-xl border border-[#ffe27c]/30 bg-white/5 p-4"><p className="text-sm font-bold text-[#ffe27c]">כבר שילמת על המאגר?</p><p className="mt-2 text-xs leading-6 text-white/85">קוד <b dir="ltr" className="text-white">database299</b> מזכה ב־299 ₪. אחרי החלת הקוד בקופה המחיר הוא <b className="text-white">2,251 ₪</b>.</p><button type="button" onClick={() => goToCheckout("member_offer", true)} className="mt-2 min-h-11 text-xs font-bold text-[#ffe27c] underline underline-offset-4">להחלת הקוד בקופה</button></div>
+              <div className="mt-6 rounded-xl border border-[#ffe27c]/30 bg-white/5 p-4"><p className="text-sm font-bold text-[#ffe27c]">כבר שילמת על המאגר?</p><p className="mt-2 text-xs leading-6 text-white/85">קוד <b dir="ltr" className="text-white">{memberLaunch ? "DATABASE10" : "DATABASE299"}</b> מקזז 299 ₪ לאחר אימות רכישת המאגר דרך הקישור האישי. זהו קיזוז ממחיר המסלול, לא החזר כספי. {memberLaunch ? "עד סוף שישי, 11.12, הקוד נותן גם 10% על היתרה, אחרי הקיזוז." : "קיזוז המאגר תקף למסלול קליק אישי בלבד."}</p><button type="button" onClick={() => goToCheckout("member_offer", true)} className="mt-2 min-h-11 text-xs font-bold text-[#ffe27c] underline underline-offset-4">להחלת הקוד בקופה</button></div>
             </div>
             <div id="personal-matchmaking-checkout" className="p-5 sm:p-6 md:p-8">
               <h3 className="text-xl font-bold">מכאן מתחילים</h3><p className="mt-2 mb-5 text-sm leading-7 text-[#625c6c]">אחרי אישור התשלום ניצור קשר בתוך יום עסקים לתיאום הפגישה האישית שלנו.</p>
-              <GrowWallet product="personal_matchmaking" buttonLabel="להצטרפות לקליק אישי" termsPath="/terms/personal-matchmaking" prefillCoupon={couponRequested ? PERSONAL_MATCHMAKING_OFFER.coupon : undefined} onSuccess={() => { window.location.href = "/thank-you/personal-matchmaking"; }}/>
-              <p className="mt-4 text-xs leading-6 text-[#746d7c]">לפחות 5 הצעות במהלך 3 חודשים מהפגישה. אם לא הושלמו, החיפוש נמשך עד השלמתן. אין התחייבות לדייט או לזוגיות. <Link href="/terms/personal-matchmaking" className="underline underline-offset-2">לתנאי המסלול המלאים</Link></p>
+              <GrowWallet product="personal_matchmaking" buttonLabel="להצטרפות לקליק אישי" termsPath="/terms/personal-matchmaking" prefillEmail={entry.email || undefined} personalToken={entry.token || undefined} personalMatchmakingLaunchRequested={entry.launchRequested} keepDetailsVisible prefillCoupon={requestedCoupon} onSuccess={() => { window.location.href = "/thank-you/personal-matchmaking"; }}/>
+              <p className="mt-4 text-xs leading-6 text-[#746d7c]">הפגישה האישית היא של 60 דקות. 3 החודשים מתחילים ממועד הפגישה בפועל. החיפוש נמשך עד השלמת כל 5 או 6 ההצעות במסלול שאושר, ללא תוספת תשלום. אין התחייבות לדייט או לזוגיות. ללקוחות חדשים, הגישה למאגר כלולה במחיר והשלמת הפרופיל היא שלב נפרד. <Link href="/terms/personal-matchmaking" className="underline underline-offset-2">לתנאי המסלול המלאים</Link></p>
               <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer" onClick={() => recordQuestion("checkout_questions")} className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-full border border-[#191265]/20 px-4 py-3 text-xs font-bold hover:bg-[#fbf8f2]"><MessageCircle size={17} aria-hidden="true"/> יש שאלה לפני הרכישה? נדבר בוואטסאפ</a>
             </div>
           </div>

@@ -60,6 +60,7 @@ const ThankYouSession = lazy(() => import("@/pages/ThankYouSession"));
 const ThankYouPersonalMatchmaking = lazy(() => import("@/pages/ThankYouPersonalMatchmaking"));
 const PersonalMatchmakingSales = lazy(() => import("@/pages/PersonalMatchmakingSales"));
 const TermsPersonalMatchmaking = lazy(() => import("@/pages/TermsPersonalMatchmaking"));
+const PersonalMatchmakingLaunchRedirect = lazy(() => import("@/pages/PersonalMatchmakingLaunchRedirect"));
 const MatchRespond = lazy(() => import("@/pages/MatchRespond"));
 const MatchOutcomeFeedback = lazy(() => import("@/pages/MatchOutcomeFeedback"));
 const TestimonialFeedback = lazy(() => import("@/pages/TestimonialFeedback"));
@@ -138,7 +139,7 @@ function ReferrerDetector() {
   useEffect(() => {
     // The fixed SMS alias carries no query tags; its destination captures the
     // canonical SMS UTM. Never let a link-preview/referrer become first touch here.
-    if (!isLegacyAttributionPage() && window.location.pathname === "/o14") return;
+    if (!isLegacyAttributionPage() && ["/o14", "/click10", "/database10"].includes(window.location.pathname)) return;
     if (isLegacyAttributionPage()) {
       try {
         const ref = document.referrer || "";
@@ -374,6 +375,8 @@ function HeRouter() {
           <Route path={"/single-session"} component={SingleSessionSales} />
           <Route path={"/personal-matchmaking"} component={PersonalMatchmakingSales} />
           <Route path={"/terms/personal-matchmaking"} component={TermsPersonalMatchmaking} />
+          <Route path={"/click10"} component={PersonalMatchmakingLaunchRedirect} />
+          <Route path={"/database10"} component={PersonalMatchmakingLaunchRedirect} />
           <Route path={"/terms/single-session"} component={TermsSingleSession} />
           <Route path={"/thank-you/session"} component={ThankYouSession} />
           <Route path={"/thank-you/personal-matchmaking"} component={ThankYouPersonalMatchmaking} />

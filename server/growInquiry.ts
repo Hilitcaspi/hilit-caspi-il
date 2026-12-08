@@ -22,6 +22,7 @@ export type GrowInquiryProduct =
   | "coaching"
   | "coaching_mas"
   | "session"
+  | "personal_matchmaking"
   | "bundle_tubav"
   | "bundle_new_year"
   | "bundle_november"
@@ -91,6 +92,10 @@ const PRODUCT_CREDENTIAL_ENV: Record<
     pageCode: "GROW_PAGE_CODE_COACHING_MAS",
   },
   session: { userId: "GROW_USER_ID", pageCode: "GROW_PAGE_CODE_SESSION" },
+  personal_matchmaking: {
+    userId: "GROW_USER_ID",
+    pageCode: "GROW_PAGE_CODE_PERSONAL_MATCHMAKING",
+  },
   // These bundle checkout products use the application's database payment page.
   bundle_tubav: { userId: "GROW_USER_ID", pageCode: "GROW_PAGE_CODE_DATABASE" },
   bundle_new_year: {
@@ -120,7 +125,7 @@ function readCredentials(product: string): GrowCredentials | null {
   if (!isGrowInquiryProduct(product)) return null;
   const envNames = PRODUCT_CREDENTIAL_ENV[product];
   const userId = process.env[envNames.userId]?.trim();
-  const pageCode = process.env[envNames.pageCode]?.trim() || (["match_boost", "live_october"].includes(product) ? process.env.GROW_PAGE_CODE_DATABASE?.trim() : undefined);
+  const pageCode = process.env[envNames.pageCode]?.trim() || (["match_boost", "live_october", "personal_matchmaking"].includes(product) ? process.env.GROW_PAGE_CODE_DATABASE?.trim() : undefined);
   return userId && pageCode && /^[A-Za-z0-9]+$/.test(userId) && /^[A-Za-z0-9]+$/.test(pageCode)
     ? { userId, pageCode }
     : null;

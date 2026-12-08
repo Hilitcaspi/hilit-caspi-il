@@ -10,7 +10,7 @@ const appSource = readFileSync(resolve(process.cwd(), "client/src/App.tsx"), "ut
 const PROOF_KEY = "personal_matchmaking_checkout_proof";
 const now = 1_800_000_000_000;
 const proof = () => ({ trackingToken: "a".repeat(64), processToken: "Synthetic-Exact-Process", expectedProduct: "personal_matchmaking", storedAt: now });
-const confirmed = (overrides: Record<string, unknown> = {}) => ({ status: "confirmed", product: "personal_matchmaking", amountAgorot: 255000, currency: "ILS", confirmedAt: now, ...overrides });
+const confirmed = (overrides: Record<string, unknown> = {}) => ({ status: "confirmed", product: "personal_matchmaking", amountAgorot: 255000, currency: "ILS", confirmedAt: now, proposalTarget: 5, priorityMeeting: false, serviceStatus: "pending_profile", ...overrides });
 
 type Node = { type: unknown; props: { children?: unknown; onClick?: () => void; [key: string]: unknown } };
 function nodes(tree: unknown): Node[] {
@@ -64,7 +64,7 @@ function harness(opts: { stored?: unknown; blockedStorage?: boolean; response?: 
     },
   };
   const jsx = (type: unknown, props: Node["props"]) => ({ type, props });
-  const utils = { client: { payment: { checkoutStatus: { query: checkoutStatus } } } };
+  const utils = { client: { personalMatchmaking: { receiptStatus: { query: checkoutStatus } } } };
   const modules: Record<string, unknown> = {
     react,
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
@@ -73,9 +73,9 @@ function harness(opts: { stored?: unknown; blockedStorage?: boolean; response?: 
   };
   const document = { title: "" };
   const context = createContext({
-    window: { sessionStorage, location: { search: opts.search ?? "" } }, document,
+    window: { sessionStorage, location: { search: opts.search ?? "", origin: "https://hilitcaspi.com" } }, document,
     localStorage: { getItem: () => { throw new Error("Shared analytics storage forbidden"); } },
-    exports: {}, module: { exports: {} }, setTimeout, clearTimeout, Date,
+    exports: {}, module: { exports: {} }, setTimeout, clearTimeout, Date, URL,
     require: (name: string) => { if (!(name in modules)) throw new Error(`Unmocked import forbidden: ${name}`); return modules[name]; },
     fetch: () => { throw new Error("Network forbidden"); },
   });
@@ -160,7 +160,7 @@ describe("actual personal-matchmaking thank-you page, offline", () => {
     await flush();
     const verified = h.render();
     const copy = text(verified);
-    for (const phrase of ["התשלום אומת בהצלחה", "הצוות ייצור קשר בתוך יום עסקים אחד", "פגישה אישית של 60 דקות עם הילית", "לאחר הפגישה מתחיל החיפוש האישי", "לפחות 5 הצעות התאמה", "יעד להציג אותן בתוך 3 חודשים ממועד הפגישה", "החיפוש יימשך עד להשלמת 5 הצעות לפחות", "ההצטרפות למאגר כלולה ללא תשלום נוסף", "פרטי קשר נמסרים רק אחרי אישור הדדי של שני הצדדים", "ולא את שליחת המייל או את הפעלת הגישה למאגר"]) expect(copy).toContain(phrase);
+    for (const phrase of ["התשלום אומת בהצלחה", "הצוות ייצור קשר בתוך יום עסקים אחד", "פגישה אישית של 60 דקות עם הילית", "לאחר הפגישה מתחיל החיפוש האישי", "לפחות 5 הצעות התאמה", "במהלך 3 חודשים ממועד הפגישה בפועל", "עד להשלמת כל 5 ההצעות ללא תוספת תשלום", "ללקוחות חדשים, הגישה למאגר כלולה במחיר", "פרטי קשר נמסרים רק אחרי אישור הדדי של שני הצדדים", "העמוד מאמת את התשלום ואת פרטי השירות הזמינים במערכת"]) expect(copy).toContain(phrase);
     expect(copy).not.toMatch(/[–—]|[א-ת]\/[א-ת]/);
     expect(nodes(verified).some(node => node.type === "CheckCircle2")).toBe(true);
     expect(nodes(verified).find(node => node.type === "header")?.props).toMatchObject({ role: "status", "aria-live": "polite" });
@@ -268,7 +268,7 @@ describe("routing and no-side-effect boundaries", () => {
   });
 
   it("has only the safe checkout-status query, no mutations, sends, tracking, or unsafe URL proof", () => {
-    expect(source).toContain("utils.client.payment.checkoutStatus.query");
+    expect(source).toContain("utils.client.personalMatchmaking.receiptStatus.query");
     expect(source).not.toMatch(/useMutation|mutateAsync|confirmPurchaseTracking|createProcess\s*\(|fetch\s*\(|sendEmail|sendSms|gaPurchase|trackPurchase|location\.search|readPurchaseTrackingToken/);
     expect(helperSource).not.toMatch(/^import\s|useMutation|mutateAsync|fetch\s*\(|sendEmail|sendSms|location\.search|readPurchaseTrackingToken/m);
     expect(source).not.toMatch(/[–—]/);

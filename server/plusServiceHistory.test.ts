@@ -84,3 +84,40 @@ describe("Plus service history", () => {
     expect(JSON.stringify(member)).toBe(snapshot);
   });
 });
+
+describe("Plus historical personal-service isolation", () => {
+  it.each([1, true, "1", "true"])("excludes only assigned recipient A for flag %j", personalAssignedA => {
+    const proposal = sent(1, anchor + 100, { singleBId: 12, personalAssignedA, personalAssignedB: 0 });
+    const now = anchor + PLUS_SERVICE_CYCLE_MS;
+    const assignedHistory = buildPlusServiceHistory(member, [proposal], now);
+    const otherHistory = buildPlusServiceHistory({ ...member, singleId: 12 }, [proposal], now);
+    expect(assignedHistory.periods[0]).toMatchObject({ manualProposalCount: 0, manualProposals: [], target: 2 });
+    expect(otherHistory.periods[0]).toMatchObject({ manualProposalCount: 1, manualProposals: [{ id: 1, proposedAt: anchor + 100 }], target: 2 });
+  });
+
+  it.each([1, true, "1", "true"])("excludes only assigned recipient B for flag %j", personalAssignedB => {
+    const proposal = sent(1, anchor + 100, { singleBId: 12, personalAssignedA: 0, personalAssignedB });
+    const now = anchor + PLUS_SERVICE_CYCLE_MS;
+    const assignedHistory = buildPlusServiceHistory({ ...member, singleId: 12 }, [proposal], now);
+    const otherHistory = buildPlusServiceHistory(member, [proposal], now);
+    expect(assignedHistory.periods[0]).toMatchObject({ manualProposalCount: 0, manualProposals: [], target: 2 });
+    expect(otherHistory.periods[0]).toMatchObject({ manualProposalCount: 1, manualProposals: [{ id: 1, proposedAt: anchor + 100 }], target: 2 });
+  });
+
+  it.each([undefined, null, 0, false, "0", "false", ""])("preserves unassigned proposals for flag %j", flag => {
+    const proposal = sent(1, anchor + 100, { singleBId: 12, personalAssignedA: flag, personalAssignedB: flag });
+    const now = anchor + PLUS_SERVICE_CYCLE_MS;
+    for (const singleId of [11, 12]) {
+      expect(buildPlusServiceHistory({ ...member, singleId }, [proposal], now).periods[0])
+        .toMatchObject({ manualProposalCount: 1, manualProposals: [{ id: 1, proposedAt: anchor + 100 }], target: 2 });
+    }
+  });
+
+  it("keeps source, evidence, and input assignments unchanged", () => {
+    const proposal = sent(1, anchor + 100, { personalAssignedA: 1 });
+    const snapshot = JSON.stringify(proposal);
+    buildPlusServiceHistory(member, [proposal], anchor + PLUS_SERVICE_CYCLE_MS);
+    expect(JSON.stringify(proposal)).toBe(snapshot);
+    expect(proposal).toMatchObject({ personalAssignedA: 1, status: "proposed", ownerApprovedAt: anchor + 100 });
+  });
+});

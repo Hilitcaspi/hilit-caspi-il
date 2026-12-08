@@ -1,10 +1,11 @@
-import { and, eq, or } from "drizzle-orm";
-import { crmTeamTasks, matchBoostRequests, matches, plusPilotMembers } from "../drizzle/schema";
+import { and, eq, or, sql } from "drizzle-orm";
+import { crmTeamTasks, matchBoostRequests, matches, personalMatchmakingAssignments, plusPilotMembers } from "../drizzle/schema";
 import { getDb } from "./db";
 import { wasMatchProposalSent, type MatchDeliveryEvidence } from "../shared/matchDelivery";
 import { resolvePlusServiceCycle, type PlusServiceMember } from "../shared/plusServiceCycle";
 import { getPlusWednesdayCycleTarget } from "../shared/plusWednesdayOffer";
 import { getLivePostPlusCycleTarget } from "../shared/livePostOffer";
+import { isPersonalProposalAssignedToMember } from "../shared/plusServiceHistory";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -16,6 +17,10 @@ export const plusDeliveryEvidenceSelection = {
   tokenAUsedAt: matches.tokenAUsedAt, tokenBUsedAt: matches.tokenBUsedAt,
   approvedByA: matches.approvedByA, approvedByB: matches.approvedByB,
   emailRetriedAt: matches.emailRetriedAt, waSentAt: matches.waSentAt, notes: matches.notes,
+  // Recipient-specific service attribution; the other participant's Plus quota
+  // is unchanged. All existing loaders spread this shared selection.
+  personalAssignedA: sql<number>`EXISTS (SELECT 1 FROM ${personalMatchmakingAssignments} pa WHERE pa.match_id = ${matches.id} AND pa.single_id = ${matches.singleAId})`.as("personalAssignedA"),
+  personalAssignedB: sql<number>`EXISTS (SELECT 1 FROM ${personalMatchmakingAssignments} pb WHERE pb.match_id = ${matches.id} AND pb.single_id = ${matches.singleBId})`.as("personalAssignedB"),
 };
 
 export type PlusCycleMember = {
@@ -32,6 +37,8 @@ export type PlusCycleMatch = MatchDeliveryEvidence & {
   singleBId: number;
   proposedAt?: number | null;
   proposalSource?: string | null;
+  personalAssignedA?: number | string | boolean | null;
+  personalAssignedB?: number | string | boolean | null;
 };
 
 export function addOneBillingMonth(start: number) {
@@ -65,7 +72,8 @@ export function calculatePlusCycleProgress(
       .filter(match => {
         const proposedAt = Number(match.proposedAt || 0);
         const belongsToMember = match.singleAId === member.singleId || match.singleBId === member.singleId;
-        return belongsToMember && wasMatchProposalSent(match) && match.proposalSource !== "boost" && proposedAt >= cycleStart && proposedAt < cycleEnd;
+        const personalAssigned = isPersonalProposalAssignedToMember(member.singleId, match);
+        return belongsToMember && !personalAssigned && wasMatchProposalSent(match) && match.proposalSource !== "boost" && proposedAt >= cycleStart && proposedAt < cycleEnd;
       })
       .map(match => match.id),
   );

@@ -1703,6 +1703,8 @@ export { smsMarketingOptouts } from './smsMarketingSchema';
 // Durable duplicate-checkout coordination; no product or customer fulfillment changes.
 export { checkoutReservations } from './checkoutReservationSchema';
 
+export * from "./personalMatchmakingSchema";
+
 export * from "./liveOpenRegistrationSchema";
 
 /** Owner-controlled website editorial automation; no customer or marketing lists. */

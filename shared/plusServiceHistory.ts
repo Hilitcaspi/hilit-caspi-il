@@ -22,6 +22,8 @@ export type PlusHistoricalProposal = MatchDeliveryEvidence & {
   /** "boost" and generated candidates are never counted as manual service fulfilment. */
   proposalSource?: string | null;
   isGeneratedCandidate?: boolean | null;
+  personalAssignedA?: number | string | boolean | null;
+  personalAssignedB?: number | string | boolean | null;
 };
 
 export type PlusServiceHistoryProposal = {
@@ -73,6 +75,19 @@ function getPeriodTarget(member: PlusServiceHistoryMember, cycleIndex: number) {
   );
 }
 
+/** Personal service attribution excludes only the assigned recipient's Plus fulfilment. */
+export function isPersonalProposalAssignedToMember(
+  singleId: number,
+  proposal: Pick<PlusHistoricalProposal, "singleAId" | "singleBId" | "personalAssignedA" | "personalAssignedB">,
+) {
+  const assigned = proposal.singleAId === singleId
+    ? proposal.personalAssignedA
+    : proposal.singleBId === singleId ? proposal.personalAssignedB : false;
+  // SQL EXISTS can arrive as a number, boolean, or string; "0" must stay false.
+  return assigned === true || Number(assigned) === 1
+    || (typeof assigned === "string" && assigned.trim().toLowerCase() === "true");
+}
+
 function isCountableManualProposal(member: PlusServiceHistoryMember, proposal: PlusHistoricalProposal) {
   const id = Number(proposal.id || 0);
   const proposedAt = Number(proposal.proposedAt || 0);
@@ -81,6 +96,7 @@ function isCountableManualProposal(member: PlusServiceHistoryMember, proposal: P
   return Number.isSafeInteger(id)
     && id > 0
     && belongsToMember
+    && !isPersonalProposalAssignedToMember(member.singleId, proposal)
     && isFiniteTimestamp(proposedAt)
     && source !== "boost"
     && source !== "generated"
