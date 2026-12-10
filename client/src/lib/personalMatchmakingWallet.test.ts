@@ -49,6 +49,7 @@ function harness(opts: { quote?: ReturnType<typeof vi.fn>; product?: "personal_m
   const modules: Record<string, any> = {
     react, "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "@/components/ui/checkbox": { Checkbox: "Checkbox" }, "@/components/ui/input": { Input: "Input" }, "@/components/ui/label": { Label: "Label" },
+    "@/components/PersonalMatchmakingMemberAccess": { __esModule: true, default: "PersonalMatchmakingMemberAccess" },
     "lucide-react": { Loader2: "Loader2" }, sonner: { toast },
     "@/lib/trpc": { trpc: { useUtils: () => ({ client: { personalMatchmaking: { quote: { mutate: quote }, resumeCheckout: { query: resumeQuery } }, payment: { checkoutStatus: { query: vi.fn().mockResolvedValue({ status: "pending" }) } } } }),
       coupons: { validate: mutation(validateCoupon), saveLead: mutation(saveLead) }, payment: { createProcess: mutation(createProcess), reportFailure: mutation(), logStep: mutation() } } },
@@ -184,8 +185,12 @@ describe("real GrowWallet dedicated Click Personal quote", () => {
     await quoteReady(h);
     const view = h.render();
     expect(view.pay.props.disabled).toBe(true);
-    expect(h.text(view.summary)).toContain("לא נפתח תשלום במחיר אחר");
-    expect(view.all.some(n => n.type === "a" && n.props.href === "/my-profile")).toBe(true);
+    expect(h.text(view.summary)).toContain("נדרש אימות דרך קישור אישי");
+    expect(view.all.some(n => n.type === "a" && n.props.href === "/my-profile")).toBe(false);
+    expect(view.all.find(n => n.type === "PersonalMatchmakingMemberAccess")?.props).toMatchObject({
+      email: "synthetic@example.test", couponCode: "DATABASE10", launchRequested: true, disabled: false,
+    });
+    expect(h.text(view.summary)).not.toContain("2,025.90");
     await view.pay.props.onClick();
     expect(h.createProcess).not.toHaveBeenCalled();
   });

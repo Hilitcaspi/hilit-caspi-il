@@ -47,6 +47,14 @@ export default function PersonalMatchmakingSales() {
     return () => { window.removeEventListener("scroll", onScroll); observer?.disconnect(); };
   }, []);
 
+  useEffect(() => {
+    if (window.location.hash !== "#personal-matchmaking-checkout") return;
+    const frame = requestAnimationFrame(() => {
+      document.getElementById("personal-matchmaking-checkout")?.scrollIntoView({ behavior: "instant", block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
   function scrollTo(id: string) {
     document.getElementById(id)?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
   }

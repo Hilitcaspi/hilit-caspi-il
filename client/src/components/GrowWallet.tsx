@@ -20,6 +20,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Loader2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import PersonalMatchmakingMemberAccess from "@/components/PersonalMatchmakingMemberAccess";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { gaBeginCheckout } from "@/lib/ga";
@@ -1683,7 +1684,7 @@ export default function GrowWallet({
           </div>
           <p className="mt-2 text-xs leading-6 text-[#746d7c]">לחברי מאגר בתשלום: DATABASE10, קיזוז המאגר ו־10% על היתרה, לאחר אימות ועד סוף 11.12.2026 לפי שעון ישראל. DATABASE299 נשאר קוד לקיזוז המאגר בלבד, ויכול להשתלב בהנחת ההשקה מהקישור.</p>
           {quoteInput.launchRequested && <p className="mt-1 text-xs leading-6 text-[#59406f]">10% הנחת ההשקה מתבקשים בנפרד משדה הקוד. ההנחה מחושבת פעם אחת ומאומתת בשרת. קוד אחר אינו משתלב בה אוטומטית.</p>}
-          {!personalToken && <p className="mt-2 text-xs leading-6 text-[#746d7c]">כדי לאמת חברות במאגר או Plus, יש להיכנס דרך הקישור האישי. הקלדת אימייל אינה אימות. <a href="/my-profile" className="font-bold underline underline-offset-2">כניסה לאזור האישי ולקישור שלך</a></p>}
+          {!personalToken && <p className="mt-2 text-xs leading-6 text-[#746d7c]">כבר שילמת על המאגר? לאחר הזנת האימייל וקוד המאגר, אפשר לבקש בסיכום שלמטה קישור אישי שמחזיר ישירות לקופה עם ההטבה, בלי לעבור דרך האזור האישי.</p>}
         </div>
       )}
       {showCoupon && product !== "personal_matchmaking" && (
@@ -1862,8 +1863,7 @@ export default function GrowWallet({
           <p className="mt-2 text-sm">אפשר לשלם בעד 5 תשלומים</p>
           {matchmakingQuoteLoading ? <p className="mt-2 text-sm">בודקים את המחיר וההטבות מול המערכת...</p> :
             currentMatchmakingQuote?.requiresIdentityVerification ? <div className="mt-2 text-sm leading-7">
-              <p>נדרש אימות חברות דרך הקישור האישי כדי לאשר את קוד המאגר ואת הטבות Plus. לא נפתח תשלום במחיר אחר במקום ההטבה שהתבקשה.</p>
-              <a href="/my-profile" className="mt-2 inline-block font-bold underline underline-offset-2">כניסה לאזור האישי ולקישור שלך</a>
+              <p>כדי לקבל את קיזוז המאגר והטבות Plus, נדרש אימות דרך קישור אישי. אפשר לבקש אותו כאן ולהמשיך ממנו ישירות לתשלום עם ההטבה.</p>
               <button type="button" disabled={customerInputFrozen} className="mt-2 block text-sm font-bold underline underline-offset-2"
                 onClick={() => { invalidateMatchmakingQuote(); setCouponCode(""); }}>הסרת קוד המאגר ובדיקת מחיר ללא קיזוז</button>
             </div> : currentMatchmakingQuote ? <>
@@ -1879,6 +1879,10 @@ export default function GrowWallet({
               {currentMatchmakingQuote.databaseCreditAgorot > 0 && <p className="mt-1 text-xs leading-6">קיזוז רכישת המאגר אינו החזר כספי.</p>}
               {currentMatchmakingQuote.launchActive && <p className="mt-1 text-xs leading-6">הטבות ההשקה בתוקף עד סוף יום שישי, 11.12.2026, לפי שעון ישראל. הזכאות נבדקת שוב לפני פתיחת התשלום.</p>}
             </> : <p className="mt-2 text-sm leading-7">המחיר וההטבות יוצגו לאחר בדיקה בשרת. יש להזין אימייל ולבדוק את הסיכום לפני התשלום.</p>}
+          {!personalMatchmakingResume && (quoteInput.couponCode === "DATABASE10" || quoteInput.couponCode === "DATABASE299") &&
+            (!personalToken || currentMatchmakingQuote?.requiresIdentityVerification || Boolean(matchmakingQuoteError)) &&
+            <PersonalMatchmakingMemberAccess key={quoteKey} email={quoteInput.email} couponCode={quoteInput.couponCode}
+              launchRequested={quoteInput.launchRequested} disabled={customerInputFrozen} />}
           {matchmakingQuoteError && <p role="alert" className="mt-2 text-sm leading-6 text-red-700">{matchmakingQuoteError}</p>}
           {!personalMatchmakingResume && !customerInputFrozen && !matchmakingQuoteLoading && <button type="button" onClick={() => { void requestMatchmakingQuote(); }} className="mt-3 min-h-10 text-sm font-bold underline underline-offset-2">{currentMatchmakingQuote ? "בדיקה מחדש של המחיר וההטבות" : "בדיקת מחיר והטבות"}</button>}
           {quoteInput.launchRequested && matchmakingQuoteError && !customerInputFrozen && !matchmakingQuoteLoading && <button type="button" className="mt-2 block min-h-10 text-xs font-bold underline underline-offset-2" onClick={() => {
