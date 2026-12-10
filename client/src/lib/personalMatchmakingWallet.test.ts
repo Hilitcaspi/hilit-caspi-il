@@ -15,7 +15,8 @@ const VALID_QUOTE = { amountAgorot: 202590, baseAgorot: 255000, databaseCreditAg
   proposalTarget: 6, priorityMeeting: true, launchActive: true, quoteToken: "synthetic-quote", expiresAt: NOW + 60000, requiresIdentityVerification: false };
 
 /** Run the actual TSX with hook, SDK and tRPC mocks. No browser or API process. */
-function harness(opts: { quote?: ReturnType<typeof vi.fn>; product?: "personal_matchmaking" | "guide"; coupon?: string; token?: string; launch?: boolean } = {}) {
+function harness(opts: { quote?: ReturnType<typeof vi.fn>; product?: "personal_matchmaking" | "guide"; coupon?: string; token?: string; launch?: boolean;
+  resume?: helpers.PersonalMatchmakingResume; resumeQuery?: ReturnType<typeof vi.fn> } = {}) {
   let stateIndex = 0, refIndex = 0, effectIndex = 0;
   const states: any[] = [], refs: any[] = [], effectDeps: any[][] = [], cleanups: any[] = [], effects: any[] = [];
   const react = {
@@ -39,6 +40,7 @@ function harness(opts: { quote?: ReturnType<typeof vi.fn>; product?: "personal_m
   vi.stubGlobal("window", windowMock);
   vi.stubGlobal("crypto", { randomUUID: () => ATTEMPT });
   const quote = opts.quote ?? vi.fn().mockResolvedValue(VALID_QUOTE);
+  const resumeQuery = opts.resumeQuery ?? vi.fn().mockResolvedValue(opts.resume);
   const validateCoupon = vi.fn().mockResolvedValue({ valid: true, code: "OTHER20", discountPercent: 20 });
   const createProcess = vi.fn().mockResolvedValue({ authCode: "synthetic-auth", processToken: "synthetic-process", purchaseTrackingToken: "a".repeat(64) });
   const saveLead = vi.fn().mockResolvedValue({});
@@ -48,7 +50,7 @@ function harness(opts: { quote?: ReturnType<typeof vi.fn>; product?: "personal_m
     react, "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "@/components/ui/checkbox": { Checkbox: "Checkbox" }, "@/components/ui/input": { Input: "Input" }, "@/components/ui/label": { Label: "Label" },
     "lucide-react": { Loader2: "Loader2" }, sonner: { toast },
-    "@/lib/trpc": { trpc: { useUtils: () => ({ client: { personalMatchmaking: { quote: { mutate: quote } }, payment: { checkoutStatus: { query: vi.fn().mockResolvedValue({ status: "pending" }) } } } }),
+    "@/lib/trpc": { trpc: { useUtils: () => ({ client: { personalMatchmaking: { quote: { mutate: quote }, resumeCheckout: { query: resumeQuery } }, payment: { checkoutStatus: { query: vi.fn().mockResolvedValue({ status: "pending" }) } } } }),
       coupons: { validate: mutation(validateCoupon), saveLead: mutation(saveLead) }, payment: { createProcess: mutation(createProcess), reportFailure: mutation(), logStep: mutation() } } },
     "@/lib/ga": { gaBeginCheckout: vi.fn() }, "@/lib/metaPixel": { trackInitiateCheckout: vi.fn() },
     "@/lib/track": { track: vi.fn(), trackCheckoutStage: vi.fn() },
@@ -78,7 +80,8 @@ function harness(opts: { quote?: ReturnType<typeof vi.fn>; product?: "personal_m
   function render() {
     stateIndex = refIndex = effectIndex = 0;
     const tree = Component({ product: opts.product ?? "personal_matchmaking", prefillName: "Synthetic Buyer", prefillEmail: "synthetic@example.test", prefillPhone: "0500000000",
-      prefillCoupon: opts.coupon, personalToken: opts.token, personalMatchmakingLaunchRequested: opts.launch ?? true, keepDetailsVisible: true, showCoupon: true });
+      prefillCoupon: opts.coupon, personalToken: opts.token, personalMatchmakingLaunchRequested: opts.launch ?? true,
+      personalMatchmakingResume: opts.resume, keepDetailsVisible: true, showCoupon: !opts.resume });
     effects.splice(0).forEach(fn => fn());
     const all = nodes(tree);
     return { all, tree,
@@ -92,7 +95,7 @@ function harness(opts: { quote?: ReturnType<typeof vi.fn>; product?: "personal_m
   }
   render().age.props.onCheckedChange(true);
   const text = (node: any): string => typeof node === "string" || typeof node === "number" ? String(node) : Array.isArray(node) ? node.map(text).join(" ") : node?.props ? text(node.props.children) : "";
-  return { render, quote, validateCoupon, createProcess, saveLead, toast, window: windowMock, events: () => events, text,
+  return { render, quote, resumeQuery, validateCoupon, createProcess, saveLead, toast, window: windowMock, events: () => events, text,
     unmount: () => cleanups.forEach(fn => { if (typeof fn === "function") fn(); }) };
 }
 
@@ -203,5 +206,55 @@ describe("real GrowWallet dedicated Click Personal quote", () => {
     await Promise.resolve(); h.render();
     expect(h.validateCoupon).toHaveBeenCalledWith(expect.objectContaining({ product: "guide", code: "OTHER20" }));
     expect(h.quote).not.toHaveBeenCalled();
+  });
+});
+
+const existingResume = (): helpers.PersonalMatchmakingResume => ({
+  attemptId: ATTEMPT, fullName: "Synthetic Buyer", email: "synthetic@example.test", phone: "0500000000",
+  authCode: "synthetic-original-auth", processToken: "synthetic-original-process", purchaseTrackingToken: "b".repeat(64),
+  quote: { ...VALID_QUOTE, quoteToken: "resume-only" },
+});
+
+describe("real GrowWallet authenticated replay-only continuation", () => {
+  it("opens original authorization with original price, no new quote, lead or process even on double click", async () => {
+    const h = harness({ resume: existingResume() });
+    const view = h.render();
+    expect(view.email.props.disabled).toBe(true);
+    expect(view.pay.props.disabled).toBe(false);
+    expect(view.quoteButton).toBeUndefined();
+    expect(h.text(view.summary)).toContain("2,025.90 ₪");
+    const a = view.pay.props.onClick(), b = view.pay.props.onClick();
+    await vi.advanceTimersByTimeAsync(1200); await Promise.all([a, b]);
+    expect(h.resumeQuery).toHaveBeenCalledOnce();
+    expect(h.resumeQuery).toHaveBeenCalledWith({ trackingToken: "b".repeat(64), processToken: "synthetic-original-process", expectedProduct: "personal_matchmaking" });
+    expect(h.window.growPayment.renderPaymentOptions).toHaveBeenCalledWith("synthetic-original-auth");
+    expect(h.createProcess).not.toHaveBeenCalled(); expect(h.saveLead).not.toHaveBeenCalled(); expect(h.quote).not.toHaveBeenCalled();
+  });
+  it("rechecks before reopening after close and blocks a newly detected payment", async () => {
+    const resume = existingResume();
+    const query = vi.fn().mockResolvedValueOnce(resume).mockRejectedValueOnce(new Error("התשלום עבור מוצר זה כבר זוהה"));
+    const h = harness({ resume, resumeQuery: query });
+    const first = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await first;
+    h.events().onClose(); h.render();
+    const second = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await second;
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(h.window.growPayment.renderPaymentOptions).toHaveBeenCalledTimes(1);
+    expect(h.render().pay.props.disabled).toBe(true);
+    expect(h.createProcess).not.toHaveBeenCalled();
+  });
+  it.each(["attemptId", "processToken", "authCode", "email"])("rejects changed %s from a stale or mismatched reply", async key => {
+    const resume = existingResume();
+    const h = harness({ resume, resumeQuery: vi.fn().mockResolvedValue({ ...resume, [key]: key === "email" ? "other@example.test" : "changed" }) });
+    const pay = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await pay;
+    expect(h.window.growPayment.renderPaymentOptions).not.toHaveBeenCalled();
+    expect(h.createProcess).not.toHaveBeenCalled(); expect(h.saveLead).not.toHaveBeenCalled();
+    expect(h.render().pay.props.disabled).toBe(true);
+  });
+  it("network uncertainty while rechecking never falls back to a new checkout", async () => {
+    const h = harness({ resume: existingResume(), resumeQuery: vi.fn().mockRejectedValue(new Error("Failed to fetch")) });
+    const pay = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await pay;
+    expect(h.window.growPayment.renderPaymentOptions).not.toHaveBeenCalled();
+    expect(h.createProcess).not.toHaveBeenCalled(); expect(h.render().pay.props.disabled).toBe(true);
+    h.unmount();
   });
 });

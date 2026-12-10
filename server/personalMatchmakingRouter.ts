@@ -4,6 +4,7 @@ import { checkoutStatusInputSchema } from "./checkoutPaymentStatus";
 import { quotePersonalMatchmaking } from "./personalMatchmakingQuote";
 import { activatePersonalMatchmakingProfile, listPersonalMatchmakingPurchases, personalMatchmakingReceiptStatus, setPersonalMatchmakingMeeting } from "./personalMatchmakingService";
 import { assignPersonalProposal } from "./personalMatchmakingProposals";
+import { resumePersonalMatchmakingCheckout } from "./personalMatchmakingResume";
 
 export const personalMatchmakingRouter = router({
   quote: publicProcedure.input(z.object({ email: z.string().email().max(320), personalToken: z.string().min(16).max(200).optional(),
@@ -17,4 +18,5 @@ export const personalMatchmakingRouter = router({
   activateProfile: publicProcedure.input(z.object({ email: z.string().email().max(320), personalToken: z.string().min(16).max(200) }))
     .mutation(({ input }) => activatePersonalMatchmakingProfile(input)),
   receiptStatus: publicProcedure.input(checkoutStatusInputSchema).query(({ input }) => personalMatchmakingReceiptStatus(input)),
+  resumeCheckout: publicProcedure.input(checkoutStatusInputSchema).query(({ input }) => resumePersonalMatchmakingCheckout(input)),
 });

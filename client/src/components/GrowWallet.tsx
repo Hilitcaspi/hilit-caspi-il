@@ -31,6 +31,8 @@ import {
   readPersonalMatchmakingQuote,
   formatPersonalMatchmakingMoney,
   PERSONAL_MATCHMAKING_PRIORITY_TEXT,
+  readPersonalMatchmakingResume,
+  type PersonalMatchmakingResume,
   type PersonalMatchmakingQuote,
 } from "@/lib/personalMatchmakingCheckout";
 import { preloadApplePaySDKScript } from "@/lib/applePaySdk";
@@ -401,6 +403,8 @@ interface GrowWalletProps {
   personalToken?: string;
   /** Campaign intent only. Pricing and entitlements are verified by the server. */
   personalMatchmakingLaunchRequested?: boolean;
+  /** Authenticated existing process. This mode can never call createProcess. */
+  personalMatchmakingResume?: PersonalMatchmakingResume;
   /** Unpredictable draft bearer proof; only the server may authorize its use. */
   registrationResumeToken?: string;
   boostMatchId?: number;
@@ -478,6 +482,7 @@ export default function GrowWallet({
   termsPath,
   personalToken,
   personalMatchmakingLaunchRequested = false,
+  personalMatchmakingResume,
   registrationResumeToken,
   boostMatchId,
   showCoupon = true,
@@ -526,6 +531,7 @@ export default function GrowWallet({
   const identityTouchedRef = useRef({ name: false, email: false, phone: false });
   const customerInputFrozen = walletLoading || walletOpen || paymentStatusAmbiguous || paymentCompleted ||
     (product === "personal_matchmaking" && Boolean(checkoutAttemptRef.current?.processCreated));
+  const customerIdentityFrozen = customerInputFrozen || Boolean(personalMatchmakingResume);
   const quoteRequestRef = useRef<{ key: string; generation: number; promise: Promise<CouponApplyOutcome> } | null>(null);
   const quoteGenerationRef = useRef(0);
   const quoteInput = personalMatchmakingQuoteInput({ email, personalToken, couponCode, launchRequested: personalMatchmakingLaunchRequested && !matchmakingLaunchDeclined });
@@ -536,7 +542,7 @@ export default function GrowWallet({
   // Quote expiry forbids a new process, not displaying/reopening that same one.
   const boundQuote = checkoutAttemptRef.current?.processCreated && checkoutAttemptRef.current.personalMatchmakingQuoteKey === quoteKey
     ? checkoutAttemptRef.current.personalMatchmakingQuote : undefined;
-  const currentMatchmakingQuote = boundQuote || (matchmakingQuote?.key === quoteKey
+  const currentMatchmakingQuote = boundQuote || personalMatchmakingResume?.quote || (matchmakingQuote?.key === quoteKey
     ? readPersonalMatchmakingQuote(matchmakingQuote.quote) : undefined);
 
   const invalidateMatchmakingQuote = () => {
@@ -586,7 +592,7 @@ export default function GrowWallet({
   };
 
   useEffect(() => {
-    if (product !== "personal_matchmaking" || customerInputFrozen) return;
+    if (product !== "personal_matchmaking" || personalMatchmakingResume || customerInputFrozen) return;
     invalidateMatchmakingQuote();
     if (!isValidCheckoutEmail(quoteInput.email)) return;
     const timer = setTimeout(() => { void requestMatchmakingQuote(); }, 300);
@@ -594,7 +600,7 @@ export default function GrowWallet({
   }, [product, quoteKey, customerInputFrozen]);
 
   useEffect(() => {
-    if (product !== "personal_matchmaking" || !currentMatchmakingQuote || customerInputFrozen) return;
+    if (product !== "personal_matchmaking" || personalMatchmakingResume || !currentMatchmakingQuote || customerInputFrozen) return;
     const timer = setTimeout(() => {
       invalidateMatchmakingQuote();
       setMatchmakingQuoteError("תוקף הצעת המחיר הסתיים. יש לבדוק מחדש את המחיר וההטבות.");
@@ -836,7 +842,7 @@ export default function GrowWallet({
       }
       // A closed wallet reopens its exact immutable process, even after quote expiry.
       // No process exists yet: require a current, displayed, authenticated quote.
-      if (!prior?.authCode) {
+      if (!prior?.authCode && !personalMatchmakingResume) {
         if (currentMatchmakingQuote && matchmakingQuote?.generation !== quoteGenerationRef.current) {
           // Input handlers invalidate this ref synchronously, before React can
           // commit the disabled state or replace an old click handler closure.
@@ -894,7 +900,7 @@ export default function GrowWallet({
     }
     if (!attempt || attempt.storageKey !== storageKey || attempt.terminal) {
       attempt = {
-        attemptId: getOrCreateCheckoutAttemptId({
+        attemptId: personalMatchmakingResume?.attemptId || getOrCreateCheckoutAttemptId({
           product,
           email: userEmail,
           boostMatchId,
@@ -913,6 +919,14 @@ export default function GrowWallet({
         terminal: false,
       };
       checkoutAttemptRef.current = attempt;
+      if (personalMatchmakingResume && product === "personal_matchmaking") {
+        // Only an authenticated server snapshot seeds this attempt. A later
+        // SELECT below rechecks ownership and payment before every wallet draw.
+        attempt.authCode = personalMatchmakingResume.authCode;
+        attempt.processToken = personalMatchmakingResume.processToken;
+        attempt.purchaseTrackingToken = personalMatchmakingResume.purchaseTrackingToken;
+        attempt.processCreated = true;
+      }
     }
     if (product === "personal_matchmaking" && !attempt.processCreated && !attempt.authCode && !attempt.processToken) {
       // Before provider creation, replace a stale input/quote snapshot while
@@ -1069,6 +1083,25 @@ export default function GrowWallet({
 
     let applePayReady = Promise.resolve();
     try {
+      if (personalMatchmakingResume) {
+        if (product !== "personal_matchmaking") throw new Error("קישור ההמשך תקף לקליק אישי בלבד.");
+        const fresh = readPersonalMatchmakingResume(await utils.client.personalMatchmaking.resumeCheckout.query({
+          trackingToken: personalMatchmakingResume.purchaseTrackingToken,
+          processToken: personalMatchmakingResume.processToken,
+          expectedProduct: "personal_matchmaking",
+        }));
+        if (!isCurrentAttempt()) return;
+        if (!fresh || fresh.processToken !== attempt.processToken || fresh.authCode !== attempt.authCode ||
+            fresh.attemptId !== attempt.attemptId || fresh.purchaseTrackingToken !== attempt.purchaseTrackingToken ||
+            fresh.email !== attempt.email || fresh.fullName !== attempt.fullName || fresh.phone !== attempt.phone ||
+            fresh.quote.amountAgorot !== attempt.personalMatchmakingQuote?.amountAgorot ||
+            fresh.quote.proposalTarget !== attempt.personalMatchmakingQuote?.proposalTarget) {
+          throw new Error("לא ניתן לאמת את תהליך התשלום המקורי. אין לפתוח תשלום נוסף; אפשר לפנות לתמיכה.");
+        }
+        rememberPersonalMatchmakingCheckoutProof({ trackingToken: fresh.purchaseTrackingToken, processToken: fresh.processToken });
+        rememberPurchaseTrackingToken(fresh.purchaseTrackingToken);
+        lastProcessTokenRef.current = fresh.processToken;
+      }
       // Plus returns a hosted recurring-payment URL, so it must not depend on
       // the regular Grow wallet SDK. An authorized TEST1 Plus checkout is a
       // one-time diagnostic wallet, and therefore still initializes the SDK.
@@ -1200,6 +1233,7 @@ export default function GrowWallet({
       // A recoverable close may reopen the same provider process. Unknown
       // outcomes/expiry are blocked; never mint another purchase or nonce here.
       if (!attempt.authCode) {
+        if (personalMatchmakingResume) throw new Error("קישור ההמשך אינו מאפשר פתיחת תשלום חדש.");
         const baseCheckoutPrice = PRODUCT_CONFIGS[product]?.sum ?? 0;
         const trackedCheckoutPrice = product === "personal_matchmaking"
           ? attempt.personalMatchmakingQuote!.amountAgorot / 100
@@ -1520,6 +1554,7 @@ export default function GrowWallet({
     ageConfirmed,
     personalToken,
     registrationResumeToken,
+    personalMatchmakingResume,
     boostMatchId,
     quoteKey,
     currentMatchmakingQuote,
@@ -1570,7 +1605,7 @@ export default function GrowWallet({
               id={`gw-name-${instanceId}`}
               type="text"
               value={name}
-              disabled={customerInputFrozen}
+              disabled={customerIdentityFrozen}
               onChange={e => {
                 identityTouchedRef.current.name = true;
                 setName(e.target.value);
@@ -1592,7 +1627,7 @@ export default function GrowWallet({
               id={`gw-email-${instanceId}`}
               type="email"
               value={email}
-              disabled={customerInputFrozen}
+              disabled={customerIdentityFrozen}
               onChange={e => {
                 identityTouchedRef.current.email = true;
                 invalidateMatchmakingQuote();
@@ -1617,7 +1652,7 @@ export default function GrowWallet({
               id={`gw-phone-${instanceId}`}
               type="tel"
               value={phone}
-              disabled={customerInputFrozen}
+              disabled={customerIdentityFrozen}
               onChange={e => {
                 identityTouchedRef.current.phone = true;
                 setPhone(e.target.value);
@@ -1845,7 +1880,7 @@ export default function GrowWallet({
               {currentMatchmakingQuote.launchActive && <p className="mt-1 text-xs leading-6">הטבות ההשקה בתוקף עד סוף יום שישי, 11.12.2026, לפי שעון ישראל. הזכאות נבדקת שוב לפני פתיחת התשלום.</p>}
             </> : <p className="mt-2 text-sm leading-7">המחיר וההטבות יוצגו לאחר בדיקה בשרת. יש להזין אימייל ולבדוק את הסיכום לפני התשלום.</p>}
           {matchmakingQuoteError && <p role="alert" className="mt-2 text-sm leading-6 text-red-700">{matchmakingQuoteError}</p>}
-          {!customerInputFrozen && !matchmakingQuoteLoading && <button type="button" onClick={() => { void requestMatchmakingQuote(); }} className="mt-3 min-h-10 text-sm font-bold underline underline-offset-2">{currentMatchmakingQuote ? "בדיקה מחדש של המחיר וההטבות" : "בדיקת מחיר והטבות"}</button>}
+          {!personalMatchmakingResume && !customerInputFrozen && !matchmakingQuoteLoading && <button type="button" onClick={() => { void requestMatchmakingQuote(); }} className="mt-3 min-h-10 text-sm font-bold underline underline-offset-2">{currentMatchmakingQuote ? "בדיקה מחדש של המחיר וההטבות" : "בדיקת מחיר והטבות"}</button>}
           {quoteInput.launchRequested && matchmakingQuoteError && !customerInputFrozen && !matchmakingQuoteLoading && <button type="button" className="mt-2 block min-h-10 text-xs font-bold underline underline-offset-2" onClick={() => {
             invalidateMatchmakingQuote();
             setMatchmakingLaunchDeclined(true);

@@ -59,6 +59,7 @@ const SingleSessionSales = lazy(() => import("@/pages/SingleSessionSales"));
 const ThankYouSession = lazy(() => import("@/pages/ThankYouSession"));
 const ThankYouPersonalMatchmaking = lazy(() => import("@/pages/ThankYouPersonalMatchmaking"));
 const PersonalMatchmakingSales = lazy(() => import("@/pages/PersonalMatchmakingSales"));
+const PersonalMatchmakingResume = lazy(() => import("@/pages/PersonalMatchmakingResume"));
 const TermsPersonalMatchmaking = lazy(() => import("@/pages/TermsPersonalMatchmaking"));
 const PersonalMatchmakingLaunchRedirect = lazy(() => import("@/pages/PersonalMatchmakingLaunchRedirect"));
 const MatchRespond = lazy(() => import("@/pages/MatchRespond"));
@@ -374,6 +375,7 @@ function HeRouter() {
           <Route path={"/course/view"} component={CourseView} />
           <Route path={"/single-session"} component={SingleSessionSales} />
           <Route path={"/personal-matchmaking"} component={PersonalMatchmakingSales} />
+          <Route path={"/personal-matchmaking/continue"} component={PersonalMatchmakingResume} />
           <Route path={"/terms/personal-matchmaking"} component={TermsPersonalMatchmaking} />
           <Route path={"/click10"} component={PersonalMatchmakingLaunchRedirect} />
           <Route path={"/database10"} component={PersonalMatchmakingLaunchRedirect} />

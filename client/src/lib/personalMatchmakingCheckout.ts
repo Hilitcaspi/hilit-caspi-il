@@ -139,6 +139,34 @@ export function formatPersonalMatchmakingMoney(amountAgorot: number): string {
   return new Intl.NumberFormat("he-IL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amountAgorot / 100) + " ₪";
 }
 
+/** Server-authenticated snapshot of an existing open process, never a new quote. */
+export type PersonalMatchmakingResume = {
+  attemptId: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  couponCode?: string;
+  authCode: string;
+  processToken: string;
+  purchaseTrackingToken: string;
+  quote: PersonalMatchmakingQuote;
+};
+
+export function readPersonalMatchmakingResume(value: unknown): PersonalMatchmakingResume | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const resume = value as PersonalMatchmakingResume;
+  if (!/^[a-f0-9-]{36}$/i.test(resume.attemptId || "") ||
+      typeof resume.fullName !== "string" || !resume.fullName.trim() ||
+      typeof resume.email !== "string" || !resume.email.includes("@") ||
+      typeof resume.phone !== "string" || !resume.phone ||
+      typeof resume.authCode !== "string" || !resume.authCode.trim() || resume.authCode.length > 4096 ||
+      typeof resume.processToken !== "string" || !resume.processToken.trim() || resume.processToken.length > 255 ||
+      !/^[a-f0-9]{64}$/.test(resume.purchaseTrackingToken || "") ||
+      resume.quote?.quoteToken !== "resume-only" || !readPersonalMatchmakingQuote(resume.quote) ||
+      resume.quote.requiresIdentityVerification) return undefined;
+  return resume;
+}
+
 export type PersonalMatchmakingReceiptBenefits = {
   proposalTarget: 5 | 6;
   priorityMeeting: boolean;
