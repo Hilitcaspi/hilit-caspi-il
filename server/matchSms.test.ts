@@ -101,7 +101,10 @@ describe("automatic match SMS delivery via Vibrate", () => {
 
     expect(routers.match(/sendInitialMatchSmsOnce\(db/g)).toHaveLength(3);
     expect(boost).toContain("sendInitialMatchSmsOnce(db");
-    expect(automation).toContain("sendSMS(singleA.phone, buildMatchFollowUpSmsMessage");
+    expect(automation).toContain("return processMatchResponseReminders()");
+    const conditional = readFileSync(new URL("./matchResponseReminder.ts", import.meta.url), "utf8");
+    expect(conditional).toContain("buildMatchResponseReminderSms(contentInput)");
+    expect(conditional).toContain("sms: sendSMSDetailed");
     expect(scheduler).toContain("sendSMS(singleA.phone, buildMatchExpiredSmsMessage");
     expect(activeSources).not.toContain("sendInitialMatchWhatsAppsOnce");
     expect(activeSources).not.toContain("sendWhatsAppViaMake");

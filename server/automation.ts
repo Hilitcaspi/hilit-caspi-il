@@ -1,6 +1,4 @@
-import { matchEmailProfile, matchEmailReason } from "./matchEmailProfile";
-import { classifyMatchDecision } from "./matchDecision";
-import { buildMatchProposalEmail } from "./emailTemplates";
+import { processMatchResponseReminders } from "./matchResponseReminder";
 // © 2024–2025 Hilit Caspi. All rights reserved. Proprietary and confidential.
 // שיטת ההתאמה, האלגוריתם והתכנים מוגנים בזכויות יוצרים ומהווים סוד מסחרי של הילית כספי.
 
@@ -18,8 +16,7 @@ import { emailLog, crmLeads, productAccessTokens, matches, singles, lifecycleMes
 import { and, desc, eq, lt, gt, isNull, isNotNull, or, sql } from "drizzle-orm";
 import { sendEmail, addContactToList } from "./brevo";
 import { sendSMS } from "./vibrate";
-import { buildMatchFollowUpSmsMessage } from "./matchSms";
-import { EMAIL_SEQUENCES, renderTemplate, getDnaEmailVars, type JourneyKey, buildMatchFollowUpEmail } from "./emailTemplates";
+import { EMAIL_SEQUENCES, renderTemplate, getDnaEmailVars, type JourneyKey } from "./emailTemplates";
 import crypto from "crypto";
 import { isEmailMarketingSuppressed } from "./emailUnsubscribe";
 import { alignJourneyGender, journeyRecipientGender, loadEmailRecipientGenders, queuedEmailGenderBlockReason, resolveEmailRecipientGender, validEmailGender } from "./emailRecipientGender";
@@ -902,131 +899,15 @@ export async function processMeetingReminders(): Promise<number> {
 }
 
 /**
- * Process match follow-up emails, sends a warm follow-up 7 days after proposal
- * if one or both parties haven't responded yet.
- * Collects feedback data without creating negative experience.
+ * Approved conditional response reminders after 24 hours, while the original
+ * proposal/token is active and only the other participant has a saved yes.
+ * Existing callers share durable per-recipient/channel claims in the worker.
  */
 export async function processMatchFollowUps(): Promise<number> {
-  const db = await getDb();
-  if (!db) return 0;
-
-  const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-  const SITE_BASE = "https://hilitcaspi.com";
-
-  // Find proposed matches from 7+ days ago where at least one party hasn't responded
-  // and we haven't sent a follow-up yet
-  const pendingMatches = await db
-    .select()
-    .from(matches)
-    .where(
-      and(
-        eq(matches.status, "proposed"),
-        isNull(matches.followUpSentAt),
-        sql`${matches.proposedAt} <= ${sevenDaysAgo}`,
-        isNotNull(matches.proposedAt)
-      )
-    )
-    .limit(50);
-
-  let sent = 0;
-
-  for (const match of pendingMatches) {
-    try {
-      // Get both singles
-      const [singleA, singleB] = await Promise.all([
-        db.select().from(singles).where(eq(singles.id, match.singleAId)).then(r => r[0]),
-        db.select().from(singles).where(eq(singles.id, match.singleBId)).then(r => r[0]),
-      ]);
-
-      if (!singleA || !singleB) continue;
-
-      let emailsSent = 0;
-      const isBoost = String(match.autoExplanation || "").startsWith("[BOOST]") || String(match.notes || "").startsWith("[BOOST_SENT]");
-
-      // Send to A if they haven't responded
-      if (match.approvalTokenA && singleA.email && classifyMatchDecision(match, match.approvalTokenA, Date.now()).kind === "active") {
-        const yesUrl = `${SITE_BASE}/match/respond?token=${match.approvalTokenA}&response=yes`;
-        const noUrl = `${SITE_BASE}/match/respond?token=${match.approvalTokenA}&response=no`;
-        const feedbackUrl = `${SITE_BASE}/match/respond?token=${match.approvalTokenA}&response=no`;
-
-        const emailTemplate = buildMatchProposalEmail({
-          firstName: singleA.firstName,
-          recipientGender: singleA.gender,
-          ...matchEmailProfile(singleB),
-          compatibilityScore: Math.round(Number(match.score || 0)),
-          hilitsNote: matchEmailReason(match, isBoost),
-          yesUrl, noUrl,
-          recipientEmail: singleA.email,
-          singleId: singleA.id,
-          proposalSource: isBoost ? "boost" : "manual",
-        });
-        const result = await sendEmail({
-          to: { email: singleA.email, name: singleA.firstName },
-          subject: emailTemplate.subject,
-          htmlContent: emailTemplate.htmlBody,
-          textContent: emailTemplate.textBody,
-        });
-
-        if (result.success) {
-          emailsSent++;
-          console.log(`[MatchFollowUp] Sent to A: ${singleA.email} for match ${match.id}`);
-        }
-      }
-
-      // Send to B if they haven't responded
-      if (match.approvalTokenB && singleB.email && classifyMatchDecision(match, match.approvalTokenB, Date.now()).kind === "active") {
-        const yesUrl = `${SITE_BASE}/match/respond?token=${match.approvalTokenB}&response=yes`;
-        const noUrl = `${SITE_BASE}/match/respond?token=${match.approvalTokenB}&response=no`;
-        const feedbackUrl = `${SITE_BASE}/match/respond?token=${match.approvalTokenB}&response=no`;
-
-        const emailTemplate = buildMatchProposalEmail({
-          firstName: singleB.firstName,
-          recipientGender: singleB.gender,
-          ...matchEmailProfile(singleA),
-          compatibilityScore: Math.round(Number(match.score || 0)),
-          hilitsNote: matchEmailReason(match, isBoost),
-          yesUrl, noUrl,
-          recipientEmail: singleB.email,
-          singleId: singleB.id,
-          proposalSource: isBoost ? "boost" : "manual",
-        });
-        const result = await sendEmail({
-          to: { email: singleB.email, name: singleB.firstName },
-          subject: emailTemplate.subject,
-          htmlContent: emailTemplate.htmlBody,
-          textContent: emailTemplate.textBody,
-        });
-
-        if (result.success) {
-          emailsSent++;
-          console.log(`[MatchFollowUp] Sent to B: ${singleB.email} for match ${match.id}`);
-        }
-      }
-
-      // Mark follow-up as sent (even if only one email was sent)
-      if (emailsSent > 0) {
-        await db
-          .update(matches)
-          .set({ followUpSentAt: Date.now() })
-          .where(eq(matches.id, match.id));
-        sent += emailsSent;
-        // Send Vibrate SMS reminders alongside follow-up emails.
-        await Promise.all([
-          !match.approvedByA && singleA?.phone && singleA.isActive && !singleA.isSeed
-            ? sendSMS(singleA.phone, buildMatchFollowUpSmsMessage(singleA.firstName, isBoost ? "boost" : "regular"))
-            : Promise.resolve(false),
-          !match.approvedByB && singleB?.phone && singleB.isActive && !singleB.isSeed
-            ? sendSMS(singleB.phone, buildMatchFollowUpSmsMessage(singleB.firstName, isBoost ? "boost" : "regular"))
-            : Promise.resolve(false),
-        ]);
-      }
-    } catch (err) {
-      console.error(`[MatchFollowUp] Error processing match ${match.id}:`, err);
-    }
-  }
-
-  console.log(`[MatchFollowUp] Processed ${pendingMatches.length} matches, sent ${sent} follow-up emails`);
-  return sent;
+  // The sandbox may run existing timers against the live database. Fail closed
+  // before any DB call or provider invocation unless this is the deployed app.
+  if (process.env.NODE_ENV !== "production") return 0;
+  return processMatchResponseReminders();
 }
 
 /**

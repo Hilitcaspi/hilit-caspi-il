@@ -36,10 +36,14 @@ describe("consistent match email profile wiring", () => {
     expect(reminder).toContain('classifyMatchDecision(match, token, Date.now()).kind !== "active"');
     expect(reminder).toContain("textContent: template.textBody");
     const automation = source("./automation.ts");
-    const followups = automation.slice(automation.indexOf("export async function processMatchFollowUps"));
-    expect(followups).toContain("...matchEmailProfile(singleA)");
-    expect(followups).toContain("...matchEmailProfile(singleB)");
+    const followups = automation.slice(automation.indexOf("export async function processMatchFollowUps"), automation.indexOf("export async function retryUnsentMatchEmails"));
+    expect(followups).toContain("return processMatchResponseReminders()");
+    expect(followups).toContain('if (process.env.NODE_ENV !== "production") return 0;');
     expect(followups).not.toContain("buildMatchFollowUpEmail({");
+    const conditional = source("./matchResponseReminder.ts");
+    expect(conditional).toContain("buildMatchResponseReminderEmail(contentInput)");
+    expect(conditional).toContain("classifyMatchDecision(match, ownToken, now)");
+    expect(conditional).not.toContain("...matchEmailProfile(");
   });
   it("boost proposals pass full profile and text alternatives", () => {
     const boost = source("./matchBoostRouter.ts");

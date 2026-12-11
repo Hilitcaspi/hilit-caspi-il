@@ -760,8 +760,12 @@ async function startServer() {
           : eq(lifecycleMarketingSettings.name, "israel-site-lifecycle"),
       ).limit(1);
       if (!settings) { res.json({ success: true, skipped: "orphan" }); return; }
+      // Service reminders use the same durable per-recipient/channel claims as
+      // the existing worker. This managed heartbeat survives idle instances and
+      // does not depend on whether unrelated marketing journeys are paused.
+      const matchReminderEmails = await processMatchFollowUps();
       if (!settings?.isEnabled) {
-        res.json({ success: true, enabled: false, message: "Lifecycle automation is paused" });
+        res.json({ success: true, enabled: false, matchReminderEmails, message: "Lifecycle automation is paused" });
         return;
       }
 
@@ -774,7 +778,7 @@ async function startServer() {
       const now = Date.now();
       await db.update(lifecycleMarketingSettings).set({ updatedAt: now })
         .where(eq(lifecycleMarketingSettings.id, settings.id));
-      res.json({ success: true, enabled: true, recoveryQueued, sent });
+      res.json({ success: true, enabled: true, recoveryQueued, sent, matchReminderEmails });
     } catch (err) {
       console.error("[LifecycleAutomation] Error:", err);
       void sendErrorAlert({ source: "express:lifecycle-automation", error: err, context: { route: req.path } });
@@ -1211,7 +1215,7 @@ async function startServer() {
       if (reminders > 0) {
         console.log(`[Scheduler] Sent ${reminders} meeting reminders`);
       }
-      // Send follow-up emails to singles who haven't responded to match proposals after 7 days
+      // One targeted reminder after 24h when the other participant confirmed yes.
       const followUps = await processMatchFollowUps();
       if (followUps > 0) {
         console.log(`[MatchFollowUp] Sent ${followUps} follow-up emails`);
