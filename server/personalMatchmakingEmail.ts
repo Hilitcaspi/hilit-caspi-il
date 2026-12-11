@@ -121,8 +121,14 @@ export async function sendPersonalMatchmakingPaymentEmail(
       versions: [{ to: [{ email: purchase.email }], htmlContent: message.htmlContent, textContent: message.textContent }],
       idempotencyKey: personalMatchmakingEmailProviderKey(purchase),
     });
-    await deps.finish(claimId, delivered.success, deps.now());
-    if (!delivered.success) {
+    // This request contains exactly one recipient/version. Empty IDs or a
+    // duplicate response do not prove a new accepted message; keep the durable
+    // claim and require review instead of inventing a sent event or retrying.
+    const accepted = delivered.success === true && delivered.duplicate !== true &&
+      Array.isArray(delivered.messageIds) && delivered.messageIds.length === 1 &&
+      typeof delivered.messageIds[0] === "string" && delivered.messageIds[0].trim().length > 0;
+    await deps.finish(claimId, accepted, deps.now());
+    if (!accepted) {
       console.warn("[PersonalMatchmakingEmail] delivery_uncertain; manual review required");
       return "delivery_uncertain";
     }

@@ -2801,6 +2801,14 @@ export const appRouter = router({
 
         if (Object.keys(patchData).length > 1) {
           await db.update(singles).set(patchData).where(eq(singles.id, profile.id));
+          if (profile.email && profile.questionnaireToken) {
+            try {
+              const { linkPersonalMatchmakingAfterQuestionnaire } = await import("./personalMatchmakingService");
+              await linkPersonalMatchmakingAfterQuestionnaire({ email: profile.email, personalToken: profile.questionnaireToken });
+            } catch {
+              console.error("[updateMissingFields] Personal purchase linkage deferred to CRM reconciliation");
+            }
+          }
           await notifyRegistrationCompletionIfWatched(profile.id)
             .catch(() => console.error("[updateMissingFields] Owner registration reminder failed"));
         }
@@ -9033,7 +9041,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
       .mutation(async ({ input }) => {
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-        const [single] = await db.select({ id: singles.id, photoUploadTokenExpiresAt: singles.photoUploadTokenExpiresAt })
+        const [single] = await db.select({ id: singles.id, email: singles.email, questionnaireToken: singles.questionnaireToken, photoUploadTokenExpiresAt: singles.photoUploadTokenExpiresAt })
           .from(singles)
           .where(eq(singles.photoUploadToken, input.token))
           .limit(1);
@@ -9044,6 +9052,14 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         await db.update(singles)
           .set({ photoUrl: input.photoUrl, photoUploadToken: null, photoUploadTokenExpiresAt: null })
           .where(eq(singles.id, single.id));
+        if (single.email && single.questionnaireToken) {
+          try {
+            const { linkPersonalMatchmakingAfterQuestionnaire } = await import("./personalMatchmakingService");
+            await linkPersonalMatchmakingAfterQuestionnaire({ email: single.email, personalToken: single.questionnaireToken });
+          } catch {
+            console.error("[savePhoto] Personal purchase linkage deferred to CRM reconciliation");
+          }
+        }
         await notifyRegistrationCompletionIfWatched(single.id)
           .catch(() => console.error("[savePhoto] Owner registration reminder failed"));
         return { success: true };

@@ -59,6 +59,24 @@ describe("verified payment operational email", () => {
     await expect(sendPersonalMatchmakingPaymentEmail(purchase)).resolves.toBe("already_claimed");
     expect(mocks.send).toHaveBeenCalledOnce(); expect(h.rows).toHaveLength(1); expect(h.keys.size).toBe(1);
   });
+  it.each([
+    { success: true },
+    { success: true, messageIds: [] },
+    { success: true, messageIds: [""] },
+    { success: true, messageIds: ["   "] },
+    { success: true, messageIds: [null] },
+    { success: true, messageIds: ["one", "two"] },
+    { success: true, duplicate: true, messageIds: [] },
+    { success: true, duplicate: true, messageIds: ["old-accepted"] },
+    { success: false, messageIds: ["not-proof-of-success"] },
+  ])("never marks ambiguous provider response %j as a newly accepted email", async response => {
+    const h = harness(); mocks.send.mockResolvedValueOnce(response);
+    await expect(sendPersonalMatchmakingPaymentEmail(purchase)).resolves.toBe("delivery_uncertain");
+    expect(h.rows[0]).toMatchObject({ status: "failed", errorMessage: "delivery_uncertain" });
+    expect(h.rows[0].sentAt).toBeUndefined();
+    await expect(sendPersonalMatchmakingPaymentEmail(purchase)).resolves.toBe("already_claimed");
+    expect(mocks.send).toHaveBeenCalledOnce(); expect(h.keys.size).toBe(1);
+  });
   it.each(["negative", "throw", "accepted_then_persist_fails"])("never releases or blindly reposts an uncertain %s result", async variant => {
     const h = harness();
     if (variant === "negative") mocks.send.mockResolvedValueOnce({ success: false, error: `${destination.url} ${email}` });
