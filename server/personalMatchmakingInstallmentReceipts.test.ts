@@ -12,6 +12,7 @@ vi.mock("./_core/notification", () => ({ notifyOwner: mocks.forbidden }));
 vi.mock("./_core/metaCapi", () => ({ capiPurchase: mocks.capi }));
 vi.mock("./feedbackAutomation", () => ({ queueProductFeedbackAfterPurchase: mocks.forbidden }));
 vi.mock("./personalMatchmakingRegistration", () => ({ ensurePersonalRegistration: mocks.registration }));
+vi.mock("./personalMatchmakingEmail", () => ({ sendPersonalMatchmakingPaymentEmail: vi.fn().mockResolvedValue("sent") }));
 vi.mock("./checkoutReservation", () => ({
   oneTimeCheckoutFamily: () => ["personal_matchmaking"], markCheckoutReservationProviderConfirmed: mocks.marker,
 }));
@@ -28,6 +29,7 @@ const prices = [
   { amountAgorot: 255000, sum: "2550", first: "510", coupon: "", credit: 0, discount: 0 },
   { amountAgorot: 229500, sum: "2295", first: "459", coupon: "CLICK10", credit: 0, discount: 25500 },
   { amountAgorot: 202590, sum: "2025.90", first: "405.18", coupon: "DATABASE10", credit: 29900, discount: 22510 },
+  { amountAgorot: 225100, sum: "2251", first: "450.20", coupon: "DATABASE299", credit: 29900, discount: 0 },
 ];
 type Price = typeof prices[number];
 

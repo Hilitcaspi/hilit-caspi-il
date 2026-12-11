@@ -130,6 +130,29 @@ describe("real GrowWallet dedicated Click Personal quote", () => {
     expect(h.createProcess).toHaveBeenCalledWith(expect.objectContaining({ product: "personal_matchmaking", couponCode: "DATABASE10", quoteToken: "synthetic-quote" }));
     expect(h.window.growPayment.renderPaymentOptions).toHaveBeenCalledWith("synthetic-auth");
   });
+  it.each([
+    { coupon: "DATABASE299", launch: false, amountAgorot: 225100, databaseCreditAgorot: 29900, launchDiscountAgorot: 0, display: "2,251.00 ₪", canonical: "DATABASE299" },
+    { coupon: "DATABASE299", launch: true, amountAgorot: 202590, databaseCreditAgorot: 29900, launchDiscountAgorot: 22510, display: "2,025.90 ₪", canonical: "DATABASE299" },
+    { coupon: "CLICK10", launch: true, amountAgorot: 229500, databaseCreditAgorot: 0, launchDiscountAgorot: 25500, display: "2,295.00 ₪", canonical: "CLICK10" },
+    { coupon: "click", launch: false, amountAgorot: 229500, databaseCreditAgorot: 0, launchDiscountAgorot: 25500, display: "2,295.00 ₪", canonical: "CLICK10" },
+  ].flatMap(row => [undefined, "synthetic-stale-link"].map(token => ({ ...row, token }))))("pays $coupon directly with launch=$launch and token=$token", async row => {
+    const h = harness({ coupon: row.coupon, launch: row.launch, token: row.token, quote: vi.fn().mockResolvedValue({ ...VALID_QUOTE,
+      amountAgorot: row.amountAgorot, databaseCreditAgorot: row.databaseCreditAgorot, launchDiscountAgorot: row.launchDiscountAgorot,
+      launchActive: row.launch || row.canonical === "CLICK10", proposalTarget: 5, priorityMeeting: false }) });
+    await quoteReady(h);
+    const view = h.render();
+    expect(h.quote).toHaveBeenLastCalledWith(expect.objectContaining({ couponCode: row.canonical, personalToken: row.token }));
+    expect(h.text(view.summary)).toContain(row.display);
+    expect(h.text(view.summary)).toContain("ללא מייל אימות");
+    expect(h.text(view.summary)).toContain("יישלח למייל קישור להרשמה למאגר ללא תשלום נוסף");
+    expect(view.all.some(n => n.type === "PersonalMatchmakingMemberAccess")).toBe(false);
+    expect(view.pay.props.disabled).toBe(false);
+    const pay = view.pay.props.onClick();
+    await vi.advanceTimersByTimeAsync(1200); await pay;
+    expect(h.createProcess).toHaveBeenCalledTimes(1);
+    expect(h.createProcess).toHaveBeenCalledWith(expect.objectContaining({ product: "personal_matchmaking", couponCode: row.canonical, quoteToken: "synthetic-quote" }));
+    expect(h.window.growPayment.renderPaymentOptions).toHaveBeenCalledWith("synthetic-auth");
+  });
   it("shows a new buyer's exact server 229500 agorot without member benefits", async () => {
     const h = harness({ quote: vi.fn().mockResolvedValue({ ...VALID_QUOTE, amountAgorot: 229500,
       databaseCreditAgorot: 0, launchDiscountAgorot: 25500, proposalTarget: 5, priorityMeeting: false }) });
@@ -200,11 +223,9 @@ describe("real GrowWallet dedicated Click Personal quote", () => {
     await quoteReady(h);
     const view = h.render();
     expect(view.pay.props.disabled).toBe(true);
-    expect(h.text(view.summary)).toContain("נדרש אימות דרך קישור אישי");
+    expect(h.text(view.summary)).toContain("לא התקבלה הצעת מחיר תקפה");
     expect(view.all.some(n => n.type === "a" && n.props.href === "/my-profile")).toBe(false);
-    expect(view.all.find(n => n.type === "PersonalMatchmakingMemberAccess")?.props).toMatchObject({
-      email: "synthetic@example.test", couponCode: "DATABASE299", launchRequested: true, disabled: false,
-    });
+    expect(view.all.some(n => n.type === "PersonalMatchmakingMemberAccess")).toBe(false);
     expect(h.text(view.summary)).not.toContain("2,025.90");
     await view.pay.props.onClick();
     expect(h.createProcess).not.toHaveBeenCalled();

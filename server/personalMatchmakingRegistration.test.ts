@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ getDb: vi.fn(), forbidden: vi.fn(() => { throw new Error("External effects forbidden"); }) }));
 vi.mock("./db", () => ({ getDb: mocks.getDb }));
 import { inviteTokens, personalMatchmakingOrders, singles, type PersonalMatchmakingPurchase } from "../drizzle/schema";
-import { ensurePersonalRegistration, personalRegistrationNote, personalRegistrationToken, personalRegistrationUrl } from "./personalMatchmakingRegistration";
+import { ensurePersonalRegistration, personalRegistrationEmailDestination, personalRegistrationNote, personalRegistrationToken, personalRegistrationUrl } from "./personalMatchmakingRegistration";
 const now = Date.parse("2026-12-09T12:00:00+02:00");
 const purchase = { id: 1, orderId: "synthetic-order", processToken: "synthetic-process", transactionId: "123456789", email: "synthetic@example.test", amountAgorot: 202590, status: "pending_profile", paidAt: now } as PersonalMatchmakingPurchase;
 const signInUrl = "https://hilitcaspi.com/my-profile";
@@ -40,6 +40,29 @@ describe("included database registration access", () => {
     expect(personalRegistrationToken(purchase.transactionId, purchase.email)).toBe(personalRegistrationToken(purchase.transactionId, purchase.email));
     expect(personalRegistrationToken(purchase.transactionId, purchase.email)).not.toBe(personalRegistrationToken(purchase.transactionId, "other@example.test"));
     expect(personalRegistrationToken(purchase.transactionId, purchase.email)).not.toBe(personalRegistrationToken("987654321", purchase.email));
+  });
+  it("new buyer email receives the same exact transaction/email-bound invite as registration", async () => {
+    const h = harness(); await ensurePersonalRegistration(purchase);
+    expect(await personalRegistrationEmailDestination(purchase)).toEqual({ kind: "registration", url: `https://hilitcaspi.com/join?free_token=${h.invite.token}` });
+  });
+  it("existing incomplete buyer can resume ONLY via purchase email while public receipt never exposes the bearer", async () => {
+    const profile = memberProfile({ questionnaireCompletedAt: null, isActive: false });
+    harness(profile, undefined, boundOrder({ verifiedSingleId: null }));
+    expect(await personalRegistrationUrl(purchase)).toBe(signInUrl);
+    const result = await personalRegistrationEmailDestination(purchase);
+    expect(result?.kind).toBe("questionnaire");
+    expect(new URL(result!.url).searchParams.get("token")).toBe(profile.questionnaireToken);
+    expect(await personalRegistrationUrl(purchase)).toBe(signInUrl);
+  });
+  it.each([true, false])("completed existing profile (active=%s) email uses ordinary sign-in without reactivation", async isActive => {
+    const h = harness(memberProfile({ isActive }));
+    expect(await personalRegistrationEmailDestination(purchase)).toEqual({ kind: "profile", url: signInUrl });
+    expect(h.db.update).not.toHaveBeenCalled(); expect(h.db.insert).not.toHaveBeenCalled();
+  });
+  it.each([{ email: "other@example.test" }, { isSeed: true }, { market: "us" }, { isPaid: false }, { questionnaireCompletedAt: null, questionnaireToken: null }])("private email resolver does not bypass eligibility %j", async change => {
+    const h = harness(memberProfile(change));
+    expect(await personalRegistrationEmailDestination(purchase)).toBeNull();
+    expect(h.db.update).not.toHaveBeenCalled(); expect(h.db.insert).not.toHaveBeenCalled();
   });
   it("does not issue access on review purchase", async () => { const h = harness(); await ensurePersonalRegistration({ ...purchase, status: "requires_review" }); expect(await personalRegistrationUrl({ ...purchase, status: "requires_review" })).toBeNull(); expect(h.db.select).not.toHaveBeenCalled(); expect(h.db.insert).not.toHaveBeenCalled(); });
   it("read-only URL uses only exact bound invite", async () => {

@@ -72,6 +72,15 @@ export async function fulfillPersonalMatchmaking(input: { transactionId: string;
   if (purchase.status !== "requires_review") {
     await ensurePersonalRegistration(purchase);
     await linkPersonalPurchase(purchase);
+    // Transactional delivery belongs to this verified payment event, never to
+    // public receipt reads or CRM reconciliation. A mail outage cannot undo or
+    // hide the successful durable purchase, nor prevent provider acknowledgment.
+    try {
+      const { sendPersonalMatchmakingPaymentEmail } = await import("./personalMatchmakingEmail");
+      await sendPersonalMatchmakingPaymentEmail(purchase);
+    } catch {
+      console.warn("[PersonalMatchmakingEmail] delivery_unavailable; purchase retained");
+    }
   }
   return { purchaseId: purchase.id, requiresReview };
 }
@@ -107,6 +116,17 @@ export async function activatePersonalMatchmakingProfile(input: { email: string;
   await db.update(singles).set({ isPaid: true, updatedAt: Date.now() }).where(eq(singles.id, profile.id));
   for (const purchase of purchases) await linkPersonalPurchase(purchase);
   return { success: true as const, profileCompleted: eligibleProfile(profile) };
+}
+
+/** Native questionnaire-completion hook. Ordinary database members have no
+ * personal purchase; that is a no-op, not a registration failure. */
+export async function linkPersonalMatchmakingAfterQuestionnaire(input: { email: string; personalToken: string }) {
+  try {
+    return await activatePersonalMatchmakingProfile(input);
+  } catch (error) {
+    if (error instanceof TRPCError && error.code === "PRECONDITION_FAILED") return null;
+    throw error;
+  }
 }
 
 export async function listPersonalMatchmakingPurchases(input: { cursor?: number; limit?: number }) {

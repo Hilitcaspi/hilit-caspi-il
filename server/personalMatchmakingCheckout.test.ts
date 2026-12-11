@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "./_core/context";
-const mocks = vi.hoisted(() => ({ getDb: vi.fn(), provider: vi.fn(), forbidden: vi.fn(() => { throw new Error("External effect forbidden"); }) }));
+const mocks = vi.hoisted(() => ({ getDb: vi.fn(), provider: vi.fn(), reserve: vi.fn(), forbidden: vi.fn(() => { throw new Error("External effect forbidden"); }) }));
 vi.mock("./db", () => ({ getDb: mocks.getDb, resetDb: mocks.forbidden }));
 vi.mock("./growInquiry", () => ({ verifyGrowTransaction: mocks.forbidden }));
-vi.mock("./checkoutReservation", async original => ({ ...await original<typeof import("./checkoutReservation")>(), withCheckoutReservation: async (_input: unknown, callback: () => Promise<unknown>) => callback() }));
+vi.mock("./checkoutReservation", async original => ({ ...await original<typeof import("./checkoutReservation")>(), withCheckoutReservation: mocks.reserve }));
 vi.mock("./growPayment", () => ({ PRODUCT_CONFIGS: { personal_matchmaking: { sum: 2550 }, guide: { sum: 149 } }, createPaymentProcess: mocks.provider, getPlusCheckoutConfig: () => ({}), isGrowCreateDefinitelyRejected: () => false }));
 vi.mock("./brevo", () => ({ sendEmail: mocks.forbidden, addContactToList: mocks.forbidden }));
 vi.mock("./_core/notification", () => ({ notifyOwner: mocks.forbidden }));
@@ -13,9 +13,16 @@ import { appRouter } from "./routers";
 import { completedPayments, personalMatchmakingOrders, plusPilotMembers, singles } from "../drizzle/schema";
 import { quotePersonalMatchmaking, verifyPersonalQuote } from "./personalMatchmakingQuote";
 import { PERSONAL_MATCHMAKING_LAUNCH as policy } from "../shared/personalMatchmakingLaunch";
+import { setCheckoutReservationStoreForTests, type CheckoutReservationRecord, type CheckoutReservationStore } from "./checkoutReservation";
 const now = Date.parse("2026-12-09T12:00:00+02:00"), email = "synthetic@example.test", personalToken = "synthetic-member-proof-12345";
 const input = { product: "personal_matchmaking" as const, email, fullName: "Synthetic QA", phone: "0500000000" };
 const context = { user: null, req: { protocol: "https", headers: {} }, res: {} } as TrpcContext;
+const publicPrices = [
+  { couponCode: "DATABASE10", amountAgorot: 202590, databaseCreditAgorot: 29900, launchDiscountAgorot: 22510 },
+  { couponCode: "DATABASE299", amountAgorot: 225100, databaseCreditAgorot: 29900, launchDiscountAgorot: 0 },
+  { couponCode: "CLICK10", amountAgorot: 229500, databaseCreditAgorot: 0, launchDiscountAgorot: 25500 },
+  { couponCode: "CLICK", amountAgorot: 229500, databaseCreditAgorot: 0, launchDiscountAgorot: 25500 },
+];
 function harness(member: boolean | "free" | "unpaid" = false) {
   const writes: any[] = []; let order: any;
   const profile = member ? { id: 7, email, questionnaireToken: personalToken, isPaid: member !== "unpaid", isSeed: false, market: "il", paymentRef: member === "free" || member === "unpaid" ? "free_access_token" : "123456789" } : null;
@@ -27,9 +34,103 @@ function harness(member: boolean | "free" | "unpaid" = false) {
   };
   mocks.getDb.mockResolvedValue(db); return { db, writes, profile, plus, get order() { return order; } };
 }
-beforeEach(() => { vi.clearAllMocks(); vi.stubEnv("JWT_SECRET", "synthetic-personal-checkout-key"); vi.stubEnv("DATABASE_URL", ""); vi.stubEnv("LEGACY_DATABASE_URL", ""); vi.spyOn(Date, "now").mockReturnValue(now); vi.stubGlobal("fetch", mocks.forbidden); mocks.provider.mockResolvedValue({ processToken: "synthetic-process", authCode: "synthetic-auth" }); });
-afterEach(() => { expect(mocks.forbidden).not.toHaveBeenCalled(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+beforeEach(() => { vi.clearAllMocks(); mocks.reserve.mockImplementation(async (_input: unknown, callback: () => Promise<unknown>) => callback()); vi.stubEnv("JWT_SECRET", "synthetic-personal-checkout-key"); vi.stubEnv("DATABASE_URL", ""); vi.stubEnv("LEGACY_DATABASE_URL", ""); vi.spyOn(Date, "now").mockReturnValue(now); vi.stubGlobal("fetch", mocks.forbidden); mocks.provider.mockResolvedValue({ processToken: "synthetic-process", authCode: "synthetic-auth" }); });
+afterEach(() => { setCheckoutReservationStoreForTests(); expect(mocks.forbidden).not.toHaveBeenCalled(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 describe("personal createProcess quote authority", () => {
+  async function realReservation() {
+    const rows = new Map<string, CheckoutReservationRecord>();
+    const store: CheckoutReservationStore = {
+      get: async key => rows.get(key) || null,
+      insert: async row => { if (rows.has(row.reservationKey)) return false; rows.set(row.reservationKey, { ...row }); return true; },
+      updateOwned: async (key, owner, state, patch) => { const row = rows.get(key); if (!row || row.ownerToken !== owner || row.state !== state) return false; Object.assign(row, patch); return true; },
+      claimFailed: async row => { if (rows.get(row.reservationKey)?.state !== "failed") return false; rows.set(row.reservationKey, { ...row }); return true; },
+      rotateOpen: mocks.forbidden, takeOver: mocks.forbidden,
+      findPaidEvidence: async () => ({ paidForProductFamily: false, exactProviderProcessConfirmed: false, databaseProfilePaid: false }),
+      hasRecentLegacyPending: async () => false,
+    };
+    setCheckoutReservationStoreForTests(store);
+    const actual = await vi.importActual<typeof import("./checkoutReservation")>("./checkoutReservation");
+    mocks.reserve.mockImplementation(actual.withCheckoutReservation);
+    return rows;
+  }
+  it.each(publicPrices)("replays original public $couponCode process after cutoff/TTL without a new order or provider call", async ({ couponCode, ...price }) => {
+    const h = harness(); await realReservation();
+    const suppliedToken = "synthetic-stale-replay-proof";
+    const quote = await quotePersonalMatchmaking({ email, personalToken: suppliedToken, couponCode, launchRequested: false }, now);
+    const checkout = { ...input, personalToken: suppliedToken, couponCode, quoteToken: quote.quoteToken, checkoutAttemptId: "11111111-1111-4111-8111-111111111111" };
+    const first = await appRouter.createCaller(context).payment.createProcess(checkout);
+    const order = { ...h.order }, writes = h.writes.length;
+    vi.mocked(Date.now).mockReturnValue(policy.endsAt + 86400000);
+    const alias = couponCode === "CLICK" ? "CLICK10" : couponCode === "CLICK10" ? " click " : couponCode.toLowerCase();
+    expect(await appRouter.createCaller(context).payment.createProcess({ ...checkout, couponCode: alias })).toEqual(first);
+    expect(h.order).toEqual(order); expect(h.writes).toHaveLength(writes);
+    expect(h.order).toMatchObject({ ...price, verifiedSingleId: null });
+    expect(mocks.provider).toHaveBeenCalledOnce();
+    expect(mocks.reserve.mock.calls[0][0].fingerprint).toBe(mocks.reserve.mock.calls[1][0].fingerprint);
+    await expect(appRouter.createCaller(context).payment.createProcess({ ...checkout, personalToken: "synthetic-wrong-replay-proof" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(appRouter.createCaller(context).payment.createProcess({ ...checkout, couponCode: couponCode === "DATABASE10" ? "DATABASE299" : "DATABASE10" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(mocks.provider).toHaveBeenCalledOnce();
+  });
+  it.each(publicPrices.flatMap(price => ["none", "stale", "wrong"].map(identity => ({ ...price, identity })) ))("opens public $couponCode with $identity optional bearer and no account privileges", async ({ couponCode, identity, ...price }) => {
+    const h = harness(identity === "wrong");
+    const suppliedToken = identity === "none" ? undefined : "synthetic-stale-or-wrong-bearer";
+    const quote = await quotePersonalMatchmaking({ email, personalToken: suppliedToken, couponCode, launchRequested: false }, now);
+    await appRouter.createCaller(context).payment.createProcess({ ...input, personalToken: suppliedToken, couponCode, quoteToken: quote.quoteToken });
+    expect(h.order).toMatchObject({ ...price, verifiedSingleId: null, priorityMeeting: false, proposalTarget: 5, policyVersion: "click-personal-20261208-v1", processToken: "synthetic-process" });
+    expect(mocks.provider).toHaveBeenCalledOnce();
+    expect(mocks.provider).toHaveBeenCalledWith(expect.objectContaining({ sum: price.amountAgorot / 100, product: "personal_matchmaking" }));
+    expect(h.writes.some(w => w.table === singles || w.table === plusPilotMembers || w.table === completedPayments)).toBe(false);
+  });
+  it.each([
+    ["CLICK", "CLICK10"], ["CLICK10", "CLICK"], [" click ", " click10 "], ["click10", " click "],
+  ])("canonicalizes quote %s and checkout %s to CLICK10 for proof, reservation, and saved coupon", async (quotedCode, checkoutCode) => {
+    const h = harness();
+    const quote = await quotePersonalMatchmaking({ email, couponCode: quotedCode, launchRequested: false }, now);
+    await appRouter.createCaller(context).payment.createProcess({ ...input, couponCode: checkoutCode, quoteToken: quote.quoteToken });
+    expect(verifyPersonalQuote(quote.quoteToken, email, undefined, checkoutCode)).toMatchObject({ couponCode: "CLICK10", amountAgorot: 229500 });
+    expect(h.order).toMatchObject({ amountAgorot: 229500, launchDiscountAgorot: 25500 });
+    expect(h.writes.find(w => "couponCode" in w.values)?.values.couponCode).toBe("CLICK10");
+    const reservation = mocks.reserve.mock.calls[0][0];
+    expect(reservation.fingerprint).toMatch(/^[a-f0-9]{64}$/);
+    expect(mocks.provider).toHaveBeenCalledOnce();
+  });
+  it.each([false, true])("public DATABASE299 preserves explicitly requested launch=%s at exact amount", async launchRequested => {
+    const h = harness();
+    const quote = await quotePersonalMatchmaking({ email, couponCode: "DATABASE299", launchRequested }, now);
+    await appRouter.createCaller(context).payment.createProcess({ ...input, couponCode: "DATABASE299", quoteToken: quote.quoteToken });
+    expect(h.order).toMatchObject({ amountAgorot: launchRequested ? 202590 : 225100, databaseCreditAgorot: 29900, launchDiscountAgorot: launchRequested ? 22510 : 0, verifiedSingleId: null });
+  });
+  it("opens a newly quoted DATABASE299 order after the original launch ends without 10% or Plus", async () => {
+    const h = harness(); vi.mocked(Date.now).mockReturnValue(policy.endsAt + 86400000);
+    const quote = await quotePersonalMatchmaking({ email, couponCode: "DATABASE299", launchRequested: false });
+    await appRouter.createCaller(context).payment.createProcess({ ...input, couponCode: "DATABASE299", quoteToken: quote.quoteToken });
+    expect(h.order).toMatchObject({ amountAgorot: 225100, databaseCreditAgorot: 29900, launchDiscountAgorot: 0, launchActive: false, priorityMeeting: false });
+    expect(mocks.provider).toHaveBeenCalledOnce();
+    expect(mocks.provider).toHaveBeenCalledWith(expect.objectContaining({ sum: 2251 }));
+  });
+  it.each(publicPrices)("preserves verified Plus on public $couponCode and rechecks before new order", async ({ couponCode, ...price }) => {
+    const h = harness(true);
+    const quote = await quotePersonalMatchmaking({ email, personalToken, couponCode, launchRequested: false }, now);
+    expect(quote).toMatchObject({ ...price, proposalTarget: 6, priorityMeeting: true });
+    h.plus!.lastPaymentTransactionId = "";
+    await expect(appRouter.createCaller(context).payment.createProcess({ ...input, personalToken, couponCode, quoteToken: quote.quoteToken })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(h.db.insert).not.toHaveBeenCalled(); expect(mocks.provider).not.toHaveBeenCalled();
+  });
+  it.each(publicPrices)("persists verified Plus target6 and exact public $couponCode amount", async ({ couponCode, ...price }) => {
+    const h = harness(true);
+    const quote = await quotePersonalMatchmaking({ email, personalToken, couponCode, launchRequested: false }, now);
+    await appRouter.createCaller(context).payment.createProcess({ ...input, personalToken, couponCode, quoteToken: quote.quoteToken });
+    expect(h.order).toMatchObject({ ...price, verifiedSingleId: 7, priorityMeeting: true, proposalTarget: 6, policyVersion: "click-personal-20261208-v1" });
+    expect(mocks.provider).toHaveBeenCalledOnce();
+    expect(mocks.provider).toHaveBeenCalledWith(expect.objectContaining({ sum: price.amountAgorot / 100 }));
+  });
+  it.each(publicPrices)("does not mask identity database failure while preparing authenticated $couponCode", async ({ couponCode }) => {
+    const h = harness(true);
+    const quote = await quotePersonalMatchmaking({ email, personalToken, couponCode, launchRequested: false }, now);
+    h.db.select.mockImplementation(() => { throw new Error("synthetic identity database failure"); });
+    await expect(appRouter.createCaller(context).payment.createProcess({ ...input, personalToken, couponCode, quoteToken: quote.quoteToken })).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(h.db.insert).not.toHaveBeenCalled(); expect(mocks.provider).not.toHaveBeenCalled();
+  });
   it("creates immutable target6 and exact 2025.90 price before mocked provider then binds exact process", async () => {
     const h = harness(true); const quote = await quotePersonalMatchmaking({ email, personalToken, couponCode: "database10", launchRequested: true }, now);
     await appRouter.createCaller(context).payment.createProcess({ ...input, personalToken, couponCode: "database10", quoteToken: quote.quoteToken });
@@ -90,12 +191,12 @@ describe("personal createProcess quote authority", () => {
     expect(verifyPersonalQuote(quote.quoteToken, email, undefined, "DATABASE10").amountAgorot).toBe(202590);
     expect(h.db.insert).not.toHaveBeenCalled(); expect(mocks.provider).not.toHaveBeenCalled();
   });
-  it.each(["ttl", "launch-end"])("never opens a new public DATABASE10 process after %s expiry", async boundary => {
+  it.each(publicPrices.flatMap(price => ["ttl", "launch-end"].filter(boundary => price.couponCode !== "DATABASE299" || boundary === "ttl").map(boundary => ({ ...price, boundary }))))("never opens a new public $couponCode process after $boundary expiry", async ({ couponCode, boundary }) => {
     const h = harness();
     const quotedAt = boundary === "launch-end" ? policy.endsAt - 1 : now;
-    const quote = await quotePersonalMatchmaking({ email, couponCode: "DATABASE10", launchRequested: false }, quotedAt);
+    const quote = await quotePersonalMatchmaking({ email, couponCode, launchRequested: false }, quotedAt);
     vi.mocked(Date.now).mockReturnValue(quote.expiresAt);
-    await expect(appRouter.createCaller(context).payment.createProcess({ ...input, couponCode: "DATABASE10", quoteToken: quote.quoteToken })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(appRouter.createCaller(context).payment.createProcess({ ...input, couponCode, quoteToken: quote.quoteToken })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(h.db.insert).not.toHaveBeenCalled(); expect(mocks.provider).not.toHaveBeenCalled();
   });
   it("keeps anonymous base and launch checkout functional", async () => {
@@ -103,10 +204,10 @@ describe("personal createProcess quote authority", () => {
     const quote = await quotePersonalMatchmaking({ email, launchRequested: true }, now);
     await appRouter.createCaller(context).payment.createProcess({ ...input, quoteToken: quote.quoteToken }); expect(mocks.provider).toHaveBeenLastCalledWith(expect.objectContaining({ sum: 2295 }));
   });
-  it.each(["CLICK10", "DATABASE10", "DATABASE299", "SAVE10"])("does not open %s with typed email/no quote proof", async couponCode => {
+  it.each(["CLICK", "CLICK10", "DATABASE10", "DATABASE299", "SAVE10"])("does not open %s with typed email/no signed quote proof", async couponCode => {
     const h = harness(); await expect(appRouter.createCaller(context).payment.createProcess({ ...input, couponCode })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" }); expect(h.db.insert).not.toHaveBeenCalled(); expect(mocks.provider).not.toHaveBeenCalled();
   });
-  it.each(["CLICK10", "DATABASE10"])("rejects %s on other products even with authentic personal quote", async couponCode => {
+  it.each(["CLICK", "CLICK10", "DATABASE10"])("rejects %s on other products even with authentic personal quote", async couponCode => {
     const h = harness(); await expect(appRouter.createCaller(context).payment.createProcess({ ...input, product: "guide", couponCode })).rejects.toMatchObject({ code: "BAD_REQUEST" }); expect(h.db.insert).not.toHaveBeenCalled(); expect(mocks.provider).not.toHaveBeenCalled();
   });
   it("rejects changed buyer and coupon before opening mocked provider", async () => {

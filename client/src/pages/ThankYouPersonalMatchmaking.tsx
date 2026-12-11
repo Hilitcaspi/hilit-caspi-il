@@ -133,17 +133,17 @@ export default function ThankYouPersonalMatchmaking() {
             <>
               {receiptLinks?.registrationUrl ? <section className="rounded-2xl border border-[#ded5eb] bg-[#f3eef8] p-5">
                 <h2 className="font-bold">השלמת הפרופיל היא השלב הבא</h2>
-                <p className="mt-2 text-sm leading-7 text-[#55516c]">הגישה למאגר כלולה במחיר המסלול. ההרשמה והשלמת הפרופיל נעשות בנפרד, ללא תשלום נוסף.</p>
+                <p className="mt-2 text-sm leading-7 text-[#55516c]">הגישה למאגר כלולה במחיר המסלול. לרוכשים חדשים יישלח למייל קישור להרשמה למאגר, ללא תשלום נוסף. אפשר להמשיך גם מהכפתור כאן. לאחר השלמת הפרופיל, הרכישה תשויך אליו אוטומטית.</p>
                 <a href={receiptLinks.registrationUrl} referrerPolicy="no-referrer" className="mt-4 inline-flex min-h-12 items-center justify-center rounded-xl bg-[#ffe27c] px-5 py-3 text-sm font-bold text-[#191265]">להשלמת ההרשמה למאגר, ללא תשלום נוסף</a>
               </section> : receiptLinks?.personalAreaUrl ? <a href={receiptLinks.personalAreaUrl} referrerPolicy="no-referrer" className="inline-flex min-h-12 items-center justify-center rounded-xl bg-[#ffe27c] px-5 py-3 text-sm font-bold">כניסה לאזור האישי שלך</a> :
-                <p className="rounded-2xl bg-[#f3eef8] p-5 text-sm leading-7 text-[#55516c]">אם נדרשת השלמת הרשמה, הצוות יסביר כיצד להמשיך ללא תשלום נוסף. הצוות ייצור קשר בתוך יום עסקים אחד לתיאום הפגישה.</p>}
+                <p className="rounded-2xl bg-[#f3eef8] p-5 text-sm leading-7 text-[#55516c]">לרוכשים חדשים יישלח למייל קישור להרשמה למאגר ללא תשלום נוסף. הצוות ייצור קשר בתוך יום עסקים אחד לתיאום הפגישה, ואפשר לפנות אליו גם לעזרה בהשלמת הפרופיל.</p>}
               <section aria-labelledby="personal-matchmaking-next-steps">
                 <h2 id="personal-matchmaking-next-steps" className="text-2xl font-black">מה קורה עכשיו?</h2>
                 <ol className="mt-5 space-y-5">
                   {[
                     { title: "תיאום הפגישה", text: "הצוות ייצור קשר בתוך יום עסקים אחד. יחד נתאם פגישה אישית של 60 דקות עם הילית, להיכרות ולדיוק מה שחשוב בקשר." },
                     { title: "חיפוש אישי אחרי הפגישה", text: receiptBenefits ? `לאחר הפגישה מתחיל החיפוש האישי של הילית. המסלול שאושר כולל לפחות ${receiptBenefits.proposalTarget} הצעות התאמה במהלך 3 חודשים ממועד הפגישה בפועל. אם נדרש זמן נוסף, החיפוש יימשך עד להשלמת כל ${receiptBenefits.proposalTarget} ההצעות ללא תוספת תשלום.` : "לאחר הפגישה בפועל מתחיל החיפוש האישי של הילית. פרטי יעד ההצעות במסלול יופיעו לאחר אימות פרטי השירות במערכת." },
-                    { title: "המאגר כלול במסלול", text: "ללקוחות חדשים, הגישה למאגר כלולה במחיר. השלמת הפרופיל היא שלב נפרד, והצוות יסביר כיצד להשלים אותו. קיזוז בגין רכישת מאגר קודמת אינו החזר כספי." },
+                    { title: "המאגר כלול במסלול", text: "ללקוחות חדשים, הגישה למאגר כלולה במחיר וקישור ההרשמה יישלח במייל לאחר אישור התשלום. השלמת הפרופיל מחברת אותו לרכישת קליק אישי, ללא תשלום נוסף. הקיזוז הוא ממחיר המסלול ואינו החזר כספי." },
                   ].map((step, index) => (
                     <li key={step.title} className="flex items-start gap-4">
                       <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#ffe27c] font-black">{index + 1}</span>

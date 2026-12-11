@@ -106,15 +106,21 @@ function resumeDestination(
 export function buildRegistrationResumeLinkEmail(input: {
   firstName: string | null;
   url: string;
+  /** Internal transactional fulfillment copy; never accepted from public input. */
+  confirmation?: { subject: string; paragraphs: string[]; ctaLabel: string; footer: string };
 }): { subject: string; htmlContent: string; textContent: string } {
   const displayName = input.firstName?.trim() || "שלום";
   const safeName = escapeHtml(displayName);
   const safeUrl = escapeHtml(input.url);
+  const paragraphs = input.confirmation?.paragraphs || ["ביקשת להמשיך מהמקום שבו עצרת. אפשר להשתמש בקישור האישי שלך כדי להמשיך."];
+  const body = paragraphs.map(paragraph => `<p>${escapeHtml(paragraph)}</p>`).join("");
+  const ctaLabel = escapeHtml(input.confirmation?.ctaLabel || "להמשך");
+  const footer = input.confirmation?.footer || "אם לא ביקשת את הקישור הזה, אפשר להתעלם מההודעה.";
 
   return {
-    subject: "הקישור להמשך ההרשמה שלך",
-    htmlContent: `<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:24px;background:#f0eadc;font-family:Arial,sans-serif;direction:rtl"><div style="max-width:600px;margin:0 auto;background:#fff;border-radius:16px;overflow:hidden"><div style="background:#191265;padding:32px;text-align:center"><h1 style="margin:0;color:#ffe27c;font-size:24px">הילית כספי</h1></div><div style="padding:32px;color:#191265;line-height:1.8"><p style="font-size:17px;font-weight:bold">שלום ${safeName},</p><p>ביקשת להמשיך מהמקום שבו עצרת. אפשר להשתמש בקישור האישי שלך כדי להמשיך.</p><p style="text-align:center;margin:30px 0"><a href="${safeUrl}" style="display:inline-block;background:#ffe27c;color:#191265;font-size:17px;font-weight:bold;padding:15px 30px;border-radius:12px;text-decoration:none">להמשך</a></p><p style="font-size:13px;color:#777">אם לא ביקשת את הקישור הזה, אפשר להתעלם מההודעה.</p><p style="font-weight:bold">באהבה,<br>הילית כספי</p></div></div></body></html>`,
-    textContent: `שלום ${displayName},\n\nביקשת להמשיך מהמקום שבו עצרת.\n${input.url}\n\nאם לא ביקשת את הקישור הזה, אפשר להתעלם מההודעה.\n\nהילית כספי`,
+    subject: input.confirmation?.subject || "הקישור להמשך ההרשמה שלך",
+    htmlContent: `<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;padding:24px;background:#f0eadc;font-family:Arial,sans-serif;direction:rtl"><div style="max-width:600px;margin:0 auto;background:#fff;border-radius:16px;overflow:hidden"><div style="background:#191265;padding:32px;text-align:center"><h1 style="margin:0;color:#ffe27c;font-size:24px">הילית כספי</h1></div><div style="padding:32px;color:#191265;line-height:1.8"><p style="font-size:17px;font-weight:bold">שלום ${safeName},</p>${body}<p style="text-align:center;margin:30px 0"><a href="${safeUrl}" style="display:inline-block;background:#ffe27c;color:#191265;font-size:17px;font-weight:bold;padding:15px 30px;border-radius:12px;text-decoration:none">${ctaLabel}</a></p><p style="font-size:13px;color:#777">${escapeHtml(footer)}</p><p style="font-weight:bold">באהבה,<br>הילית כספי</p></div></div></body></html>`,
+    textContent: `שלום ${displayName},\n\n${paragraphs.join("\n\n")}\n${input.url}\n\n${footer}\n\nהילית כספי`,
   };
 }
 

@@ -44,11 +44,13 @@ describe("personal matchmaking member verification UI", () => {
     expect(access).toContain("בקשת קישור אינה הרשמה לדיוור ואינה פתיחת תשלום");
   });
 
-  it("isolates the request by quote identity and keeps resume checkout immutable", () => {
-    expect(wallet).toContain("<PersonalMatchmakingMemberAccess key={quoteKey} email={quoteInput.email}");
-    expect(wallet).toContain('!personalMatchmakingResume && quoteInput.couponCode === "DATABASE299" &&');
-    expect(wallet).not.toContain('!personalMatchmakingResume && (quoteInput.couponCode === "DATABASE10" || quoteInput.couponCode === "DATABASE299")');
-    expect(wallet).toContain("launchRequested={quoteInput.launchRequested} disabled={customerInputFrozen}");
+  it("never mounts a prepayment email request for public coupon pricing", () => {
+    expect(wallet).not.toContain("<PersonalMatchmakingMemberAccess");
+    expect(wallet).not.toContain('import PersonalMatchmakingMemberAccess');
+    expect(wallet).toContain("אפשר להמשיך ישירות לתשלום, ללא מייל אימות");
+    expect(wallet).toContain("יישלח למייל קישור להרשמה למאגר ללא תשלום נוסף");
+    expect(wallet).not.toContain("נדרש אימות דרך הקישור האישי");
+    expect(wallet).toContain("!personalMatchmakingResume && !customerInputFrozen");
   });
 
   it("returns the member email link directly to the checkout without changing coupon or bearer", () => {

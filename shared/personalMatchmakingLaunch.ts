@@ -44,6 +44,11 @@ export function isPersonalMatchmakingLaunchActive(now = Date.now()): boolean {
   return now >= PERSONAL_MATCHMAKING_LAUNCH.startsAt && now < PERSONAL_MATCHMAKING_LAUNCH.endsAt;
 }
 
+export function normalizePersonalMatchmakingCouponCode(value?: string): string {
+  const normalized = value?.trim().toUpperCase() || "";
+  return normalized === "CLICK" ? "CLICK10" : normalized;
+}
+
 /** Trusted booleans are server evidence, never browser audience or email flags. */
 export function calculatePersonalMatchmakingPrice(input: {
   launchRequested: boolean;
@@ -51,11 +56,14 @@ export function calculatePersonalMatchmakingPrice(input: {
   verifiedPaidDatabase: boolean;
   verifiedPaidPlus: boolean;
   publicLaunchCredit?: boolean;
+  /** Server-authorized DATABASE299 credit; evergreen, not membership evidence. */
+  publicDatabaseCredit?: boolean;
   now?: number;
 }): PersonalMatchmakingPrice {
   const windowOpen = isPersonalMatchmakingLaunchActive(input.now);
-  // Public promotion credit is not evidence of database or Plus membership.
-  const databaseCreditAgorot = input.databaseCreditRequested && (input.verifiedPaidDatabase || (input.publicLaunchCredit && windowOpen))
+  // DATABASE10 is launch-only; legacy DATABASE299 credit is evergreen. Neither
+  // public coupon proves database membership or unlocks paid Plus privileges.
+  const databaseCreditAgorot = input.databaseCreditRequested && (input.verifiedPaidDatabase || input.publicDatabaseCredit || (input.publicLaunchCredit && windowOpen))
     ? PERSONAL_MATCHMAKING_LAUNCH.databaseCreditAgorot : 0;
   const netAgorot = PERSONAL_MATCHMAKING_LAUNCH.baseAgorot - databaseCreditAgorot;
   const launchActive = input.launchRequested && windowOpen;

@@ -2870,6 +2870,11 @@ export const appRouter = router({
           throw new TRPCError({ code: "FORBIDDEN", message: "התשלום טרם אושר. אנא צרו קשר עם הילית." });
         }
         if (profile.questionnaireCompletedAt) {
+          if (profile.email) {
+            const { linkPersonalMatchmakingAfterQuestionnaire } = await import("./personalMatchmakingService");
+            await linkPersonalMatchmakingAfterQuestionnaire({ email: profile.email, personalToken: input.token })
+              .catch(() => console.error("[completeQuestionnaire] Personal purchase linkage deferred to CRM reconciliation"));
+          }
           // Retry only an explicitly armed pending owner watch, never customer delivery.
           await notifyRegistrationCompletionIfWatched(profile.id)
             .catch(() => console.error("[completeQuestionnaire] Owner registration reminder failed"));
@@ -2994,6 +2999,15 @@ export const appRouter = router({
         if (!profile.dnaType) {
           await autoLinkDnaType(db, profile.id, profile.email!, profile.phone ?? undefined)
             .catch(err => console.error("[completeQuestionnaire] autoLinkDnaType failed:", err));
+        }
+
+        // Link only after legitimate completion and persisted photo/DNA updates.
+        // The service rechecks exact token ownership and profile eligibility;
+        // this does not send mail, create matches, or start the meeting clock.
+        if (profile.email) {
+          const { linkPersonalMatchmakingAfterQuestionnaire } = await import("./personalMatchmakingService");
+          await linkPersonalMatchmakingAfterQuestionnaire({ email: profile.email, personalToken: input.token })
+            .catch(() => console.error("[completeQuestionnaire] Personal purchase linkage deferred to CRM reconciliation"));
         }
 
         // Re-read persisted profile/photo/questionnaire/preferences after DNA linking.
@@ -8236,8 +8250,12 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           });
         }
         const normalizedCheckoutEmail = input.email.trim().toLowerCase();
-        const reservedCode = input.couponCode?.trim().toUpperCase();
         const { PERSONAL_CODES, quotePersonalMatchmaking, verifyPersonalQuote, preparePersonalMatchmakingOrder, bindPersonalMatchmakingProcess } = await import("./personalMatchmakingQuote");
+        const { normalizePersonalMatchmakingCouponCode } = await import("../shared/personalMatchmakingLaunch");
+        const reservedCode = normalizePersonalMatchmakingCouponCode(input.couponCode) || undefined;
+        // The public CLICK alias must share signed proof, reservation identity,
+        // and stored checkout coupon with CLICK10; never rewrite older orders.
+        if (input.product === "personal_matchmaking" && input.couponCode?.trim().toUpperCase() === "CLICK") input.couponCode = "CLICK10";
         if (input.product !== "personal_matchmaking" && ((PERSONAL_CODES as readonly string[]).includes(reservedCode || "") && reservedCode !== "DATABASE299")) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "קוד ההשקה תקף לקליק אישי בלבד" });
         }

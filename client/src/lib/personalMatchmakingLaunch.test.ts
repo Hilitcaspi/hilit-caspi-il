@@ -28,14 +28,18 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(now); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe("Click Personal launch intent is not ownership", () => {
-  it("accepts only offer=click10, never UTM, audience or Plus URL claims", () => {
+  it("accepts explicit CLICK10 or CLICK offer only, never UTM, audience or Plus URL claims", () => {
     expect(personalMatchmakingLaunchFromSearch("?offer=click10")).toBe(true);
     expect(personalMatchmakingLaunchFromSearch("?offer=CLICK10&audience=isPlus")).toBe(true);
+    expect(personalMatchmakingLaunchFromSearch("?offer=click")).toBe(true);
     expect(personalMatchmakingLaunchFromSearch("?utm_campaign=click10&audience=isPlus&isPlus=true")).toBe(false);
   });
   it("normalizes manual CLICK10 and DATABASE10, and preserves the sole manual field", () => {
     expect(personalMatchmakingQuoteInput({ email: " Synthetic@Example.test ", couponCode: "click10", launchRequested: false })).toEqual({
       email: "synthetic@example.test", personalToken: undefined, couponCode: "CLICK10", launchRequested: true,
+    });
+    expect(personalMatchmakingQuoteInput({ email: "synthetic@example.test", couponCode: " click ", launchRequested: false })).toMatchObject({
+      couponCode: "CLICK10", launchRequested: true,
     });
     expect(personalMatchmakingQuoteInput({ email: "synthetic@example.test", couponCode: "database10", launchRequested: false }).launchRequested).toBe(true);
     expect(personalMatchmakingQuoteInput({ email: "synthetic@example.test", couponCode: "database299", launchRequested: false }).launchRequested).toBe(false);

@@ -1,3 +1,5 @@
+import { normalizePersonalMatchmakingCouponCode } from "@shared/personalMatchmakingLaunch";
+
 export const PERSONAL_MATCHMAKING_THANK_YOU_PATH = "/thank-you/personal-matchmaking";
 export const PERSONAL_MATCHMAKING_PROOF_KEY = "personal_matchmaking_checkout_proof";
 export const PERSONAL_MATCHMAKING_PRODUCT = "personal_matchmaking" as const;
@@ -95,7 +97,7 @@ export type PersonalMatchmakingQuote = {
 
 /** Campaign parameters express intent only. They never establish membership. */
 export function personalMatchmakingLaunchFromSearch(search: string): boolean {
-  return new URLSearchParams(search).get("offer")?.trim().toUpperCase() === PERSONAL_MATCHMAKING_LAUNCH_CODE;
+  return normalizePersonalMatchmakingCouponCode(new URLSearchParams(search).get("offer") || undefined) === PERSONAL_MATCHMAKING_LAUNCH_CODE;
 }
 
 export function personalMatchmakingQuoteInput(input: {
@@ -104,7 +106,7 @@ export function personalMatchmakingQuoteInput(input: {
   couponCode?: string;
   launchRequested: boolean;
 }): PersonalMatchmakingQuoteInput {
-  const couponCode = input.couponCode?.trim().toUpperCase() || undefined;
+  const couponCode = normalizePersonalMatchmakingCouponCode(input.couponCode) || undefined;
   // A different manual coupon must not silently stack with the campaign.
   const allowsCampaign = !couponCode || couponCode === "DATABASE299" || couponCode === "DATABASE10" || couponCode === PERSONAL_MATCHMAKING_LAUNCH_CODE;
   return {

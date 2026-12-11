@@ -4,9 +4,9 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { completedPayments, personalMatchmakingOrders, plusPilotMembers, singles } from "../drizzle/schema";
 import { getDb } from "./db";
 import { hasActivePlusCouponEntitlement } from "./couponPolicy";
-import { calculatePersonalMatchmakingPrice, isPersonalMatchmakingLaunchActive, PERSONAL_MATCHMAKING_LAUNCH, type PersonalMatchmakingPrice, type PersonalMatchmakingQuote } from "../shared/personalMatchmakingLaunch";
+import { calculatePersonalMatchmakingPrice, isPersonalMatchmakingLaunchActive, normalizePersonalMatchmakingCouponCode, PERSONAL_MATCHMAKING_LAUNCH, type PersonalMatchmakingPrice, type PersonalMatchmakingQuote } from "../shared/personalMatchmakingLaunch";
 
-export const PERSONAL_CODES = ["CLICK10", "DATABASE299", "DATABASE10"] as const;
+export const PERSONAL_CODES = ["CLICK", "CLICK10", "DATABASE299", "DATABASE10"] as const;
 export type PersonalQuoteInput = { email: string; personalToken?: string; couponCode?: string; launchRequested: boolean };
 export interface PersonalQuoteClaims extends PersonalMatchmakingPrice {
   version: string;
@@ -17,6 +17,8 @@ export interface PersonalQuoteClaims extends PersonalMatchmakingPrice {
   issuedAt: number;
   expiresAt: number;
   couponCode: string;
+  /** New authorization only; older DATABASE299 claims retain their member gate. */
+  publicDatabaseCredit?: boolean;
 }
 function secret() {
   const value = process.env.JWT_SECRET;
@@ -42,7 +44,7 @@ export function verifyPersonalQuote(token: string, email: string, personalToken?
     if (claims.version !== PERSONAL_MATCHMAKING_LAUNCH.policyVersion || !claims.id ||
       claims.emailHmac !== personalIdentityHmac(email) || claims.identityHmac !== personalIdentityHmac(email, personalToken) ||
       !Number.isSafeInteger(claims.amountAgorot) || claims.amountAgorot <= 0 || !Number.isSafeInteger(claims.expiresAt) ||
-      (couponCode !== undefined && couponCode.trim().toUpperCase() !== claims.couponCode)) throw new Error();
+      (couponCode !== undefined && normalizePersonalMatchmakingCouponCode(couponCode) !== claims.couponCode)) throw new Error();
     // Expiry is checked only in the reservation-winning callback. A retry must
     // retain and replay the original open process without repricing after expiry.
     return claims;
@@ -84,7 +86,7 @@ function hasPublicDatabase10Credit(code: string, now: number) {
 }
 
 export async function quotePersonalMatchmaking(input: PersonalQuoteInput, now = Date.now()): Promise<PersonalMatchmakingQuote> {
-  const code = input.couponCode?.trim().toUpperCase() || "";
+  const code = normalizePersonalMatchmakingCouponCode(input.couponCode);
   if (code && !(PERSONAL_CODES as readonly string[]).includes(code)) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "בקליק אישי ניתן להשתמש רק ב־CLICK10, DATABASE299 או DATABASE10. אין שילוב עם קופון אחר" });
   }
@@ -94,24 +96,24 @@ export async function quotePersonalMatchmaking(input: PersonalQuoteInput, now = 
   }
   const databaseCreditRequested = code === "DATABASE299" || code === "DATABASE10";
   const publicLaunchCredit = hasPublicDatabase10Credit(code, now);
+  const publicDatabaseCredit = code === "DATABASE299";
+  const publicCoupon = publicDatabaseCredit || publicLaunchCredit || code === "CLICK10";
   let member: Awaited<ReturnType<typeof verifiedPersonalMember>> = null;
   try {
     member = await verifiedPersonalMember(input.email, input.personalToken, now);
   } catch (error) {
     // A stale/unrelated bearer may use the public promotion, never account or
     // Plus privileges. Infrastructure failures must still fail closed.
-    if (!publicLaunchCredit || !(error instanceof TRPCError) || error.code !== "FORBIDDEN") throw error;
+    if (!publicCoupon || !(error instanceof TRPCError) || error.code !== "FORBIDDEN") throw error;
   }
-  if (databaseCreditRequested && !publicLaunchCredit && member && !member.paidDatabase) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "זיכוי המאגר מיועד למי שכבר רכשו חברות בתשלום במאגר" });
-  }
-  const price = calculatePersonalMatchmakingPrice({ launchRequested, databaseCreditRequested, publicLaunchCredit, verifiedPaidDatabase: !!member?.paidDatabase, verifiedPaidPlus: !!member?.paidPlus, now });
-  const requiresIdentityVerification = databaseCreditRequested && !publicLaunchCredit && !member;
+  const price = calculatePersonalMatchmakingPrice({ launchRequested, databaseCreditRequested, publicLaunchCredit, publicDatabaseCredit, verifiedPaidDatabase: !!member?.paidDatabase, verifiedPaidPlus: !!member?.paidPlus, now });
+  const requiresIdentityVerification = false;
   const expiresAt = Math.min(now + PERSONAL_MATCHMAKING_LAUNCH.quoteTtlMs,
     price.launchActive || price.priorityMeeting ? PERSONAL_MATCHMAKING_LAUNCH.endsAt : Number.MAX_SAFE_INTEGER);
   const claims: PersonalQuoteClaims = { ...price, version: PERSONAL_MATCHMAKING_LAUNCH.policyVersion, id: randomUUID(),
     emailHmac: personalIdentityHmac(input.email), identityHmac: personalIdentityHmac(input.email, input.personalToken),
-    verifiedSingleId: member?.singleId ?? null, issuedAt: now, expiresAt, couponCode: code };
+    verifiedSingleId: member?.singleId ?? null, issuedAt: now, expiresAt, couponCode: code,
+    ...(publicDatabaseCredit ? { publicDatabaseCredit: true } : {}) };
   return { ...price, expiresAt, requiresIdentityVerification, quoteToken: requiresIdentityVerification ? "" : signPersonalQuote(claims) };
 }
 
@@ -120,9 +122,10 @@ export async function preparePersonalMatchmakingOrder(claims: PersonalQuoteClaim
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "תוקף הצעת המחיר הסתיים. יש לבקש הצעה חדשה לפני פתיחת תשלום" });
   }
   const member = claims.verifiedSingleId ? await verifiedPersonalMember(input.email, input.personalToken, now) : null;
-  const publicLaunchCredit = claims.launchActive && hasPublicDatabase10Credit(claims.couponCode, claims.issuedAt);
+  const publicDatabaseCredit = (claims.publicDatabaseCredit === true && claims.couponCode === "DATABASE299") ||
+    (claims.launchActive && hasPublicDatabase10Credit(claims.couponCode, claims.issuedAt));
   if (claims.verifiedSingleId && (member?.singleId !== claims.verifiedSingleId ||
-    (claims.databaseCreditAgorot > 0 && !publicLaunchCredit && !member.paidDatabase) || (claims.priorityMeeting && !member.paidPlus))) {
+    (claims.databaseCreditAgorot > 0 && !publicDatabaseCredit && !member.paidDatabase) || (claims.priorityMeeting && !member.paidPlus))) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "הזכאות השתנתה. יש לאמת הצעת מחיר חדשה" });
   }
   const db = await getDb();

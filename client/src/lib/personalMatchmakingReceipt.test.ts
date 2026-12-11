@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { transformSync } from "esbuild";
+import * as launch from "../../../shared/personalMatchmakingLaunch";
 
 const NOW = Date.UTC(2026, 11, 8, 12);
 const PROOF = { trackingToken: "a".repeat(64), processToken: "synthetic-exact-process", expectedProduct: "personal_matchmaking", storedAt: NOW };
@@ -27,6 +28,7 @@ function harness(response: unknown, hasProof = true) {
   const utils = { client: { personalMatchmaking: { receiptStatus: { query: receiptStatus } }, payment: { checkoutStatus: { query: legacyPaymentStatus } } } };
   const modules: Record<string, any> = { react, "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "lucide-react": { CheckCircle2: "CheckCircle2", CircleAlert: "CircleAlert", Clock3: "Clock3", ShieldCheck: "ShieldCheck" },
+    "@shared/personalMatchmakingLaunch": launch,
     "@/lib/trpc": { trpc: { useUtils: () => utils } } };
   const context = createContext({ window: { location: { origin: "https://synthetic.example.test", search: "?paid=1&audience=isPlus" }, sessionStorage: {
     getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key),
@@ -64,10 +66,12 @@ describe("actual thank-you page with exact original payment proof", () => {
     h.render(); await vi.advanceTimersByTimeAsync(0);
     const text = h.text(h.render());
     expect(text).toContain("להשלמת ההרשמה למאגר, ללא תשלום נוסף");
+    expect(text).toContain("יישלח למייל קישור להרשמה למאגר");
     expect(text).not.toContain("תיקיות הספאם");
     const pending = harness({ status: "pending", registrationUrl: "/join?free_token=synthetic-invite" });
     pending.render(); await vi.advanceTimersByTimeAsync(0);
     expect(pending.text(pending.render())).not.toContain("להשלמת ההרשמה למאגר, ללא תשלום נוסף");
+    expect(pending.text(pending.render())).not.toContain("יישלח למייל קישור להרשמה למאגר");
     pending.unmount();
   });
   it("does not infer benefits from SDK success, URL claims or absent stored proof", async () => {

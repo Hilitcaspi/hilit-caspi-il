@@ -9,7 +9,7 @@ import { track } from "@/lib/track";
 import { trackLead, trackViewContent } from "@/lib/metaPixel";
 import { PERSONAL_MATCHMAKING_FAQ, PERSONAL_MATCHMAKING_OFFER } from "@shared/personalMatchmakingOffer";
 import { personalMatchmakingLaunchFromSearch, PERSONAL_MATCHMAKING_PRIORITY_TEXT } from "@/lib/personalMatchmakingCheckout";
-import { isPersonalMatchmakingLaunchActive } from "@shared/personalMatchmakingLaunch";
+import { isPersonalMatchmakingLaunchActive, normalizePersonalMatchmakingCouponCode } from "@shared/personalMatchmakingLaunch";
 
 const HERO_IMG = "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-hero_30e4b53c.png";
 const ABOUT_IMG = "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-about_1da3754a.jpg";
@@ -20,12 +20,12 @@ const includes = ["60 דקות איתי, הילית כספי, באופן איש�
 export default function PersonalMatchmakingSales() {
   const [showSticky, setShowSticky] = useState(false);
   const [requestedCoupon, setRequestedCoupon] = useState(() => {
-    const code = new URLSearchParams(window.location.search).get("coupon")?.trim().toUpperCase();
+    const code = normalizePersonalMatchmakingCouponCode(new URLSearchParams(window.location.search).get("coupon") || undefined);
     return code && ["DATABASE299", "DATABASE10", "CLICK10"].includes(code) ? code : undefined;
   });
   const [entry] = useState(() => {
     const params = new URLSearchParams(window.location.search);
-    const coupon = params.get("coupon")?.trim().toUpperCase();
+    const coupon = normalizePersonalMatchmakingCouponCode(params.get("coupon") || undefined);
     return { email: params.get("email")?.trim() || "", token: params.get("token") || "", launchRequested: personalMatchmakingLaunchFromSearch(window.location.search) || coupon === "CLICK10" || coupon === "DATABASE10" };
   });
   const [checkoutVisible, setCheckoutVisible] = useState(false);
@@ -181,7 +181,7 @@ export default function PersonalMatchmakingSales() {
               <p className="text-sm font-medium text-[#ffe27c]">קליק אישי עם הילית כספי</p><h3 className="mt-2 text-xl font-bold">פגישה אחת. חיפוש אישי. חיבורים חדשים.</h3>
               <div className="my-6"><p className="text-sm font-bold">המחיר וההטבות המאומתים מופיעים בסיכום הקופה</p><p className="mt-2 text-xs text-white/75">פריסה עד 5 תשלומים · המשך חיפוש עד השלמת כל 5 או 6 ההצעות במסלול שאושר, ללא תוספת תשלום</p></div>
               <ul className="space-y-3">{includes.map(item => <li key={item} className="flex items-start gap-2 text-sm leading-6 text-white/90"><Check size={16} className="mt-1 shrink-0 text-[#ffe27c]" aria-hidden="true"/>{item}</li>)}</ul>
-              <div className="mt-6 rounded-xl border border-[#ffe27c]/30 bg-white/5 p-4"><p className="text-sm font-bold text-[#ffe27c]">כבר שילמת על המאגר?</p><p className="mt-2 text-xs leading-6 text-white/85">קוד <b dir="ltr" className="text-white">{memberLaunch ? "DATABASE10" : "DATABASE299"}</b> {memberLaunch ? "מקזז 299 ₪ ונותן 10% נוספים על היתרה עד סוף שישי, 11.12. אפשר להמשיך ישירות לתשלום, ללא המתנה למייל אימות." : "מקזז 299 ₪ לאחר אימות רכישת המאגר דרך הקישור האישי, למסלול קליק אישי בלבד."} זהו קיזוז ממחיר המסלול, לא החזר כספי.</p><button type="button" onClick={() => goToCheckout("member_offer", true)} className="mt-2 min-h-11 text-xs font-bold text-[#ffe27c] underline underline-offset-4">להחלת הקוד בקופה</button></div>
+              <div className="mt-6 rounded-xl border border-[#ffe27c]/30 bg-white/5 p-4"><p className="text-sm font-bold text-[#ffe27c]">כבר שילמת על המאגר?</p><p className="mt-2 text-xs leading-6 text-white/85">קוד <b dir="ltr" className="text-white">{memberLaunch ? "DATABASE10" : "DATABASE299"}</b> {memberLaunch ? "מקזז 299 ₪ ונותן 10% נוספים על היתרה עד סוף שישי, 11.12. אפשר להמשיך ישירות לתשלום, ללא המתנה למייל אימות." : "מקזז 299 ₪ במסלול קליק אישי בלבד. אפשר להמשיך ישירות לתשלום, ללא מייל אימות."} זהו קיזוז ממחיר המסלול, לא החזר כספי.</p><button type="button" onClick={() => goToCheckout("member_offer", true)} className="mt-2 min-h-11 text-xs font-bold text-[#ffe27c] underline underline-offset-4">להחלת הקוד בקופה</button></div>
             </div>
             <div id="personal-matchmaking-checkout" className="p-5 sm:p-6 md:p-8">
               <h3 className="text-xl font-bold">מכאן מתחילים</h3><p className="mt-2 mb-5 text-sm leading-7 text-[#625c6c]">אחרי אישור התשלום ניצור קשר בתוך יום עסקים לתיאום הפגישה האישית שלנו.</p>

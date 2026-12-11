@@ -86,6 +86,9 @@ describe("personal matchmaking optional installments actual Grow payload", () =>
   it.each([
     { code: "", amountAgorot: 255000, sum: "2550", member: false },
     { code: "CLICK10", amountAgorot: 229500, sum: "2295", member: false },
+    { code: "CLICK", amountAgorot: 229500, sum: "2295", member: false },
+    { code: "DATABASE299", amountAgorot: 225100, sum: "2251", member: false },
+    { code: "DATABASE299", amountAgorot: 225100, sum: "2251", member: true },
     { code: "DATABASE10", amountAgorot: 202590, sum: "2025.9", member: false },
     { code: "DATABASE10", amountAgorot: 202590, sum: "2025.9", member: true },
   ])("keeps $code total $sum and offers up to five without forcing five", async ({ code, amountAgorot, sum, member }) => {
@@ -112,14 +115,25 @@ describe("personal matchmaking optional installments actual Grow payload", () =>
     expect(h.db.insert.mock.invocationCallOrder[0]).toBeLessThan(mocks.fetch.mock.invocationCallOrder[0]);
   });
 
-  it("public DATABASE10 needs a signed quote, not member identity proof", async () => {
+  it.each(["DATABASE10", "DATABASE299", "CLICK10", "CLICK"])("public %s needs a signed quote, not member identity proof", async couponCode => {
     harness();
-    const quote = await quotePersonalMatchmaking({ email, couponCode: "DATABASE10", launchRequested: false }, now);
-    expect(quote).toMatchObject({ requiresIdentityVerification: false, amountAgorot: 202590, priorityMeeting: false });
+    const quote = await quotePersonalMatchmaking({ email, couponCode, launchRequested: false }, now);
+    expect(quote).toMatchObject({ requiresIdentityVerification: false, priorityMeeting: false });
     expect(quote.quoteToken).not.toBe("");
-    await expect(appRouter.createCaller(context).payment.createProcess({ ...input, couponCode: "DATABASE10" }))
+    await expect(appRouter.createCaller(context).payment.createProcess({ ...input, couponCode }))
       .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["DATABASE299", "CLICK10", "CLICK"])("stale optional bearer never blocks public %s installments or grants a profile", async couponCode => {
+    const h = harness(); const staleToken = "synthetic-stale-member-proof";
+    const quote = await quotePersonalMatchmaking({ email, personalToken: staleToken, couponCode, launchRequested: false }, now);
+    await appRouter.createCaller(context).payment.createProcess({ ...input, personalToken: staleToken, couponCode, quoteToken: quote.quoteToken });
+    const form = paymentForm();
+    expect(form.get("sum")).toBe(couponCode === "DATABASE299" ? "2251" : "2295");
+    expect(form.get("maxPaymentNum")).toBe("5");
+    expect(form.has("paymentNum")).toBe(false);
+    expect(h.order).toMatchObject({ verifiedSingleId: null, priorityMeeting: false, proposalTarget: 5 });
   });
 
   it("retains the dedicated TEST1 override as exactly one payment, never five", async () => {

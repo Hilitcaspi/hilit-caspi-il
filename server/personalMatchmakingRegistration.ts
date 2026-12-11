@@ -63,3 +63,25 @@ export async function personalRegistrationUrl(purchase: PersonalMatchmakingPurch
     !validateFreeAccessTokenState(invite, purchase.email).valid) return null;
   const url = new URL("https://hilitcaspi.com/join"); url.searchParams.set("free_token", token); return url.toString();
 }
+
+/** Private delivery-only capability. NEVER return this through a receipt/RPC:
+ * delivery to the immutable purchase email establishes access to that mailbox.
+ * Unlike personalRegistrationUrl, this may resume an unverified existing draft. */
+export async function personalRegistrationEmailDestination(purchase: PersonalMatchmakingPurchase): Promise<{ url: string; kind: "registration" | "questionnaire" | "profile" } | null> {
+  if (purchase.status === "requires_review") return null;
+  const db = await getDb(); if (!db) throw new Error("personal_registration_database_unavailable");
+  const profiles = await db.select().from(singles).where(sql`LOWER(TRIM(${singles.email})) = ${purchase.email}`).limit(2);
+  if (profiles.length > 1) return null;
+  const profile = profiles[0];
+  if (!profile) {
+    const url = await personalRegistrationUrl(purchase);
+    return url ? { url, kind: "registration" } : null;
+  }
+  if (profile.email?.trim().toLowerCase() !== purchase.email || profile.isSeed || (profile.market != null && profile.market !== "il") || !profile.isPaid) return null;
+  // A closed, completed profile stays closed. Sign-in never changes its state.
+  if (profile.questionnaireCompletedAt) return { url: "https://hilitcaspi.com/my-profile", kind: "profile" };
+  if (!profile.questionnaireToken) return null;
+  const url = new URL("https://hilitcaspi.com/join/questionnaire");
+  url.searchParams.set("token", profile.questionnaireToken);
+  return { url: url.toString(), kind: "questionnaire" };
+}

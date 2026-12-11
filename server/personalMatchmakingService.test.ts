@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ getDb: vi.fn(), paymentProof: vi.fn(), registration: vi.fn(), url: vi.fn(), progress: vi.fn(), forbidden: vi.fn(() => { throw new Error("External effect forbidden"); }) }));
+const mocks = vi.hoisted(() => ({ getDb: vi.fn(), paymentProof: vi.fn(), registration: vi.fn(), url: vi.fn(), progress: vi.fn(), email: vi.fn(), forbidden: vi.fn(() => { throw new Error("External effect forbidden"); }) }));
 vi.mock("./db", () => ({ getDb: mocks.getDb }));
 vi.mock("./growInquiry", () => ({ verifyGrowTransaction: mocks.forbidden }));
 vi.mock("./checkoutPaymentStatus", () => ({ getCheckoutPaymentStatus: mocks.paymentProof }));
 vi.mock("./personalMatchmakingReceipt", () => ({ getPersonalMatchmakingPaymentProof: mocks.paymentProof }));
 vi.mock("./personalMatchmakingRegistration", () => ({ ensurePersonalRegistration: mocks.registration, personalRegistrationUrl: mocks.url }));
 vi.mock("./personalMatchmakingProposals", () => ({ loadPersonalProposalProgress: mocks.progress }));
+vi.mock("./personalMatchmakingEmail", () => ({ sendPersonalMatchmakingPaymentEmail: mocks.email }));
 import { completedPayments, growPaymentReceipts, paymentLeads, personalMatchmakingOrders, personalMatchmakingPurchases, singles, type PersonalMatchmakingPurchase } from "../drizzle/schema";
 import { encryptGrowReferences, growReceiptKey } from "./growPaymentAccounting";
-import { fulfillPersonalMatchmaking, personalMatchmakingReceiptStatus, personalPurchaseView, setPersonalMatchmakingMeeting } from "./personalMatchmakingService";
+import { activatePersonalMatchmakingProfile, fulfillPersonalMatchmaking, linkPersonalMatchmakingAfterQuestionnaire, personalMatchmakingReceiptStatus, personalPurchaseView, setPersonalMatchmakingMeeting } from "./personalMatchmakingService";
 import { PERSONAL_MATCHMAKING_LAUNCH } from "../shared/personalMatchmakingLaunch";
 const now = Date.parse("2026-12-09T12:00:00+02:00");
 const input = { transactionId: "123456789", processToken: "synthetic-process", email: "synthetic@example.test", amountAgorot: 202590, fullName: "Synthetic QA", phone: "0500000000" };
@@ -26,6 +27,7 @@ function harness(data = fixture()) {
     select: vi.fn(() => {
       let table: unknown;
       const chain: any = { from: (value: unknown) => { table = value; return chain; }, where: () => chain,
+        orderBy: () => chain,
         limit: async () => { const row = table === growPaymentReceipts ? data.receipt : table === completedPayments ? data.ledger : table === personalMatchmakingOrders ? data.order : table === personalMatchmakingPurchases ? data.purchase : table === singles ? data.profile : null; return row ? [row] : []; } };
       return chain;
     }),
@@ -44,6 +46,13 @@ describe("dedicated verified personal fulfillment", () => {
     const h = harness(); expect(await fulfillPersonalMatchmaking(input)).toEqual({ purchaseId: 1, requiresReview: false });
     expect(h.data.purchase).toMatchObject({ proposalTarget: 6, priorityMeeting: true, status: "pending_profile", singleId: null, orderId: "synthetic-order" });
     expect(h.db.insert).toHaveBeenCalledWith(personalMatchmakingPurchases); expect(mocks.registration).toHaveBeenCalledOnce();
+    expect(mocks.email).toHaveBeenCalledWith(h.data.purchase);
+    expect(mocks.registration.mock.invocationCallOrder[0]).toBeLessThan(mocks.email.mock.invocationCallOrder[0]);
+  });
+  it("retains the successful purchase when transactional delivery throws", async () => {
+    const h = harness(); mocks.email.mockRejectedValueOnce(new Error("private provider data"));
+    await expect(fulfillPersonalMatchmaking(input)).resolves.toEqual({ purchaseId: 1, requiresReview: false });
+    expect(h.data.purchase.status).toBe("pending_profile");
   });
   it("duplicate callback leaves immutable target/price/identity untouched and repairs access", async () => {
     const h = harness(); await fulfillPersonalMatchmaking(input); const original = { ...h.data.purchase };
@@ -52,6 +61,7 @@ describe("dedicated verified personal fulfillment", () => {
   it.each(["notification_only", "duplicate_existing", "review"])("does not fulfill receipt state %s", async state => {
     const data = fixture(); data.receipt.state = state; const h = harness(data);
     await expect(fulfillPersonalMatchmaking(input)).rejects.toThrow("personal_payment_not_verified"); expect(h.db.insert).not.toHaveBeenCalled(); expect(mocks.registration).not.toHaveBeenCalled();
+    expect(mocks.email).not.toHaveBeenCalled();
   });
   it("does not fulfill TEST1 diagnostics or wrong product ledger", async () => {
     const data = fixture(); data.ledger.couponCode = "TEST1"; const h = harness(data); await expect(fulfillPersonalMatchmaking(input)).rejects.toThrow(); expect(h.db.insert).not.toHaveBeenCalled();
@@ -63,6 +73,7 @@ describe("dedicated verified personal fulfillment", () => {
   it("persists confirmed amount mismatch for CRM review but grants no bonuses/access", async () => {
     const data = fixture(); data.order.amountAgorot = 229500; const h = harness(data); expect(await fulfillPersonalMatchmaking(input)).toMatchObject({ requiresReview: true });
     expect(h.data.purchase).toMatchObject({ status: "requires_review", proposalTarget: 5, priorityMeeting: false, databaseCreditAgorot: 0, orderId: null }); expect(mocks.registration).not.toHaveBeenCalled();
+    expect(mocks.email).not.toHaveBeenCalled();
   });
   it("links completed eligible profile and sets queue without starting meeting clock", async () => {
     const data = fixture(); data.profile = { id: 7, email: input.email, isActive: true, isSeed: false, market: "il", questionnaireCompletedAt: now, photoUrl: "synthetic-photo", dnaType: "anchor", age: 30, gender: "female", city: "Synthetic", personalMatchmakingStartedAt: now - 50000 }; const h = harness(data);
@@ -90,10 +101,42 @@ describe("strict read-only service receipt", () => {
     mocks.paymentProof.mockResolvedValue({ status: "confirmed", product: "personal_matchmaking", amountAgorot: input.amountAgorot, currency: "ILS", confirmedAt: now });
     expect(await personalMatchmakingReceiptStatus(proof)).toMatchObject({ status: "confirmed", proposalTarget: 6, priorityMeeting: true, registrationUrl: "https://hilitcaspi.com/join?free_token=synthetic" });
     expect(h.db.insert).not.toHaveBeenCalled(); expect(h.db.update).not.toHaveBeenCalled(); expect(mocks.registration).not.toHaveBeenCalled();
+    expect(mocks.email).not.toHaveBeenCalled();
   });
   it("never exposes buyer URL when purchase email mismatches verified ledger", async () => {
     const data = fixture(); data.purchase = { id: 1, ...data.order, transactionId: input.transactionId, email: "other@example.test" }; harness(data);
     mocks.paymentProof.mockResolvedValue({ status: "confirmed", amountAgorot: input.amountAgorot });
     expect(await personalMatchmakingReceiptStatus(proof)).toEqual({ status: "review" }); expect(mocks.url).not.toHaveBeenCalled();
+  });
+});
+
+describe("native post-questionnaire personal CRM linkage", () => {
+  const identity = { email: input.email, personalToken: "synthetic-owned-profile-token" };
+  function completedProfile() { return { id: 7, email: input.email, questionnaireToken: identity.personalToken, isActive: true, isSeed: false, market: "il", questionnaireCompletedAt: now, photoUrl: "photo", dnaType: "anchor", age: 30, gender: "female", city: "Synthetic" }; }
+  it("links a profile absent at payment time after real completion, with no new mail or clock", async () => {
+    const h = harness(); await fulfillPersonalMatchmaking(input); mocks.email.mockClear(); mocks.registration.mockClear(); h.writes.length = 0;
+    h.data.profile = completedProfile();
+    await expect(linkPersonalMatchmakingAfterQuestionnaire(identity)).resolves.toMatchObject({ success: true, profileCompleted: true });
+    expect(h.writes.find(w => w.table === personalMatchmakingPurchases).values).toMatchObject({ singleId: 7, status: "awaiting_meeting" });
+    expect(h.writes.find(w => w.table === singles && w.values.isPersonalMatchmaking).values).not.toHaveProperty("isActive");
+    expect(h.data.purchase.meetingAt).toBeNull(); expect(h.data.purchase.serviceEndsAt).toBeNull();
+    expect(mocks.email).not.toHaveBeenCalled(); expect(mocks.registration).not.toHaveBeenCalled();
+  });
+  it("does not link an incomplete or closed profile or manufacture consent", async () => {
+    const h = harness(); await fulfillPersonalMatchmaking(input); h.writes.length = 0; h.db.transaction.mockClear();
+    h.data.profile = { ...completedProfile(), questionnaireCompletedAt: null, isActive: false };
+    expect(await activatePersonalMatchmakingProfile(identity)).toMatchObject({ profileCompleted: false });
+    expect(h.db.transaction).not.toHaveBeenCalled();
+    expect(h.writes.every(w => !Object.keys(w.values).some(k => /consent|isActive/.test(k)))).toBe(true);
+  });
+  it("rejects a non-owner token before any mutation", async () => {
+    const h = harness(); h.data.profile = completedProfile();
+    await expect(linkPersonalMatchmakingAfterQuestionnaire({ ...identity, personalToken: "wrong-token" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(h.db.update).not.toHaveBeenCalled();
+  });
+  it("ordinary database registration with no personal purchase is a no-op", async () => {
+    const h = harness(); h.data.profile = completedProfile();
+    await expect(linkPersonalMatchmakingAfterQuestionnaire(identity)).resolves.toBeNull();
+    expect(h.db.update).not.toHaveBeenCalled(); expect(mocks.email).not.toHaveBeenCalled();
   });
 });
