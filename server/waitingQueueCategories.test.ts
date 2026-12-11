@@ -12,9 +12,9 @@ describe("waiting category policy (actual API helper, synthetic data only)", () 
   it("uses independent overlapping categories and counts each person once per category", () => {
     const profiles = [profile(1, 25, { photoUrl: " ", isMatchingDifficult: true, isPersonalMatchmaking: true, isVipWeekly: true }), profile(2, 1, { isMatchingDifficult: true }), profile(3, 2)];
     const facts = evidence({ feedbackAttentionIds: new Set([1, 2]), blockingIds: new Set([1]) });
-    const expected = { over14: 1, neverDelivered: 3, fromFeedback: 2, missingPhoto: 1, blocked: 1, difficulty: 2, personalMatchmaking: 1, vipWeekly: 1 };
+    const expected = { over14: 1, neverDelivered: 3, fromFeedback: 2, missingPhoto: 1, blocked: 1, difficulty: 1, personalMatchmaking: 1, vipWeekly: 1 };
     for (const category of WAITING_QUEUE_CATEGORIES) expect(selectWaitingQueueCategory(profiles, facts, { category, now }).summary).toEqual(expected);
-    for (const category of WAITING_QUEUE_CATEGORIES) expect(selectWaitingQueueCategory(profiles, facts, { category, now }).items.some(p => p.id === 1)).toBe(true);
+    for (const category of WAITING_QUEUE_CATEGORIES) expect(selectWaitingQueueCategory(profiles, facts, { category, now }).items.some(p => p.id === 1)).toBe(category !== "difficulty");
   });
 
   it("keeps personal matchmaking and VIP as independent overlapping categories", () => {
@@ -62,21 +62,44 @@ describe("waiting category policy (actual API helper, synthetic data only)", () 
     expect(selectWaitingQueueCategory(profiles, facts, { now, category: "difficulty" }).items[0]).toMatchObject({ id: 1, isCoachingClient: true, isNotBasic: true });
   });
 
-  it("only overdue excludes active recipient-delivered connections; difficulty remains a persistent marker view", () => {
-    const profiles = [profile(1, 40, { isMatchingDifficult: true, photoUrl: null }), profile(2, 40)];
-    const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[1, now - 30 * day]]), activeDeliveredConnectionIds: new Set([1]), blockingIds: new Set([1, 2]), feedbackAttentionIds: new Set([1]) });
-    expect(selectWaitingQueueCategory(profiles, facts, { now }).items.map(p => p.id)).toEqual([2]);
-    expect(selectWaitingQueueCategory(profiles, facts, { category: "difficulty", now }).items.map(p => p.id)).toEqual([1]);
+  it("difficulty excludes either active evidence source while other operational categories retain their policy", () => {
+    const profiles = [profile(1, 40, { isMatchingDifficult: true, photoUrl: null }), profile(2, 40, { isMatchingDifficult: true }), profile(3, 40, { isMatchingDifficult: true })];
+    const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[1, now - 30 * day], [2, now - 30 * day]]), activeDeliveredConnectionIds: new Set([1]), blockingIds: new Set([2, 3]), feedbackAttentionIds: new Set([1]) });
+    expect(selectWaitingQueueCategory(profiles, facts, { now }).items.map(p => p.id)).toEqual([3, 2]);
+    expect(selectWaitingQueueCategory(profiles, facts, { category: "difficulty", now })).toMatchObject({ total: 0, items: [], summary: { difficulty: 0 } });
+    for (const category of ["feedback", "missingPhoto"] as const) expect(selectWaitingQueueCategory(profiles, facts, { category, now }).items.some(p => p.id === 1)).toBe(true);
+    expect(selectWaitingQueueCategory(profiles, facts, { category: "blocked", now }).items.map(p => p.id)).toEqual([3, 2]);
+  });
+
+  it.each([[now - 14 * day - 1, 1], [now - 14 * day, 0], [now - 14 * day + 1, 0], [now, 0]])("requires strictly more than 14 days since accepted delivery %s", (acceptedAt, total) => {
+    const marked = Object.freeze(profile(1, 40, { isMatchingDifficult: true, matchingDifficultyNote: "Private reason" }));
+    const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[1, acceptedAt]]) });
+    expect(selectWaitingQueueCategory([marked], facts, { category: "difficulty", now })).toMatchObject({ total, summary: { difficulty: total } });
+    expect(marked).toMatchObject({ isMatchingDifficult: true, matchingDifficultyNote: "Private reason" });
+  });
+
+  it("explicit unmark prevents return even after the delivery waiting period", () => {
+    const marked = profile(1, 40, { isMatchingDifficult: true, matchingDifficultyNote: "Private reason" });
+    const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[1, now - 30 * day]]) });
+    expect(selectWaitingQueueCategory([marked], facts, { category: "difficulty", now }).total).toBe(1);
+    expect(selectWaitingQueueCategory([{ ...marked, isMatchingDifficult: false }], facts, { category: "difficulty", now })).toMatchObject({ total: 0, summary: { difficulty: 0 } });
+    expect(marked.matchingDifficultyNote).toBe("Private reason");
+  });
+
+  it("preserves feedback, missing-photo and blocked categories independently of difficulty availability", () => {
+    const profiles = [profile(1, 40, { isMatchingDifficult: true, photoUrl: null })];
+    const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[1, now]]), activeDeliveredConnectionIds: new Set([1]), blockingIds: new Set([1]), feedbackAttentionIds: new Set([1]) });
+    expect(selectWaitingQueueCategory(profiles, facts, { category: "difficulty", now }).total).toBe(0);
     for (const category of ["feedback", "missingPhoto", "blocked"] as const) expect(selectWaitingQueueCategory(profiles, facts, { category, now }).items.some(p => p.id === 1)).toBe(true);
   });
 
   it("prioritizes never-received marked profiles then oldest actual receipt with deterministic ties, only in difficulty", () => {
     const profiles = [profile(9, 1, { isMatchingDifficult: true }), profile(7, 1, { isMatchingDifficult: true }), profile(5, 100, { isMatchingDifficult: true }), profile(4, 100, { isMatchingDifficult: true }), profile(3, 100, { isMatchingDifficult: true })];
-    const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[5, now - 30 * day], [4, now - 30 * day], [3, now - day]]) });
+    const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[5, now - 30 * day], [4, now - 30 * day], [3, now - 20 * day]]) });
     expect(selectWaitingQueueCategory(profiles, facts, { category: "difficulty", now }).items.map(p => p.id)).toEqual([7, 9, 4, 5, 3]);
     expect(selectWaitingQueueCategory(profiles, facts, { category: "difficulty", now, sortOrder: "longest" }).items.map(p => p.id)).toEqual([7, 9, 4, 5, 3]);
     expect(selectWaitingQueueCategory(profiles, facts, { category: "difficulty", now, sortOrder: "shortest" }).items.map(p => p.id)).toEqual([3, 4, 5, 7, 9]);
-    expect(selectWaitingQueueCategory(profiles, facts, { now }).items.map(p => p.id)).toEqual([4, 5]);
+    expect(selectWaitingQueueCategory(profiles, facts, { now }).items.map(p => p.id)).toEqual([4, 5, 3]);
   });
 
   it("uses latest accepted per-recipient delivery and ignores invalid timestamps", () => {
@@ -104,7 +127,8 @@ describe("waiting category policy (actual API helper, synthetic data only)", () 
     expect(selectWaitingQueueCategory([], evidence(), { now }).summary).toEqual(emptyWaitingQueueSummary());
     const waiting = profile(1, 1, { isMatchingDifficult: true, email: "a@example.test" });
     const candidate = profile(2, 20, { email: "b@example.test" });
-    expect(selectWaitingQueueCategory([waiting], evidence({ blockingIds: new Set([1]) }), { now, category: "difficulty" }).total).toBe(1);
+    expect(selectWaitingQueueCategory([waiting], evidence({ blockingIds: new Set([1]) }), { now, category: "difficulty" }).total).toBe(0);
+    expect(selectWaitingQueueCategory([{ ...waiting, photoUrl: null }], evidence(), { now, category: "difficulty" }).total).toBe(1);
     expect(canSuggestNewMatch(waiting, candidate, new Set([1]), new Set())).toBe(false);
     expect(canSuggestNewMatch({ ...waiting, photoUrl: null }, candidate, new Set(), new Set())).toBe(false);
   });

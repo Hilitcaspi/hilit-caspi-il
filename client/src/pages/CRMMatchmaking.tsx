@@ -950,6 +950,7 @@ export default function CRMMatchmaking() {
     tokenAUsedAt?: number | null; tokenBUsedAt?: number | null;
     emailAOpenedAt?: number | null; emailBOpenedAt?: number | null;
     singleAName?: string; singleBName?: string;
+    singleAReviewInterestAt?: number; singleBReviewInterestAt?: number;
     singleAGender?: string; singleBGender?: string;
     singleACity?: string; singleBCity?: string;
     singleAAge?: number; singleBAge?: number;
@@ -2716,9 +2717,9 @@ export default function CRMMatchmaking() {
                         <Badge className={`text-xs ${cfg.color}`}>{cfg.icon} {cfg.label}</Badge>
                         <div className="flex items-center gap-2 flex-wrap text-sm font-semibold text-[#191265]">
                           <ProfilePhoto profile={comparisonProfile(persons[0])} size="small" onPhoto={setLightboxUrl} />
-                          <span className={`inline-flex flex-wrap items-center gap-1 rounded-lg px-2 py-1 ${profileStaffSurface(comparisonProfile(persons[0]), "")}`}>{match.singleAName}<PersonalMatchmakingBadge profile={comparisonProfile(persons[0])} /><ProfileStaffMarkers profile={comparisonProfile(persons[0])} compact hidePersonalMatchmaking /></span><span className="text-[#727272]">+</span>
+                          <span className={`inline-flex flex-wrap items-center gap-1 rounded-lg px-2 py-1 ${profileStaffSurface(comparisonProfile(persons[0]), "")}`}>{match.singleAName}<PersonalMatchmakingBadge profile={comparisonProfile(persons[0])} /><ProfileStaffMarkers profile={comparisonProfile(persons[0])} compact hidePersonalMatchmaking />{match.singleAReviewInterestAt != null && <Badge className="bg-blue-50 text-blue-800 text-[10px]">ביקש בדיקת אפשרות</Badge>}</span><span className="text-[#727272]">+</span>
                           <ProfilePhoto profile={comparisonProfile(persons[1])} size="small" onPhoto={setLightboxUrl} />
-                          <span className={`inline-flex flex-wrap items-center gap-1 rounded-lg px-2 py-1 ${profileStaffSurface(comparisonProfile(persons[1]), "")}`}>{match.singleBName}<PersonalMatchmakingBadge profile={comparisonProfile(persons[1])} /><ProfileStaffMarkers profile={comparisonProfile(persons[1])} compact hidePersonalMatchmaking /></span>
+                          <span className={`inline-flex flex-wrap items-center gap-1 rounded-lg px-2 py-1 ${profileStaffSurface(comparisonProfile(persons[1]), "")}`}>{match.singleBName}<PersonalMatchmakingBadge profile={comparisonProfile(persons[1])} /><ProfileStaffMarkers profile={comparisonProfile(persons[1])} compact hidePersonalMatchmaking />{match.singleBReviewInterestAt != null && <Badge className="bg-blue-50 text-blue-800 text-[10px]">ביקש בדיקת אפשרות</Badge>}</span>
                         </div>
                         {!(match as any).singleAQuestionnaireCompleted && <span className="text-[9px] bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded-full font-semibold">⚠️ {match.singleAName?.split(" ")[0]} ללא שאלון</span>}
                         {!(match as any).singleBQuestionnaireCompleted && <span className="text-[9px] bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded-full font-semibold">⚠️ {match.singleBName?.split(" ")[0]} ללא שאלון</span>}

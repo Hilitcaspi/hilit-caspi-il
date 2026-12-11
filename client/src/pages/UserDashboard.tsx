@@ -14,6 +14,7 @@ import PersonalMatchmakingMemberOffer from "@/components/PersonalMatchmakingMemb
 import EssentialEmailOptIn from "@/components/EssentialEmailOptIn";
 import GrowWallet from "@/components/GrowWallet";
 import AnonymousBoostSilhouette from "@/components/AnonymousBoostSilhouette";
+import InitialReviewCandidates from "@/components/InitialReviewCandidates";
 import { trpc } from "@/lib/trpc";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -718,8 +719,10 @@ function MatchBoostCard({
 export function MatchCard({ match, email, token }: { match: any; email: string; token: string }) {
   const isReleased = Boolean(match.returnedToPoolAt);
   const isEnded = match.matchDetailStatus === "ended";
-  const isHistorical = isReleased || isEnded || match.status === "rejected" || match.status === "expired";
+  const isExpired = match.status === "expired" || (match.status === "proposed" && typeof match.approvalExpiresAt === "number" && match.approvalExpiresAt > 0 && match.approvalExpiresAt <= Date.now());
+  const isHistorical = isReleased || isEnded || match.status === "rejected" || isExpired;
   const statusInfo = isReleased ? STATUS_LABELS.released : isEnded ? STATUS_LABELS.ended
+    : isExpired ? STATUS_LABELS.expired
     : match.status === "matched" && match.contactRevealed !== true ? STATUS_LABELS.checking
     : (STATUS_LABELS[match.status] || STATUS_LABELS.pending);
   const [showReleaseConfirm, setShowReleaseConfirm] = useState(false);
@@ -750,7 +753,7 @@ export function MatchCard({ match, email, token }: { match: any; email: string; 
             </span>
           )}
         </div>
-        {match.score && (
+        {match.proposalSent === true && match.score && (
           <span className="text-xs text-[#727272]">
             התאמה: <strong className="text-[#191265]">{Math.round(match.score)}%</strong>
           </span>
@@ -906,7 +909,7 @@ export function MatchCard({ match, email, token }: { match: any; email: string; 
         </div>
       )}
 
-      {!isReleased && !isEnded && match.status === 'expired' && (
+      {!isReleased && !isEnded && isExpired && (
         <div className="p-5 text-center text-[#727272] text-sm">
           <p>חלון האישור של ההצעה הסתיים. ההצעה והתגובה שלך נשמרות כאן בהיסטוריה.</p>
         </div>
@@ -932,8 +935,8 @@ export function MatchCard({ match, email, token }: { match: any; email: string; 
 
       {!isHistorical && match.status === 'pending' && (
         <div className="p-5 text-center text-[#727272] text-sm">
-          <p>הילית בוחנת את ההתאמה. תקבל/י עדכון בקרוב.</p>
-          <p className="mt-2 text-xs leading-5 text-[#999]">אחוז ההתאמה משקף פוטנציאל לפי נתוני הפרופילים. לפני שליחה הילית בוחנת גם זמינות, סטטוס נוכחי והתאמה אנושית.</p>
+          <p>אפשרות ראשונית · טרם אושרה לשליחה</p>
+          <p className="mt-2 text-xs leading-5 text-[#999]">האפשרויות עשויות להשתנות לפני שליחה</p>
         </div>
       )}
 
@@ -1190,7 +1193,7 @@ export default function UserDashboard() {
     );
   }
 
-  const { profile, matches: myMatches, dnaResult, hasCompletedQuestionnaire, questionnaireToken } = data;
+  const { profile, matches: myMatches, reviewCandidates, reviewState, dnaResult, hasCompletedQuestionnaire, questionnaireToken } = data;
 
   // Blocked/removed users see a "profile removed" message
   const REMOVED_PROFILES: Record<string, string> = {
@@ -1211,14 +1214,13 @@ export default function UserDashboard() {
     );
   }
 
-  const activeMatches = myMatches.filter((m: any) => (m.status === "proposed" || m.status === "matched") && !m.returnedToPoolAt && m.matchDetailStatus !== "ended");
-  const allPendingMatches = myMatches
-    .filter((m: any) => m.status === "pending" && !m.returnedToPoolAt && m.matchDetailStatus !== "ended")
-    .sort((a: any, b: any) => Number(b.score || 0) - Number(a.score || 0));
-  const preferredPendingMatches = allPendingMatches.filter((m: any) => Number(m.score || 0) >= 65);
-  const pendingMatches = preferredPendingMatches.length > 0 ? preferredPendingMatches : allPendingMatches;
-  const historyMatches = myMatches
-    .filter((m: any) => m.status === "rejected" || m.status === "expired" || m.returnedToPoolAt || m.matchDetailStatus === "ended")
+  // Only explicit server delivery proof belongs to proposal counts and history.
+  // Initial options are a separate backend projection, never derived from matches.
+  const sentMatches = myMatches.filter((m: any) => m.proposalSent === true);
+  const hasExpiredOwnProposal = (m: any) => m.status === "proposed" && typeof m.approvalExpiresAt === "number" && m.approvalExpiresAt > 0 && m.approvalExpiresAt <= Date.now();
+  const activeMatches = sentMatches.filter((m: any) => (m.status === "proposed" || m.status === "matched") && !m.returnedToPoolAt && m.matchDetailStatus !== "ended" && !hasExpiredOwnProposal(m));
+  const historyMatches = sentMatches
+    .filter((m: any) => m.status === "rejected" || m.status === "expired" || m.returnedToPoolAt || m.matchDetailStatus === "ended" || hasExpiredOwnProposal(m))
     .sort((a: any, b: any) => Number(b.proposedAt || 0) - Number(a.proposedAt || 0) || Number(b.matchId || 0) - Number(a.matchId || 0));
 
   return (
@@ -1242,10 +1244,11 @@ export default function UserDashboard() {
             </div>
           )}
           <div>
-            <h1 className="text-white font-black text-xl">שלום, {profile.firstName} 💛</h1>
+            <h1 className="text-white font-black text-xl">שלום, {profile.firstName}</h1>
             <p className="text-white/60 text-sm">
               {profile.isActive ? "הפרופיל שלך פעיל במאגר" : "ממתין/ה להשלמת הרישום"}
             </p>
+            <p className="mt-1 text-sm leading-6 text-white/80">הפרופיל, ההצעות והאפשרויות שלך — כאן.</p>
             {profile.plusApproved && (
               <span className="mt-2 inline-flex rounded-full bg-[#ffe27c] px-3 py-1 text-xs font-black text-[#191265]">
                 ✓ מאושר Plus
@@ -1271,7 +1274,7 @@ export default function UserDashboard() {
         <div className="grid grid-cols-3 gap-3">
           {[
             { label: "התאמות פעילות", value: activeMatches.length, icon: "💌" },
-            { label: "חיבורים הדדיים", value: myMatches.filter((m: any) => m.status === "matched").length, icon: "💚" },
+            { label: "חיבורים הדדיים", value: sentMatches.filter((m: any) => m.status === "matched").length, icon: "💚" },
             { label: "ימים במאגר", value: profile.createdAt ? Math.floor((Date.now() - profile.createdAt) / (1000 * 60 * 60 * 24)) : 0, icon: "📅" },
           ].map(({ label, value, icon }) => (
             <div key={label} className="bg-white rounded-xl p-3 text-center shadow-sm border border-[#e9e8e8]">
@@ -1290,11 +1293,13 @@ export default function UserDashboard() {
         <div className="grid grid-cols-3 gap-1 bg-white rounded-xl p-1 border border-[#e9e8e8] shadow-sm">
           {[
             { id: "profile" as const, label: "הפרופיל שלי", icon: "👤" },
-            { id: "matches" as const, label: `התאמות (${myMatches.length})`, icon: "💌" },
+            { id: "matches" as const, label: `הצעות שנשלחו (${sentMatches.length})`, icon: "💌" },
             { id: "dna" as const, label: "הDNA שלי", icon: "🧬" },
           ].map(tab => (
             <button key={tab.id} onClick={() => setActiveTab(tab.id)}
-              className={`flex-1 py-2.5 px-2 rounded-lg text-xs font-bold transition-all ${
+              data-testid={`dashboard-tab-${tab.id}`}
+              aria-pressed={activeTab === tab.id}
+              className={`min-h-11 flex-1 py-2.5 px-2 rounded-lg text-xs font-bold transition-all ${
                 activeTab === tab.id
                   ? "bg-[#191265] text-white shadow-sm"
                   : "text-[#727272] hover:text-[#191265]"
@@ -1329,14 +1334,39 @@ export default function UserDashboard() {
          {activeTab === "matches" && (
            <motion.div key="matches" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
              className="space-y-4">
-              <div className="rounded-2xl border border-[#ded8ef] bg-white p-4 text-right shadow-sm">
-                <h2 className="font-black text-[#191265]">כל ההזדמנויות להיכרות במקום אחד</h2>
-                <p className="mt-1 text-xs leading-5 text-[#666]">כאן מופיעות ההתאמות שהילית בוחנת ושולחת, ולצדן אפשרויות Boost שאפשר לבחור ולשלוח באופן עצמאי.</p>
-                <div className="mt-3 grid grid-cols-2 gap-2 text-center text-xs font-black">
-                  <a href="#regular-matches" className="rounded-xl bg-[#f0eadc] px-3 py-2.5 text-[#191265]">ההתאמות של הילית</a>
-                  <a href="#boost-card" className="rounded-xl bg-[#f7e7f1] px-3 py-2.5 text-[#8c1763]">אפשרויות Boost</a>
+              <div data-testid="dashboard-matches-welcome" className="rounded-2xl border border-[#ded8ef] bg-white p-4 text-right shadow-sm">
+                <h2 className="text-lg font-black text-[#191265]">מקום להיכרות חדשה</h2>
+                <p className="mt-1 text-sm leading-6 text-[#666]">ההצעות שנשלחו והאפשרויות הראשוניות מוצגות בנפרד, כדי שיהיה ברור מה השלב הבא.</p>
+                <div className="mt-3 grid gap-2 text-center text-xs font-bold sm:grid-cols-3">
+                  <a href="#regular-matches" className="flex min-h-11 items-center justify-center rounded-xl bg-[#f0eadc] px-3 py-3 text-[#191265]">הצעות שנשלחו</a>
+                  <a href="#initial-review-candidates" className="flex min-h-11 items-center justify-center rounded-xl bg-[#f1edf8] px-3 py-3 text-[#51448c]">אפשרויות ראשוניות</a>
+                  <a href="#boost-card" className="flex min-h-11 items-center justify-center rounded-xl bg-[#f7e7f1] px-3 py-3 text-[#8c1763]">אפשרויות Boost</a>
                 </div>
               </div>
+
+              <section id="regular-matches" aria-labelledby="sent-proposals-heading" data-testid="sent-proposals" className="scroll-mt-24 space-y-3">
+                <h2 id="sent-proposals-heading" className="px-1 text-lg font-black text-[#191265]">הצעות שנשלחו</h2>
+                {activeMatches.length > 0 ? (
+                  <div data-testid="active-sent-proposals" className="space-y-3 rounded-2xl border-2 border-[#c9bfdf] bg-[#f7f4fc] p-3">
+                    {activeMatches.map((m: any) => <MatchCard key={m.matchId} match={m} email={email} token={token} />)}
+                  </div>
+                ) : (
+                  <div data-testid="sent-proposals-empty" className="rounded-2xl border border-[#e9e8e8] bg-white p-5">
+                    <p className="text-sm leading-6 text-[#727272]">אין כרגע הצעה פעילה שנשלחה אליך. אפשר לראות כאן אפשרויות ראשוניות, כשיהיו זמינות.</p>
+                  </div>
+                )}
+              </section>
+
+              <InitialReviewCandidates email={email} token={token} candidates={reviewCandidates} reviewState={reviewState} />
+
+              {historyMatches.length > 0 && (
+                <section data-testid="sent-proposals-history" aria-labelledby="sent-history-heading" className="space-y-3">
+                  <h2 id="sent-history-heading" className="px-1 text-sm font-bold text-[#727272]">היסטוריית ההתאמות · {historyMatches.length}</h2>
+                  <div className="space-y-3">
+                    {historyMatches.map((m: any) => <MatchCard key={m.matchId} match={m} email={email} token={token} />)}
+                  </div>
+                </section>
+              )}
 
               <div className="rounded-2xl border border-[#ded8ef] bg-white p-4 text-right shadow-sm">
                 <p className="text-xs font-black text-[#a52178]">אפשרויות Boost לבחירה עצמאית</p>
@@ -1352,55 +1382,6 @@ export default function UserDashboard() {
                   setActiveTab("profile");
                 }}
               />
-
-              <div id="regular-matches" className="scroll-mt-24 rounded-2xl border border-[#e9e8e8] bg-white p-4 text-right shadow-sm">
-                <p className="text-xs font-black text-[#191265]">התאמות שהילית בוחנת ושולחת</p>
-                <p className="mt-1 text-xs leading-5 text-[#727272]">במסלול הרגיל הילית מעדיפה תחילה את ההתאמות הגבוהות יותר ובוחנת אישית זמינות, סטטוס נוכחי והתאמה אנושית לפני שליחת הצעה. התאמה שמופיעה כאן עדיין יכולה להיות בבדיקה, בהמתנה או לא לעבור לשליחה.</p>
-                <p className="mt-2 text-xs font-bold leading-5 text-[#51448c]">המסלול הרגיל כולל גם חברי מאגר שבחרו לא להשתתף ב־Boost, ולכן עשויות להיות בו אפשרויות נוספות שאינן מופיעות בכרטיסי Boost.</p>
-              </div>
-              {myMatches.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-[#e9e8e8] p-8 text-center">
-                  <div className="text-4xl mb-3">🔍</div>
-                  <h3 className="font-black text-[#191265] mb-2">הילית מחפשת עבורך</h3>
-                  <p className="text-[#727272] text-sm leading-relaxed">
-                    התאמות נשלחות כשנמצאת התאמה הדדית ורלוונטית — לא לפי מכסה או לוח זמנים קבוע. ברגע שתימצא התאמה מתאימה, יישלחו מייל ו-SMS עם פרטי ההצעה.
-                    {!hasCompletedQuestionnaire && " השלם/י את השאלון המדעי כדי לשפר את ההתאמות."}
-                  </p>
-                  {!hasCompletedQuestionnaire && questionnaireToken && (
-                    <a href={`/join/questionnaire?token=${questionnaireToken}`}
-                      className="inline-block mt-4 bg-[#ffe27c] text-[#191265] font-black px-5 py-2.5 rounded-xl text-sm hover:bg-[#ffd84a] transition-colors">
-                      השלם/י את השאלון ←
-                    </a>
-                  )}
-                </div>
-              ) : (
-                <>
-                  {activeMatches.length > 0 && (
-                    <div>
-                      <h3 className="text-sm font-bold text-[#191265] mb-3 px-1">התאמות שנשלחו</h3>
-                      <div className="space-y-3">
-                        {activeMatches.map((m: any) => <MatchCard key={m.matchId} match={m} email={email} token={token} />)}
-                      </div>
-                    </div>
-                  )}
-                  {pendingMatches.length > 0 && (
-                    <div>
-                      <h3 className="text-sm font-bold text-[#191265] mb-3 px-1">התאמות שהילית בוחנת</h3>
-                      <div className="space-y-3">
-                        {pendingMatches.map((m: any) => <MatchCard key={m.matchId} match={m} email={email} token={token} />)}
-                      </div>
-                    </div>
-                  )}
-                  {historyMatches.length > 0 && (
-                    <div>
-                      <h3 className="text-sm font-bold text-[#727272] mb-3 px-1">היסטוריית ההתאמות · {historyMatches.length}</h3>
-                      <div className="space-y-3">
-                        {historyMatches.map((m: any) => <MatchCard key={m.matchId} match={m} email={email} token={token} />)}
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
             </motion.div>
           )}
 

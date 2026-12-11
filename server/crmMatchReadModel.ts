@@ -6,6 +6,7 @@ import { loadMatchScoreInputs, presentMatchScore, type MatchScoreInputs } from "
 import { matchScoringProfileColumns } from "./advancedMatchRanking";
 import type { MatchAnswer } from "../shared/matchmakingTypes";
 import { parseMatchOutcomeNotes } from "./matchOutcome";
+import { readRegularReviewInterests } from "./regularReviewInterest";
 import type { getDb } from "./db";
 
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -42,7 +43,7 @@ export function compactLifecycleNotes(notes: string | null | undefined) {
   return ["[BOOST_CANDIDATE]", "[BOOST_SENT]", "נשלחה בעבר"].filter(marker => text.includes(marker)).join(" ") || null;
 }
 
-export function buildCrmMatchRow(record: Match, inputs: MatchScoreInputs, initiatorId: number | null, compact = false, boostSource?: boolean) {
+export function buildCrmMatchRow(record: Match, inputs: MatchScoreInputs, initiatorId: number | null, compact = false, boostSource?: boolean, reviewInterests?: ReadonlyMap<string, number>) {
   const a = inputs.people.get(record.singleAId);
   const b = inputs.people.get(record.singleBId);
   const score = presentMatchScore(record, a, b, inputs.answers.get(record.singleAId), inputs.answers.get(record.singleBId));
@@ -53,6 +54,8 @@ export function buildCrmMatchRow(record: Match, inputs: MatchScoreInputs, initia
     outcomeFeedback: parseMatchOutcomeNotes(record.notes),
   };
   for (const [side, person] of [["A", a], ["B", b]] as const) {
+    const interestAt = reviewInterests?.get(`${record.id}:${side === "A" ? record.singleAId : record.singleBId}`);
+    if (interestAt !== undefined) row[`single${side}ReviewInterestAt`] = interestAt;
     row[`single${side}Name`] = person ? `${person.firstName} ${person.lastName || ""}`.trim() : undefined;
     row[`single${side}QuestionnaireCompleted`] = !!person?.questionnaireCompletedAt;
     for (const [suffix, field] of Object.entries(profileFields)) {
@@ -109,6 +112,13 @@ async function loadIndexInputs(db: Db, ids: number[]): Promise<MatchScoreInputs>
   return { people: new Map(people.map(person => [person.id, person as Single])), answers };
 }
 
+/** Old history can contain missing participant IDs; only valid keys can carry interest metadata. */
+function reviewInterestPairs(rows: Match[]) {
+  return rows.flatMap(row => [row.singleAId, row.singleBId]
+    .filter(singleId => Number.isSafeInteger(row.id) && row.id > 0 && Number.isSafeInteger(singleId) && singleId > 0)
+    .map(singleId => ({ matchId: row.id, singleId })));
+}
+
 /** Request-local inputs, never a stale global score cache. */
 export async function getCrmMatchIndex(db: Db) {
   const [raw, initiators] = await Promise.all([
@@ -117,16 +127,20 @@ export async function getCrmMatchIndex(db: Db) {
   ]);
   const rows = raw.map(row => ({ ...row, scoreBreakdown: null, autoExplanation: null } as Match & { isBoostSource: boolean })).sort(newestFirst);
   const ids = Array.from(new Set(rows.flatMap(row => [row.singleAId, row.singleBId])));
-  const inputs = await loadIndexInputs(db, ids);
-  return rows.map(row => buildCrmMatchRow(row, inputs, initiators.get(row.id) ?? null, true, !!row.isBoostSource));
+  const [inputs, reviewInterests] = await Promise.all([
+    loadIndexInputs(db, ids),
+    readRegularReviewInterests(db, reviewInterestPairs(rows)),
+  ]);
+  return rows.map(row => buildCrmMatchRow(row, inputs, initiators.get(row.id) ?? null, true, !!row.isBoostSource, reviewInterests));
 }
 
 /** Full, current detail for exactly one authorized-visible record. Read-only. */
 export async function getCrmMatchDetails(db: Db, matchId: number) {
   const [record] = await db.select().from(matches).where(and(eq(matches.id, matchId), crmVisibleMatchesSql())).limit(1);
   if (!record) return null;
-  const [inputs, initiators] = await Promise.all([
+  const [inputs, initiators, reviewInterests] = await Promise.all([
     loadMatchScoreInputs(db, [record.singleAId, record.singleBId]), boostInitiators(db, matchId),
+    readRegularReviewInterests(db, reviewInterestPairs([record])),
   ]);
-  return buildCrmMatchRow(record, inputs, initiators.get(matchId) ?? null);
+  return buildCrmMatchRow(record, inputs, initiators.get(matchId) ?? null, false, undefined, reviewInterests);
 }

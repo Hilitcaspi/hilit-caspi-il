@@ -10,6 +10,7 @@ import { wasMatchProposalSent } from "../shared/matchDelivery";
 import { BOOST_CANDIDATE_NOTE_MARKER } from "../shared/boostScorePolicy";
 import { visibleMatchSql } from "./matchAvailabilityQueries";
 import { getDashboardOwnResponse, loadPersonalDashboardMatches, sortDashboardMatches } from "./personalDashboardMatches";
+import { loadPersonalDashboardReviewCandidates } from "./personalDashboardReviewCandidates";
 
 // Execute only the actual dashboard procedure. No application/provider/DB imports.
 const source = ts.createSourceFile("routers.ts", readFileSync(new URL("./routers.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
@@ -22,7 +23,7 @@ visit(source);
 if (!procedure) throw new Error("Dashboard procedure missing");
 const t = initTRPC.create();
 const getDb = vi.fn();
-const dependencies = { router: t.router, publicProcedure: t.procedure, z, getDb, singles, matches, dnaQuizResults, plusPilotMembers, eq, and, or, sql, desc, visibleMatchSql, BOOST_CANDIDATE_NOTE_MARKER, loadPersonalDashboardMatches };
+const dependencies = { router: t.router, publicProcedure: t.procedure, z, getDb, singles, matches, dnaQuizResults, plusPilotMembers, eq, and, or, sql, desc, visibleMatchSql, BOOST_CANDIDATE_NOTE_MARKER, loadPersonalDashboardMatches, wasMatchProposalSent, loadPersonalDashboardReviewCandidates };
 const compiled = ts.transpileModule(`const testRouter = router({ getDashboard: ${procedure} });`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 const testRouter = new Function(...Object.keys(dependencies), `${compiled}\nreturn testRouter;`)(...Object.values(dependencies));
 const caller = () => testRouter.createCaller({}).getDashboard;
@@ -55,8 +56,8 @@ function harness(matchRows: Match[] = [], people = [profile, partner]) {
             ? people.filter(person => query.params.includes(person.id))
             : people.filter(person => person.email?.toLowerCase() === query.params[0]);
         } else if (table === matches) {
-          rows = matchRows.filter(match => (match.singleAId === query.params[0] || match.singleBId === query.params[1])
-            && (!String(match.notes || "").includes(BOOST_CANDIDATE_NOTE_MARKER) || wasMatchProposalSent(match)));
+          rows = matchRows.filter(match => query.params.includes(match.singleAId) || query.params.includes(match.singleBId));
+          if (!projection) rows = rows.filter(match => !String(match.notes || "").includes(BOOST_CANDIDATE_NOTE_MARKER) || wasMatchProposalSent(match));
         }
         return rows.map(value => projection ? Object.fromEntries(Object.entries(projection).map(([key, column]) => [key, value[column.name]])) : { ...value });
       };
@@ -102,7 +103,7 @@ describe("personal dashboard full history and privacy (isolated actual route)", 
     const latest = sent(1, { createdAt: new Date(NOW - 10000), proposedAt: NOW - 1 });
     const h = harness([...drafts, ...history, latest]);
     const result = await dashboard();
-    expect(result.matches).toHaveLength(41);
+    expect(result.matches).toHaveLength(16);
     expect(result.matches[0].matchId).toBe(1);
     expect(result.matches.filter((match: any) => match.status === "expired")).toHaveLength(15);
     const matchQuery = h.queries.find(query => query.table === matches)!;
@@ -122,11 +123,13 @@ describe("personal dashboard full history and privacy (isolated actual route)", 
     expect(h.forbidden).not.toHaveBeenCalled();
   });
 
-  it("keeps unsent regular pending visibility but never exposes their counterpart, and hides unsent Boost candidates", async () => {
+  it("excludes all unsent drafts from route history while the unchanged helper still projects other:null", async () => {
     const h = harness([row(1), row(2, { status: "proposed", proposedAt: NOW }), row(3, { status: "expired", proposedAt: NOW }), row(4, { notes: `${BOOST_CANDIDATE_NOTE_MARKER} internal` })]);
     const result = await dashboard();
-    expect(result.matches.map((match: any) => match.matchId).sort()).toEqual([1, 2, 3]);
-    expect(result.matches.every((match: any) => match.other === null && match.proposalSent === false)).toBe(true);
+    expect(result.matches).toEqual([]);
+    const unsent = await loadPersonalDashboardMatches(h.db, profile.id, [row(1), row(2, { status: "proposed", proposedAt: NOW }), row(3, { status: "expired", proposedAt: NOW })]);
+    expect(unsent.map(match => match.matchId).sort()).toEqual([1, 2, 3]);
+    expect(unsent.every(match => match.other === null && match.proposalSent === false)).toBe(true);
     expect(h.queries.filter(query => query.table === singles && query.fields)).toHaveLength(0);
   });
 

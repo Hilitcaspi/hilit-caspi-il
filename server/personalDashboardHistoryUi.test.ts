@@ -19,7 +19,7 @@ vi.mock("../client/src/lib/trpc", () => {
     invalidate: vi.fn(),
   });
   return { trpc: {
-    singles: { getDashboard: { useQuery: () => ({ data: mock.dashboard, isLoading: false, error: null }), invalidate: vi.fn() } },
+    singles: { getDashboard: { useQuery: () => ({ data: mock.dashboard, isLoading: false, error: null }), invalidate: vi.fn() }, markReviewInterest: operation() },
     matchmaking: { returnToPool: operation() },
     matchBoost: { getMyStatus: operation(), joinPool: operation(), leavePool: operation(), redeemPaidCredit: operation(), redeemPlusBoost: operation(), refreshOptions: operation() },
     plusPilot: { getMyStatus: operation(), updateSocialExposureConsent: operation(), requestCancellation: operation() },
@@ -33,7 +33,7 @@ const NOW = Date.UTC(2026, 11, 7, 17);
 const partner = () => ({ firstName: "שותפות בדיקה", age: 42, city: "עיר בדיקה", photoUrl: null, phone: "0509999999", email: "private-partner@example.test" });
 const match = (override: any = {}) => ({ matchId: 1, status: "expired", score: 84, proposedAt: NOW - 72 * 3600000, approvalExpiresAt: NOW - 24 * 3600000, returnedToPoolAt: null, myResponse: "yes", myConsent: true, theirConsent: false, proposalSent: true, contactRevealed: false, other: partner(), ...override });
 const card = (override: any = {}) => renderToStaticMarkup(React.createElement(MatchCard, { match: match(override), email: "recipient@example.test", token: "synthetic-dashboard-token" }));
-const data = (matches: any[]) => ({ profile: { id: 1, firstName: "בדיקה", email: "recipient@example.test", gender: "male", isPaid: true, isActive: true }, matches, dnaResult: null, hasCompletedQuestionnaire: true, questionnaireToken: "synthetic-dashboard-token" });
+const data = (matches: any[]) => ({ profile: { id: 1, firstName: "בדיקה", email: "recipient@example.test", gender: "male", isPaid: true, isActive: true }, matches, reviewCandidates: [], reviewState: { reason: "none" }, dnaResult: null, hasCompletedQuestionnaire: true, questionnaireToken: "synthetic-dashboard-token" });
 
 beforeEach(() => {
   vi.useFakeTimers(); vi.setSystemTime(NOW); vi.clearAllMocks();
@@ -104,7 +104,9 @@ describe("personal dashboard historical match cards", () => {
   it("keeps pending drafts anonymous", () => {
     const html = card({ status: "pending", proposalSent: false, other: null, myResponse: "pending" });
     expect(html).not.toContain("שותפות בדיקה");
-    expect(html).toContain("הילית בוחנת את ההתאמה");
+    expect(html).toContain("אפשרות ראשונית · טרם אושרה לשליחה");
+    expect(html).not.toContain("84%");
+    expect(html).not.toContain("עדכון בקרוב");
   });
   it("does not create a response or release mutation while rendering history", () => {
     card(); expect(mock.mutate).not.toHaveBeenCalled();

@@ -80,7 +80,7 @@ function harness(rows: unknown[][]) {
       limit: vi.fn(async (limit: number) => data.slice(0, limit)),
       then: (resolve: any, reject: any) => Promise.resolve(data).then(resolve, reject) };
     return query;
-  }), insert: forbidden, update: forbidden, delete: forbidden, transaction: forbidden };
+  }), execute: vi.fn(async () => [[], []]), insert: forbidden, update: forbidden, delete: forbidden, transaction: forbidden };
   mocks.getDb.mockResolvedValue(db);
   return db;
 }

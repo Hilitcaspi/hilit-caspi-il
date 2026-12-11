@@ -36,8 +36,9 @@ export function emptyWaitingQueueSummary(): WaitingQueueSummary {
  * The caller supplies only active, paid, non-seed, consent-eligible profiles with
  * a completed questionnaire. Categories are independent operational views, not
  * authorization to send: blocked/missing-photo profiles remain unsendable.
- * Overdue excludes active recipient-delivered connections. Difficulty is a
- * persistent staff-marker view, regardless of recent delivery or blockers.
+ * Overdue excludes active recipient-delivered connections. Difficulty retains
+ * the staff marker but only displays available profiles that never received a
+ * delivery or whose last accepted delivery was strictly more than 14 days ago.
  * Long-term priority markers remain independent.
  */
 export function selectWaitingQueueCategory<T extends WaitingCategoryProfile>(
@@ -74,9 +75,13 @@ export function selectWaitingQueueCategory<T extends WaitingCategoryProfile>(
       feedback: evidence.feedbackAttentionIds.has(profile.id),
       missingPhoto: !profile.photoUrl?.trim(),
       blocked: evidence.blockingIds.has(profile.id),
-      // Sending changes waiting priority, never the persistent staff marker.
-      // Only explicitly unmarking removes an otherwise eligible profile.
-      difficulty: profile.isMatchingDifficult === true,
+      // Delivery temporarily hides the profile, never clears its saved marker
+      // or reason. Active proposals/connections also keep it out until available.
+      difficulty: profile.isMatchingDifficult === true
+        && (!evidence.lastAcceptedDeliveryBySingle.has(profile.id)
+          || evidence.lastAcceptedDeliveryBySingle.get(profile.id)! < cutoff)
+        && !hasActiveDeliveredConnection
+        && !evidence.blockingIds.has(profile.id),
       personalMatchmaking: profile.isPersonalMatchmaking === true,
       // VIP is an operational weekly-priority view. It intentionally includes
       // the explicit sun marker as well as the existing staff-priority markers.

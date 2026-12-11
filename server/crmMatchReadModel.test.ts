@@ -28,7 +28,7 @@ function mockDb(rows: unknown[][]) {
     const query: any = { from: vi.fn(() => query), where: vi.fn(() => query), orderBy: vi.fn(() => query), limit: vi.fn(async () => data),
       then: (resolve: any, reject: any) => Promise.resolve(data).then(resolve, reject) };
     return query;
-  }), insert: vi.fn(), update: vi.fn(), delete: vi.fn() };
+  }), execute: vi.fn().mockResolvedValue([[], []]), insert: vi.fn(), update: vi.fn(), delete: vi.fn() };
   return db;
 }
 
@@ -98,6 +98,7 @@ describe("compact CRM match read model", () => {
     expect(result.map(row => row.id)).toEqual([11, 10]);
     expect(result[1].boostInitiatorId).toBe(1);
     expect(db.select).toHaveBeenCalledTimes(4);
+    expect(db.execute).toHaveBeenCalledTimes(1);
     expect(db.insert).not.toHaveBeenCalled();expect(db.update).not.toHaveBeenCalled();expect(db.delete).not.toHaveBeenCalled();
   });
 
@@ -108,7 +109,9 @@ describe("compact CRM match read model", () => {
     expect(detail?.id).toBe(10);expect(detail?.score).toBe(81);expect(detail?.scoreBreakdown).toBe(m.scoreBreakdown);
     expect(detail?.singleAAbout).toBe(person(1, "male").about);expect(detail?.autoExplanation).toBe(m.autoExplanation);
     expect(db.select).toHaveBeenCalledTimes(4);expect(db.update).not.toHaveBeenCalled();
+    expect(db.execute).toHaveBeenCalledTimes(1);
     const hidden = mockDb([[]]);
     expect(await getCrmMatchDetails(hidden, 999)).toBeNull();expect(hidden.select).toHaveBeenCalledTimes(1);
+    expect(hidden.execute).not.toHaveBeenCalled();
   });
 });

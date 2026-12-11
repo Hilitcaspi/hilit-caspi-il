@@ -11,6 +11,8 @@ import { getCrmMatchIndex, getCrmMatchDetails } from "./crmMatchReadModel";
 import { getMatchResponseSummaries } from "./matchResponseMetrics";
 import { findBlockingMatchForSingle, visibleMatchSql, matchAvailabilityColumns, possibleBlockingMatchSql } from "./matchAvailabilityQueries";
 import { loadPersonalDashboardMatches } from "./personalDashboardMatches";
+import { loadPersonalDashboardReviewCandidates } from "./personalDashboardReviewCandidates";
+import { saveRegularReviewInterest } from "./regularReviewInterest";
 import { getProposalDeadline, getMatchAvailability, isBlockingMatch } from "../shared/matchAvailability";
 import { pendingOwnerReviewSql, unclaimedHighBoostReviewSql } from "./boostRegularReview";
 import { regularReviewNotes } from "../shared/boostScorePolicy";
@@ -3063,9 +3065,10 @@ export const appRouter = router({
           .limit(1);
         if (!profile) return null;
         // Token is mandatory - verify it matches
-        if (profile.questionnaireToken !== input.token) return null;
+        if (!input.token || profile.questionnaireToken !== input.token) return null;
+        const reviewNow = Date.now();
         // Get matches
-        const myMatches = await db.select().from(matches)
+        const dashboardRows = await db.select().from(matches)
           .where(and(
             or(
               eq(matches.singleAId, profile.id),
@@ -3074,7 +3077,10 @@ export const appRouter = router({
             visibleMatchSql(BOOST_CANDIDATE_NOTE_MARKER),
           ))
           .orderBy(desc(matches.proposedAt), desc(matches.createdAt), desc(matches.id));
+        // History remains complete, but never-sent drafts belong only to the anonymous review view.
+        const myMatches = dashboardRows.filter(wasMatchProposalSent);
         const enrichedMatches = await loadPersonalDashboardMatches(db, profile.id, myMatches);
+        const review = await loadPersonalDashboardReviewCandidates(db, profile, dashboardRows, reviewNow);
         const [dnaResult] = await db.select().from(dnaQuizResults)
           .where(eq(dnaQuizResults.singleId, profile.id))
           .orderBy(desc(dnaQuizResults.createdAt))
@@ -3131,10 +3137,36 @@ export const appRouter = router({
             plusApproved: plusMembership?.status === "active" && plusMembership?.billingStatus === "active",
           },
           matches: enrichedMatches,
+          reviewCandidates: review.reviewCandidates,
+          reviewState: review.reviewState,
           dnaResult: dnaResult ? { dnaType: dnaResult.dnaType, scores: dnaResult.scores, createdAt: dnaResult.createdAt } : null,
           hasCompletedQuestionnaire: !!profile.questionnaireCompletedAt,
           questionnaireToken: profile.questionnaireToken,
         };
+      }),
+
+    /** Record interest in a currently visible anonymous initial possibility, never send or approve. */
+    markReviewInterest: publicProcedure
+      .input(z.object({ email: z.string().email(), token: z.string().min(16).max(128), matchId: z.number().int().positive() }))
+      .mutation(async ({ input }) => {
+        const stale = () => new TRPCError({ code: "CONFLICT", message: "STALE" });
+        const db = await getDb();
+        if (!db) throw stale();
+        // Exactly the dashboard's email + questionnaire-token proof, never email alone.
+        const [profile] = await db.select().from(singles)
+          .where(sql`LOWER(${singles.email}) = ${input.email.trim().toLowerCase()}`)
+          .limit(1);
+        if (!profile || !input.token || profile.questionnaireToken !== input.token) throw stale();
+        const reviewNow = Date.now();
+        const myMatches = await db.select().from(matches).where(or(
+          eq(matches.singleAId, profile.id), eq(matches.singleBId, profile.id),
+        ));
+        // Recompute the selected two with fresh profiles, answers, and all current blockers.
+        const review = await loadPersonalDashboardReviewCandidates(db, profile, myMatches, reviewNow);
+        if (!review.reviewCandidates.some(candidate => candidate.matchId === input.matchId)) throw stale();
+        const saved = await saveRegularReviewInterest(db, input.matchId, profile.id);
+        return { success: true as const, interested: true as const, interestAt: saved.createdAt,
+          alreadyInterested: saved.alreadyInterested };
       }),
 
     /** Restore essential email only after the member requests it in the authenticated personal area. */

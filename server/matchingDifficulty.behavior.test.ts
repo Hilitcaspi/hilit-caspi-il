@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TRPCError } from "@trpc/server";
@@ -15,6 +17,7 @@ import { wasMatchProposalSent } from "../shared/matchDelivery";
 import { buildLastAcceptedDeliveryBySingle, buildRecipientMatchHistory, getWaitingFrom, normalizeQueueEmail, UNMATCHED_QUEUE_HISTORY_DISCLAIMER } from "../shared/unmatchedQueuePresentation";
 import { WAITING_QUEUE_CATEGORIES, emptyWaitingQueueSummary, selectWaitingQueueCategory } from "../shared/waitingQueueCategories";
 import { matchEmailProfile } from "./matchEmailProfile";
+import WaitingTreatmentTabs from "../client/src/components/WaitingTreatmentTabs";
 
 // Execute the actual procedures without importing unrelated providers or schedulers.
 const source = ts.createSourceFile("routers.ts", readFileSync(new URL("./routers.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
@@ -99,7 +102,7 @@ describe("matching difficulty staff mutation (actual tRPC procedure)", () => {
 
 describe("waiting category router wiring and eligibility", () => {
   it("keeps all base access gates for every category and returns private fields only to staff", async () => {
-    const { predicates } = harness([person(1, { isMatchingDifficult: true, questionnaireCompletedAt: now - day }), person(2, { isActive: false, isMatchingDifficult: true }), person(3, { isPaid: false }), person(4, { isSeed: true }), person(5, { createdAt: now, consentMatchmaking: false, consentDataSharing: false }), person(6, { questionnaireCompletedAt: null })]);
+    const { predicates } = harness([person(1, { isMatchingDifficult: true, questionnaireCompletedAt: now - day }), person(2, { isActive: false, isMatchingDifficult: true }), person(3, { isPaid: false, isMatchingDifficult: true }), person(4, { isSeed: true, isMatchingDifficult: true }), person(5, { createdAt: now, consentMatchmaking: false, consentDataSharing: false, isMatchingDifficult: true }), person(6, { questionnaireCompletedAt: null, isMatchingDifficult: true })]);
     const caller = testRouter.createCaller(context("team"));
     const fresh = await caller.getSinglesWithoutMatches({ category: "difficulty" });
     expect(fresh.items).toHaveLength(1); expect(fresh.items[0]).toMatchObject({ id: 1, isMatchingDifficult: true, matchingDifficultyNote: "private staff text", matchHistory: [] });
@@ -112,29 +115,58 @@ describe("waiting category router wiring and eligibility", () => {
     const base = predicates.find(p => p.table === singles)!;
     for (const name of ["isActive", "isPaid", "isSeed", "questionnaireCompletedAt", "consentMatchmaking", "consentDataSharing"]) expect(base.sql).toContain(name);
   });
-  it("keeps active delivered marked profiles in difficulty without changing overdue exclusion or blocker metadata", async () => {
-    harness([person(1, { isMatchingDifficult: true }), person(2)], [{ id: 10, singleAId: 1, singleBId: 2, status: "matched", approvedByA: true, approvedByB: true, returnedToPoolAt: null, matchDetailStatus: "dating" }], [{ matchId: 10, singleId: 1, acceptedAt: now - 20 * day }], [{ singleId: 1 }]);
+  it("excludes active delivered marked profiles from difficulty without changing overdue exclusion or blocker metadata", async () => {
+    const { rows, writes } = harness([person(1, { isMatchingDifficult: true }), person(2)], [{ id: 10, singleAId: 1, singleBId: 2, status: "matched", approvedByA: true, approvedByB: true, returnedToPoolAt: null, matchDetailStatus: "dating" }], [{ matchId: 10, singleId: 1, acceptedAt: now - 20 * day }], [{ singleId: 1 }]);
     const caller = testRouter.createCaller(context());
     const overdue = await caller.getSinglesWithoutMatches();
     expect(overdue.items.map((p: any) => p.id)).toEqual([2]);
-    expect(overdue.summary).toMatchObject({ over14: 1, fromFeedback: 1, difficulty: 1, neverDelivered: 1, blocked: 2 });
+    expect(overdue.summary).toMatchObject({ over14: 1, fromFeedback: 1, difficulty: 0, neverDelivered: 1, blocked: 2 });
     const difficulty = await caller.getSinglesWithoutMatches({ category: "difficulty" });
-    expect(difficulty.items).toHaveLength(1);
-    expect(difficulty.items[0]).toMatchObject({ id: 1, isMatchingDifficult: true, hasBlockingProposal: true, blockingMatchStatus: "matched", lastMatchAt: now - 20 * day });
+    expect(difficulty).toMatchObject({ total: 0, items: [], summary: { difficulty: 0 } });
     expect((await caller.getSinglesWithoutMatches({ category: "feedback" })).items.map((p: any) => p.id)).toEqual([1]);
-    expect((await caller.getSinglesWithoutMatches({ category: "blocked" })).items).toHaveLength(2);
+    const blocked = await caller.getSinglesWithoutMatches({ category: "blocked" });
+    expect(blocked.items).toHaveLength(2);
+    expect(blocked.items[0]).toMatchObject({ id: 1, isMatchingDifficult: true, hasBlockingProposal: true, blockingMatchStatus: "matched", lastMatchAt: now - 20 * day });
+    expect(rows[0]).toMatchObject({ isMatchingDifficult: true, matchingDifficultyNote: "private staff text" });
+    expect(writes).toEqual([]);
   });
-  it("removes a delivered profile only after explicit unmark through the actual staff mutation", async () => {
+  it("retains the delivered mark, returns only after more than 14 days, and never returns after explicit unmark", async () => {
     const { rows, writes } = harness([person(1, { isMatchingDifficult: true })], [], [{ matchId: 10, singleId: 1, acceptedAt: now }]);
     const caller = testRouter.createCaller(context());
+    expect(await caller.getSinglesWithoutMatches({ category: "difficulty" })).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, vipWeekly: 1 } });
+    expect(rows[0]).toMatchObject({ isMatchingDifficult: true, matchingDifficultyNote: "private staff text" });
+    expect(writes).toEqual([]);
+    vi.mocked(Date.now).mockReturnValue(now + 14 * day);
+    expect((await caller.getSinglesWithoutMatches({ category: "difficulty" })).total).toBe(0);
+    const returnedAt = now + 14 * day + 1;
+    vi.mocked(Date.now).mockReturnValue(returnedAt);
     expect((await caller.getSinglesWithoutMatches({ category: "difficulty" })).total).toBe(1);
     expect(writes).toEqual([]);
     await caller.setMatchingDifficulty({ id: 1, isMatchingDifficult: false });
     expect(await caller.getSinglesWithoutMatches({ category: "difficulty" })).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, vipWeekly: 1 } });
     expect(rows[0]).toMatchObject({ isMatchingDifficult: false, matchingDifficultyNote: "private staff text", isCoachingClient: true, isNotBasic: true });
+    expect(writes).toEqual([{ isMatchingDifficult: false, updatedAt: returnedAt }]);
+    vi.mocked(Date.now).mockReturnValue(now + 100 * day);
+    expect((await caller.getSinglesWithoutMatches({ category: "difficulty" })).total).toBe(0);
+  });
+  it("unmarks a never-delivered available profile immediately without changing its private note", async () => {
+    const { rows, writes } = harness([person(1, { isMatchingDifficult: true, questionnaireCompletedAt: now })]);
+    const caller = testRouter.createCaller(context());
+    expect(await caller.getSinglesWithoutMatches({ category: "difficulty" })).toMatchObject({ total: 1, summary: { difficulty: 1, over14: 0 } });
+    await caller.setMatchingDifficulty({ id: 1, isMatchingDifficult: false });
+    expect(await caller.getSinglesWithoutMatches({ category: "difficulty" })).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, neverDelivered: 1 } });
+    expect(rows[0]).toMatchObject({ isMatchingDifficult: false, matchingDifficultyNote: "private staff text" });
     expect(writes).toEqual([{ isMatchingDifficult: false, updatedAt: now }]);
   });
   it("returns the difficulty zero summary when DB is unavailable", async () => { getDb.mockResolvedValue(null); expect((await testRouter.createCaller(context()).getSinglesWithoutMatches()).summary).toEqual(emptyWaitingQueueSummary()); });
+});
+
+describe("difficulty tab explanation (actual rendered component)", () => {
+  it("explains the retained mark, delivery hiding, strict available return, never-received users and advanced-search unmark", () => {
+    const html = renderToStaticMarkup(createElement(WaitingTreatmentTabs, { value: "difficulty", onChange: () => {} }));
+    for (const text of ["סימון הקושי נשמר", "עד לביטול הסימון במפורש", "מוסתר מהטאב", "יותר מ־14 יום מהמסירה האחרונה", "ללא הצעה או קשר פעילים", "מי שלא קיבל התאמה מעולם", "גם בחיפוש המתקדם", "בלי למחוק את הסיבה הפרטית"]) expect(html).toContain(text);
+    expect(html).not.toContain("נשאר ברשימה גם לאחר מסירת הצעה");
+  });
 });
 
 describe("public profile and email privacy", () => {
