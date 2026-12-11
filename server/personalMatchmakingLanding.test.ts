@@ -6,7 +6,8 @@ const page = read("client/src/pages/PersonalMatchmakingSales.tsx");
 const journey = read("client/src/components/PersonalMatchmakingJourney.tsx");
 const app = read("client/src/App.tsx");
 const terms = PERSONAL_MATCHMAKING_TERMS.map(i => i.text).join(" ");
-const hero = page.slice(page.indexOf('<section id="pm-hero"'), page.indexOf('<section id="process"'));
+const heroStart = page.indexOf('<section id="pm-hero"');
+const hero = page.slice(heroStart, page.indexOf("</section>", heroStart) + "</section>".length);
 
 describe("personal matchmaking conversion and service contract", () => {
   it("keeps a dedicated Hebrew product route", () => {

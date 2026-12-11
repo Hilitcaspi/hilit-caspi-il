@@ -50,10 +50,12 @@ export function calculatePersonalMatchmakingPrice(input: {
   databaseCreditRequested: boolean;
   verifiedPaidDatabase: boolean;
   verifiedPaidPlus: boolean;
+  publicLaunchCredit?: boolean;
   now?: number;
 }): PersonalMatchmakingPrice {
   const windowOpen = isPersonalMatchmakingLaunchActive(input.now);
-  const databaseCreditAgorot = input.databaseCreditRequested && input.verifiedPaidDatabase
+  // Public promotion credit is not evidence of database or Plus membership.
+  const databaseCreditAgorot = input.databaseCreditRequested && (input.verifiedPaidDatabase || (input.publicLaunchCredit && windowOpen))
     ? PERSONAL_MATCHMAKING_LAUNCH.databaseCreditAgorot : 0;
   const netAgorot = PERSONAL_MATCHMAKING_LAUNCH.baseAgorot - databaseCreditAgorot;
   const launchActive = input.launchRequested && windowOpen;

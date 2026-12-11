@@ -86,6 +86,7 @@ describe("personal matchmaking optional installments actual Grow payload", () =>
   it.each([
     { code: "", amountAgorot: 255000, sum: "2550", member: false },
     { code: "CLICK10", amountAgorot: 229500, sum: "2295", member: false },
+    { code: "DATABASE10", amountAgorot: 202590, sum: "2025.9", member: false },
     { code: "DATABASE10", amountAgorot: 202590, sum: "2025.9", member: true },
   ])("keeps $code total $sum and offers up to five without forcing five", async ({ code, amountAgorot, sum, member }) => {
     const h = harness(member);
@@ -111,10 +112,11 @@ describe("personal matchmaking optional installments actual Grow payload", () =>
     expect(h.db.insert.mock.invocationCallOrder[0]).toBeLessThan(mocks.fetch.mock.invocationCallOrder[0]);
   });
 
-  it("does not issue a discounted wallet from a typed email without member identity proof", async () => {
+  it("public DATABASE10 needs a signed quote, not member identity proof", async () => {
     harness();
     const quote = await quotePersonalMatchmaking({ email, couponCode: "DATABASE10", launchRequested: false }, now);
-    expect(quote).toMatchObject({ requiresIdentityVerification: true, quoteToken: "" });
+    expect(quote).toMatchObject({ requiresIdentityVerification: false, amountAgorot: 202590, priorityMeeting: false });
+    expect(quote.quoteToken).not.toBe("");
     await expect(appRouter.createCaller(context).payment.createProcess({ ...input, couponCode: "DATABASE10" }))
       .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(mocks.fetch).not.toHaveBeenCalled();

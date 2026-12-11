@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TRPCError } from "@trpc/server";
 const mocks = vi.hoisted(() => ({ getDb: vi.fn(), forbidden: vi.fn(() => { throw new Error("External effect forbidden"); }) }));
 vi.mock("./db", () => ({ getDb: mocks.getDb }));
 vi.mock("./growInquiry", () => ({ verifyGrowTransaction: mocks.forbidden }));
@@ -32,9 +33,22 @@ describe("Personal quote identity and combined alias", () => {
     expect(verifyPersonalQuote(quote.quoteToken, email, token, couponCode)).toMatchObject({ amountAgorot: 202590, verifiedSingleId: 7 });
     expect(quote.quoteToken).not.toContain(email); expect(quote.quoteToken).not.toContain(token);
   });
-  it.each(["DATABASE10", "DATABASE299"])("typed email alone cannot obtain %s", async couponCode => {
+  it("DATABASE299 still requires ownership proof for a typed email", async () => {
+    const couponCode = "DATABASE299";
     const quote = await quotePersonalMatchmaking({ email, couponCode, launchRequested: false }, now);
     expect(quote).toMatchObject({ requiresIdentityVerification: true, quoteToken: "", databaseCreditAgorot: 0, proposalTarget: 5, priorityMeeting: false });
+    expect(mocks.getDb).not.toHaveBeenCalled();
+  });
+  it.each(["DATABASE10", "database10", " database10 "])("issues public %s without a token or membership lookup", async couponCode => {
+    const quote = await quotePersonalMatchmaking({ email, couponCode, launchRequested: false }, now);
+    expect(quote).toMatchObject({ amountAgorot: 202590, databaseCreditAgorot: 29900, launchDiscountAgorot: 22510, launchActive: true, requiresIdentityVerification: false, proposalTarget: 5, priorityMeeting: false });
+    expect(verifyPersonalQuote(quote.quoteToken, email, undefined, couponCode)).toMatchObject({ verifiedSingleId: null, amountAgorot: 202590, version: "click-personal-20261208-v1" });
+    expect(mocks.getDb).not.toHaveBeenCalled();
+  });
+  it.each([policy.startsAt, policy.endsAt - 1])("allows public DATABASE10 only inside the original launch boundary %s", async at => {
+    const quote = await quotePersonalMatchmaking({ email, couponCode: "DATABASE10", launchRequested: false }, at);
+    expect(quote).toMatchObject({ amountAgorot: 202590, requiresIdentityVerification: false });
+    expect(quote.expiresAt).toBeLessThanOrEqual(policy.endsAt);
     expect(mocks.getDb).not.toHaveBeenCalled();
   });
   it("allows anonymous launch and base quotes without checking typed email membership", async () => {
@@ -54,9 +68,46 @@ describe("Personal quote identity and combined alias", () => {
   it("rejects other codes instead of stacking", async () => {
     await expect(quotePersonalMatchmaking({ email, couponCode: "SAVE10", launchRequested: true }, now)).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
-  it("does not confuse free paid flag or Plus alone with paid database", async () => {
-    installMember({ ...profile, paymentRef: "free_access_token" }, { status: "active", billingStatus: "active", lastPaymentAt: now, lastPaymentTransactionId: "123456789" });
-    await expect(quotePersonalMatchmaking({ email, personalToken: token, couponCode: "DATABASE10", launchRequested: true }, now)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  it("grants public credit, not paid database or Plus privileges, to free-access history", async () => {
+    const db = installMember({ ...profile, paymentRef: "free_access_token" }, { status: "active", billingStatus: "active", lastPaymentAt: now, lastPaymentTransactionId: "123456789" });
+    const quote = await quotePersonalMatchmaking({ email, personalToken: token, couponCode: "DATABASE10", launchRequested: false }, now);
+    expect(quote).toMatchObject({ amountAgorot: 202590, priorityMeeting: false, proposalTarget: 5, requiresIdentityVerification: false });
+    const claims = verifyPersonalQuote(quote.quoteToken, email, token);
+    expect(claims.verifiedSingleId).toBe(7);
+    const values = vi.fn().mockResolvedValue([{ affectedRows: 1 }]);
+    db.insert = vi.fn(() => ({ values })) as any;
+    await expect(preparePersonalMatchmakingOrder(claims, { email, fullName: "Synthetic QA", personalToken: token, trackingToken: "a".repeat(64) }, now)).resolves.toEqual(expect.any(String));
+    expect(values).toHaveBeenCalledWith(expect.objectContaining({ amountAgorot: 202590, verifiedSingleId: 7, priorityMeeting: false, proposalTarget: 5 }));
+    expect(db.insert).toHaveBeenCalledWith(personalMatchmakingOrders);
+    await expect(quotePersonalMatchmaking({ email, personalToken: token, couponCode: "DATABASE299", launchRequested: true }, now)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+  it.each([
+    { ...profile, questionnaireToken: token.toUpperCase() },
+    { ...profile, email: "someone-else@example.test" },
+    { ...profile, isPaid: false, paymentRef: "" },
+    { ...profile, isSeed: true },
+    { ...profile, market: "other" },
+  ])("allows public promotion for an ineligible bearer without leaking profile or Plus privileges", async p => {
+    installMember(p, { status: "active", billingStatus: "active", lastPaymentAt: now, lastPaymentTransactionId: "123456789" });
+    const quote = await quotePersonalMatchmaking({ email, personalToken: token, couponCode: "DATABASE10", launchRequested: false }, now);
+    expect(quote).toMatchObject({ amountAgorot: 202590, priorityMeeting: false, proposalTarget: 5, requiresIdentityVerification: false });
+    expect(verifyPersonalQuote(quote.quoteToken, email, token)).toMatchObject({ verifiedSingleId: null });
+    expect(() => verifyPersonalQuote(quote.quoteToken, email)).toThrow();
+    expect(() => verifyPersonalQuote(quote.quoteToken, email, "another-proof")).toThrow();
+    await expect(quotePersonalMatchmaking({ email, personalToken: token, couponCode: "DATABASE299", launchRequested: false }, now)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(mocks.getDb).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    new Error("synthetic database unavailable"),
+    new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "synthetic query failure" }),
+    new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "synthetic unavailable" }),
+  ])("never converts infrastructure errors to a public bearer fallback: %s", async error => {
+    mocks.getDb.mockRejectedValueOnce(error);
+    await expect(quotePersonalMatchmaking({ email, personalToken: token, couponCode: "DATABASE10", launchRequested: false }, now)).rejects.toBe(error);
+  });
+  it("fails closed when the member lookup database is unavailable", async () => {
+    mocks.getDb.mockResolvedValueOnce(null);
+    await expect(quotePersonalMatchmaking({ email, personalToken: token, couponCode: "DATABASE10", launchRequested: false }, now)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
   });
   it.each(["active", "cancelled"])("grants target6 and coordination priority for paid Plus %s entitlement", async billingStatus => {
     installMember(profile, { status: billingStatus === "active" ? "active" : "churned", billingStatus, billingCycleEndsAt: now + 10000, lastPaymentAt: now - 1000, lastPaymentTransactionId: "123456789" });
@@ -85,6 +136,18 @@ describe("Personal quote identity and combined alias", () => {
     const quote = await quotePersonalMatchmaking({ email, launchRequested: true }, now);
     const claims = verifyPersonalQuote(quote.quoteToken, email);
     await expect(preparePersonalMatchmakingOrder(claims, { email, fullName: "Synthetic QA", trackingToken: "a".repeat(64) }, quote.expiresAt)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(mocks.getDb).not.toHaveBeenCalled();
+  });
+  it("public credit is window-bound and never grants Plus in the price calculator", () => {
+    const price = (at: number) => calculatePersonalMatchmakingPrice({ launchRequested: true, databaseCreditRequested: true, publicLaunchCredit: true, verifiedPaidDatabase: false, verifiedPaidPlus: true, now: at });
+    expect(price(now)).toMatchObject({ amountAgorot: 202590, priorityMeeting: false, proposalTarget: 5 });
+    expect(price(policy.startsAt - 1)).toMatchObject({ amountAgorot: 255000, databaseCreditAgorot: 0 });
+    expect(price(policy.endsAt)).toMatchObject({ amountAgorot: 255000, databaseCreditAgorot: 0 });
+  });
+  it("launch-close public proof stays parseable for retries but cannot prepare a new order", async () => {
+    const quote = await quotePersonalMatchmaking({ email, couponCode: "DATABASE10", launchRequested: false }, policy.endsAt - 1);
+    const claims = verifyPersonalQuote(quote.quoteToken, email, undefined, "DATABASE10");
+    await expect(preparePersonalMatchmakingOrder(claims, { email, fullName: "Synthetic QA", trackingToken: "a".repeat(64) }, policy.endsAt)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(mocks.getDb).not.toHaveBeenCalled();
   });
 });

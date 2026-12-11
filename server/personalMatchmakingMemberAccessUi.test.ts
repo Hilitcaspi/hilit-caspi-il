@@ -46,7 +46,8 @@ describe("personal matchmaking member verification UI", () => {
 
   it("isolates the request by quote identity and keeps resume checkout immutable", () => {
     expect(wallet).toContain("<PersonalMatchmakingMemberAccess key={quoteKey} email={quoteInput.email}");
-    expect(wallet).toContain('!personalMatchmakingResume && (quoteInput.couponCode === "DATABASE10" || quoteInput.couponCode === "DATABASE299")');
+    expect(wallet).toContain('!personalMatchmakingResume && quoteInput.couponCode === "DATABASE299" &&');
+    expect(wallet).not.toContain('!personalMatchmakingResume && (quoteInput.couponCode === "DATABASE10" || quoteInput.couponCode === "DATABASE299")');
     expect(wallet).toContain("launchRequested={quoteInput.launchRequested} disabled={customerInputFrozen}");
   });
 

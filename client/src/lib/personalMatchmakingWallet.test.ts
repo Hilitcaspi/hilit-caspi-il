@@ -115,6 +115,21 @@ describe("real GrowWallet dedicated Click Personal quote", () => {
     expect(h.text(h.render().summary)).toContain(helpers.PERSONAL_MATCHMAKING_PRIORITY_TEXT);
     expect(h.render().pay.props.disabled).toBe(false);
   });
+  it.each([undefined, "synthetic-stale-link"])("pays DATABASE10 directly without an email request with token %s", async token => {
+    const h = harness({ coupon: "DATABASE10", token, quote: vi.fn().mockResolvedValue({ ...VALID_QUOTE, proposalTarget: 5, priorityMeeting: false }) });
+    await quoteReady(h);
+    const view = h.render();
+    expect(h.text(view.summary)).toContain("2,025.90 ₪");
+    expect(h.text(view.summary)).toContain("ללא מייל אימות");
+    expect(h.text(view.summary)).not.toContain(helpers.PERSONAL_MATCHMAKING_PRIORITY_TEXT);
+    expect(view.all.some(n => n.type === "PersonalMatchmakingMemberAccess")).toBe(false);
+    expect(view.pay.props.disabled).toBe(false);
+    const pay = view.pay.props.onClick();
+    await vi.advanceTimersByTimeAsync(1200); await pay;
+    expect(h.createProcess).toHaveBeenCalledTimes(1);
+    expect(h.createProcess).toHaveBeenCalledWith(expect.objectContaining({ product: "personal_matchmaking", couponCode: "DATABASE10", quoteToken: "synthetic-quote" }));
+    expect(h.window.growPayment.renderPaymentOptions).toHaveBeenCalledWith("synthetic-auth");
+  });
   it("shows a new buyer's exact server 229500 agorot without member benefits", async () => {
     const h = harness({ quote: vi.fn().mockResolvedValue({ ...VALID_QUOTE, amountAgorot: 229500,
       databaseCreditAgorot: 0, launchDiscountAgorot: 25500, proposalTarget: 5, priorityMeeting: false }) });
@@ -181,14 +196,14 @@ describe("real GrowWallet dedicated Click Personal quote", () => {
     expect(h.quote).toHaveBeenLastCalledWith(expect.objectContaining({ couponCode: "OTHER20", launchRequested: false }));
   });
   it("blocks identity-required quote without a higher-price fallback charge", async () => {
-    const h = harness({ coupon: "DATABASE10", quote: vi.fn().mockResolvedValue({ ...VALID_QUOTE, requiresIdentityVerification: true, quoteToken: "" }) });
+    const h = harness({ coupon: "DATABASE299", quote: vi.fn().mockResolvedValue({ ...VALID_QUOTE, requiresIdentityVerification: true, quoteToken: "" }) });
     await quoteReady(h);
     const view = h.render();
     expect(view.pay.props.disabled).toBe(true);
     expect(h.text(view.summary)).toContain("נדרש אימות דרך קישור אישי");
     expect(view.all.some(n => n.type === "a" && n.props.href === "/my-profile")).toBe(false);
     expect(view.all.find(n => n.type === "PersonalMatchmakingMemberAccess")?.props).toMatchObject({
-      email: "synthetic@example.test", couponCode: "DATABASE10", launchRequested: true, disabled: false,
+      email: "synthetic@example.test", couponCode: "DATABASE299", launchRequested: true, disabled: false,
     });
     expect(h.text(view.summary)).not.toContain("2,025.90");
     await view.pay.props.onClick();

@@ -1682,9 +1682,9 @@ export default function GrowWallet({
               {matchmakingQuoteLoading ? "בודקים..." : "בדיקת הקוד"}
             </button>
           </div>
-          <p className="mt-2 text-xs leading-6 text-[#746d7c]">לחברי מאגר בתשלום: DATABASE10, קיזוז המאגר ו־10% על היתרה, לאחר אימות ועד סוף 11.12.2026 לפי שעון ישראל. DATABASE299 נשאר קוד לקיזוז המאגר בלבד, ויכול להשתלב בהנחת ההשקה מהקישור.</p>
+          <p className="mt-2 text-xs leading-6 text-[#746d7c]">עד סוף 11.12.2026 לפי שעון ישראל, קוד DATABASE10 מקזז 299 ₪ ומעניק 10% נוספים על היתרה, ללא צורך בהמתנה למייל אימות. הכניסה למאגר כלולה במסלול לאחר אישור התשלום. DATABASE299 נשאר קוד לקיזוז רכישת מאגר קודמת לאחר אימות.</p>
           {quoteInput.launchRequested && <p className="mt-1 text-xs leading-6 text-[#59406f]">10% הנחת ההשקה מתבקשים בנפרד משדה הקוד. ההנחה מחושבת פעם אחת ומאומתת בשרת. קוד אחר אינו משתלב בה אוטומטית.</p>}
-          {!personalToken && <p className="mt-2 text-xs leading-6 text-[#746d7c]">כבר שילמת על המאגר? לאחר הזנת האימייל וקוד המאגר, אפשר לבקש בסיכום שלמטה קישור אישי שמחזיר ישירות לקופה עם ההטבה, בלי לעבור דרך האזור האישי.</p>}
+          {!personalToken && quoteInput.couponCode === "DATABASE299" && <p className="mt-2 text-xs leading-6 text-[#746d7c]">לקיזוז רכישה קודמת בקוד DATABASE299, אפשר לבקש בסיכום שלמטה קישור אישי שמחזיר ישירות לקופה עם ההטבה.</p>}
         </div>
       )}
       {showCoupon && product !== "personal_matchmaking" && (
@@ -1863,23 +1863,24 @@ export default function GrowWallet({
           <p className="mt-2 text-sm">אפשר לשלם בעד 5 תשלומים</p>
           {matchmakingQuoteLoading ? <p className="mt-2 text-sm">בודקים את המחיר וההטבות מול המערכת...</p> :
             currentMatchmakingQuote?.requiresIdentityVerification ? <div className="mt-2 text-sm leading-7">
-              <p>כדי לקבל את קיזוז המאגר והטבות Plus, נדרש אימות דרך קישור אישי. אפשר לבקש אותו כאן ולהמשיך ממנו ישירות לתשלום עם ההטבה.</p>
+              <p>{quoteInput.couponCode === "DATABASE299" ? "לקיזוז רכישת המאגר בקוד DATABASE299 נדרש אימות דרך קישור אישי. אפשר לבקש אותו כאן ולהמשיך ממנו ישירות לתשלום עם ההטבה." : "לא התקבלה הצעת מחיר תקפה. יש לבדוק מחדש את המחיר לפני המשך התשלום."}</p>
               <button type="button" disabled={customerInputFrozen} className="mt-2 block text-sm font-bold underline underline-offset-2"
                 onClick={() => { invalidateMatchmakingQuote(); setCouponCode(""); }}>הסרת קוד המאגר ובדיקת מחיר ללא קיזוז</button>
             </div> : currentMatchmakingQuote ? <>
               <dl className="mt-3 space-y-2 text-sm">
                 <div className="flex items-start justify-between gap-3"><dt>מחיר המסלול</dt><dd className="whitespace-nowrap">{formatPersonalMatchmakingMoney(currentMatchmakingQuote.baseAgorot)}</dd></div>
-                <div className="flex items-start justify-between gap-3"><dt>קיזוז רכישת מאגר קודמת</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.databaseCreditAgorot > 0 ? "−" : ""}{formatPersonalMatchmakingMoney(currentMatchmakingQuote.databaseCreditAgorot)}</dd></div>
+                <div className="flex items-start justify-between gap-3"><dt>{quoteInput.couponCode === "DATABASE10" ? "קיזוז מאגר במסגרת ההטבה" : "קיזוז רכישת מאגר קודמת"}</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.databaseCreditAgorot > 0 ? "−" : ""}{formatPersonalMatchmakingMoney(currentMatchmakingQuote.databaseCreditAgorot)}</dd></div>
                 <div className="flex items-start justify-between gap-3"><dt>{currentMatchmakingQuote.launchDiscountAgorot > 0 ? "10% הנחת השקה על היתרה" : "הנחת השקה"}</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.launchDiscountAgorot > 0 ? "−" : ""}{formatPersonalMatchmakingMoney(currentMatchmakingQuote.launchDiscountAgorot)}</dd></div>
                 <div className="flex items-start justify-between gap-3 border-t border-[#ded5eb] pt-3 font-bold"><dt>סה״כ לתשלום</dt><dd className="whitespace-nowrap text-xl">{formatPersonalMatchmakingMoney(currentMatchmakingQuote.amountAgorot)}</dd></div>
               </dl>
               <p className="mt-3 text-sm font-bold">המסלול שאושר: לפחות {currentMatchmakingQuote.proposalTarget} הצעות אישיות ופגישה של 60 דקות עם הילית.</p>
               {currentMatchmakingQuote.priorityMeeting && <p className="mt-2 text-xs leading-6">{PERSONAL_MATCHMAKING_PRIORITY_TEXT}</p>}
               <p className="mt-2 text-xs leading-6">3 חודשים ממועד הפגישה בפועל. ממשיכים עד השלמת כל {currentMatchmakingQuote.proposalTarget} ההצעות ללא תוספת תשלום. אין התחייבות לדייט או לזוגיות.</p>
-              {currentMatchmakingQuote.databaseCreditAgorot > 0 && <p className="mt-1 text-xs leading-6">קיזוז רכישת המאגר אינו החזר כספי.</p>}
+              {currentMatchmakingQuote.databaseCreditAgorot > 0 && <p className="mt-1 text-xs leading-6">הקיזוז הוא ממחיר המסלול ואינו החזר כספי.</p>}
+              {quoteInput.couponCode === "DATABASE10" && <p className="mt-2 text-xs font-bold leading-6">אפשר להמשיך ישירות לתשלום, ללא מייל אימות. לאחר אישור התשלום, הרכישה תירשם והגישה למאגר כלולה במסלול.</p>}
               {currentMatchmakingQuote.launchActive && <p className="mt-1 text-xs leading-6">הטבות ההשקה בתוקף עד סוף יום שישי, 11.12.2026, לפי שעון ישראל. הזכאות נבדקת שוב לפני פתיחת התשלום.</p>}
             </> : <p className="mt-2 text-sm leading-7">המחיר וההטבות יוצגו לאחר בדיקה בשרת. יש להזין אימייל ולבדוק את הסיכום לפני התשלום.</p>}
-          {!personalMatchmakingResume && (quoteInput.couponCode === "DATABASE10" || quoteInput.couponCode === "DATABASE299") &&
+          {!personalMatchmakingResume && quoteInput.couponCode === "DATABASE299" &&
             (!personalToken || currentMatchmakingQuote?.requiresIdentityVerification || Boolean(matchmakingQuoteError)) &&
             <PersonalMatchmakingMemberAccess key={quoteKey} email={quoteInput.email} couponCode={quoteInput.couponCode}
               launchRequested={quoteInput.launchRequested} disabled={customerInputFrozen} />}

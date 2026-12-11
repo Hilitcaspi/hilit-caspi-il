@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { inviteTokens, singles, type PersonalMatchmakingPurchase } from "../drizzle/schema";
+import { inviteTokens, personalMatchmakingOrders, singles, type PersonalMatchmakingPurchase } from "../drizzle/schema";
 import { getDb } from "./db";
 import { validateFreeAccessTokenState } from "./freeAccessTokenPolicy";
 
@@ -38,7 +38,16 @@ export async function personalRegistrationUrl(purchase: PersonalMatchmakingPurch
   const db = await getDb(); if (!db) throw new Error("personal_registration_database_unavailable");
   const [profile] = await db.select().from(singles).where(sql`LOWER(TRIM(${singles.email})) = ${purchase.email}`).limit(1);
   if (profile) {
-    if (profile.email?.trim().toLowerCase() !== purchase.email || profile.isSeed || (profile.market != null && profile.market !== "il") || !profile.questionnaireToken || !profile.isPaid) return null;
+    if (profile.email?.trim().toLowerCase() !== purchase.email || profile.isSeed || (profile.market != null && profile.market !== "il")) return null;
+    // Payment/tracking proof establishes this purchase, not ownership of a typed email.
+    // Only the original order's verified member may receive an existing bearer token.
+    const signInUrl = "https://hilitcaspi.com/my-profile";
+    if (!purchase.orderId || !purchase.processToken) return signInUrl;
+    const [order] = await db.select().from(personalMatchmakingOrders).where(eq(personalMatchmakingOrders.id, purchase.orderId)).limit(1);
+    if (!order || order.id !== purchase.orderId || order.processToken !== purchase.processToken ||
+      order.email !== purchase.email || order.amountAgorot !== purchase.amountAgorot ||
+      order.verifiedSingleId == null || order.verifiedSingleId !== profile.id) return signInUrl;
+    if (!profile.questionnaireToken || !profile.isPaid) return null;
     // Never reactivate closed completed profiles from a purchase receipt.
     if (profile.questionnaireCompletedAt && !profile.isActive) return null;
     if (profile.questionnaireCompletedAt && profile.isActive && profile.photoUrl && profile.dnaType) {
