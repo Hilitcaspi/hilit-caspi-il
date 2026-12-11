@@ -9,7 +9,7 @@ import { completedPayments, feedbackFollowups, matchDeliveryEvents, matches, sin
 import { router, teamProcedure } from "./_core/trpc";
 import type { TrpcContext } from "./_core/context";
 import { regularMatchingAccessSql } from "./regularMatchingEligibility";
-import { blocksNewMatch } from "./unmatchedQueue";
+import { blocksNewMatch, canSuggestNewMatch } from "./unmatchedQueue";
 import { getMatchAvailability } from "../shared/matchAvailability";
 import { wasMatchProposalSent } from "../shared/matchDelivery";
 import {
@@ -138,20 +138,21 @@ describe("difficulty care queue after recipient delivery (actual selector)", () 
 
   it.each([
     [cutoff - 1, 1], [cutoff, 0], [cutoff + 1, 0], [now, 0],
-  ])("uses the same strict over14 boundary for accepted delivery %s", (acceptedAt, expectedTotal) => {
+  ])("applies the strict 14-day boundary only to overdue, not difficulty, for receipt %s", (acceptedAt, expectedTotal) => {
     const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[1, acceptedAt]]) });
     for (const category of ["difficulty", "over14"] as const) {
       const result = selectWaitingQueueCategory([profile(1)], facts, { now, category });
-      expect(result.total).toBe(expectedTotal);
-      expect(result.summary.difficulty).toBe(expectedTotal);
+      expect(result.total).toBe(category === "difficulty" ? 1 : expectedTotal);
+      expect(result.summary.difficulty).toBe(1);
       expect(result.summary.over14).toBe(expectedTotal);
     }
   });
 
-  it("excludes active delivered connections even with old delivery or missing date, without clearing staff markers", () => {
+  it("includes active delivered connections even with old delivery or missing date, without clearing staff markers", () => {
     const profiles = [profile(1), profile(2)];
     const facts = evidence({ activeDeliveredConnectionIds: new Set([1, 2]), lastAcceptedDeliveryBySingle: new Map([[1, now - 30 * day]]) });
-    expect(selectWaitingQueueCategory(profiles, facts, { now, category: "difficulty" }).total).toBe(0);
+    expect(ids(selectWaitingQueueCategory(profiles, facts, { now, category: "difficulty" }))).toEqual([2, 1]);
+    expect(selectWaitingQueueCategory(profiles, facts, { now }).total).toBe(0);
     expect(profiles.every(person => person.isMatchingDifficult)).toBe(true);
     expect(profiles.map(person => person.matchingDifficultyNote)).toEqual(["Private note 1", "Private note 2"]);
   });
@@ -160,7 +161,7 @@ describe("difficulty care queue after recipient delivery (actual selector)", () 
     const profiles = [profile(1, { isPersonalMatchmaking: true, isVipWeekly: true, isCoachingClient: true, isNotBasic: true, photoUrl: " " })];
     const before = evidence({ feedbackAttentionIds: new Set([1]), blockingIds: new Set([1]) });
     const after = evidence({ ...before, lastAcceptedDeliveryBySingle: new Map([[1, now]]), activeDeliveredConnectionIds: new Set([1]) });
-    expect(selectWaitingQueueCategory(profiles, after, { now, category: "difficulty" }).total).toBe(0);
+    expect(selectWaitingQueueCategory(profiles, after, { now, category: "difficulty" }).total).toBe(1);
     for (const category of ["personalMatchmaking", "vipWeekly", "feedback", "missingPhoto", "blocked"] as const) {
       expect(ids(selectWaitingQueueCategory(profiles, after, { now, category }))).toEqual([1]);
       expect(selectWaitingQueueCategory(profiles, after, { now, category }).summary[summaryKey(category)])
@@ -176,7 +177,7 @@ describe("difficulty care queue after recipient delivery (actual selector)", () 
     });
     const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[85, now], [90, now], [95, now - 30 * day]]),
       activeDeliveredConnectionIds: new Set([95]), feedbackAttentionIds: new Set(profiles.filter(p => p.id % 4 === 0).map(p => p.id)), blockingIds: new Set([95]) });
-    const expected = { over14: 37, neverDelivered: 37, fromFeedback: 10, difficulty: 37, personalMatchmaking: 20, vipWeekly: 14, missingPhoto: 8, blocked: 1 };
+    const expected = { over14: 37, neverDelivered: 37, fromFeedback: 10, difficulty: 40, personalMatchmaking: 20, vipWeekly: 14, missingPhoto: 8, blocked: 1 };
     for (const category of WAITING_QUEUE_CATEGORIES) {
       for (const page of [1, 2, 99]) {
         const result = selectWaitingQueueCategory(profiles, facts, { now, category, page, limit: 10, search: "  TARGET  ", sortOrder: "shortest" });
@@ -188,8 +189,8 @@ describe("difficulty care queue after recipient delivery (actual selector)", () 
       }
     }
     const global = selectWaitingQueueCategory(profiles, facts, { now, category: "difficulty", limit: 10 });
-    expect(global.total).toBe(117);
-    expect(global.summary.difficulty).toBe(117);
+    expect(global.total).toBe(120);
+    expect(global.summary.difficulty).toBe(120);
     const first = selectWaitingQueueCategory(profiles, facts, { now, category: "difficulty", limit: 10, search: "Target" });
     expect(ids(first)).toEqual([81, 82, 83, 84, 86, 87, 88, 89, 91, 92]);
   });
@@ -211,30 +212,34 @@ describe("difficulty care queue after recipient delivery (actual selector)", () 
 });
 
 describe("care queue delivery lifecycle (actual tRPC query, synthetic read-only DB)", () => {
-  it("reduces 197 marked profiles to 195 after a successful send to two recipients, without unmarking either", async () => {
+  it("keeps all 197 marked profiles after delivery and moves the two recipients to the final page", async () => {
     const profiles = Array.from({ length: 197 }, (_, index) => profile(index + 1));
     const deliveries: DeliveryRow[] = [];
     const { read, update } = apiHarness(profiles, [proposal()], deliveries);
     expect(await read({ category: "difficulty" })).toMatchObject({ total: 197, summary: { difficulty: 197 } });
     deliveries.push(delivery(1), delivery(2));
     const after = await read({ category: "difficulty", limit: 100 });
-    expect(after).toMatchObject({ total: 195, summary: { difficulty: 195 } });
+    expect(after).toMatchObject({ total: 197, summary: { difficulty: 197, neverDelivered: 195, over14: 195, blocked: 2 } });
     expect(ids(after)).not.toContain(1);
     expect(ids(after)).not.toContain(2);
+    const finalPage = await read({ category: "difficulty", page: 2, limit: 100 });
+    expect(ids(finalPage).slice(-2)).toEqual([1, 2]);
+    for (const recipient of finalPage.items.slice(-2)) expect(recipient).toMatchObject({ lastMatchAt: now, waitingFrom: now, waitingDays: 0, isMatchingDifficult: true, hasBlockingProposal: true, blockingMatchStatus: "proposed" });
     for (const category of WAITING_QUEUE_CATEGORIES) expect((await read({ category, page: 3, limit: 10 })).summary).toEqual(after.summary);
     expect(profiles[0]).toMatchObject({ isMatchingDifficult: true, matchingDifficultyNote: "Private note 1" });
     expect(profiles[1]).toMatchObject({ isMatchingDifficult: true, matchingDifficultyNote: "Private note 2" });
     expect(update).not.toHaveBeenCalled();
   });
 
-  it.each([1, 2])("counts provider evidence per recipient: successful side %s leaves, failed opposite side remains", async successfulId => {
+  it.each([1, 2])("keeps both recipients but moves successful side %s below the failed opposite side", async successfulId => {
     const failedId = successfulId === 1 ? 2 : 1;
     const deliveries: DeliveryRow[] = [delivery(successfulId), { matchId: 10, singleId: failedId, status: "failed", acceptedAt: now }];
     const { read } = apiHarness([profile(1), profile(2)], [proposal()], deliveries);
     const result = await read({ category: "difficulty" });
-    expect(ids(result)).toEqual([failedId]);
-    expect(result.summary).toMatchObject({ difficulty: 1, neverDelivered: 1 });
+    expect(ids(result)).toEqual([failedId, successfulId]);
+    expect(result.summary).toMatchObject({ difficulty: 2, neverDelivered: 1 });
     expect(result.items[0]).toMatchObject({ isMatchingDifficult: true, matchingDifficultyNote: `Private note ${failedId}`, lastMatchAt: null });
+    expect(result.items[1]).toMatchObject({ lastMatchAt: now, waitingFrom: now, waitingDays: 0 });
   });
 
   it("does not infer delivery from creation, tokens or failed/pending provider attempts", async () => {
@@ -245,15 +250,24 @@ describe("care queue delivery lifecycle (actual tRPC query, synthetic read-only 
     expect(await read({ category: "difficulty" })).toMatchObject({ total: 2, summary: { difficulty: 2, neverDelivered: 2 } });
   });
 
-  it("keeps repeated successful sends/retries idempotent and removes only the newly successful recipient", async () => {
+  it("keeps repeated successful sends/retries idempotent and retains each newly successful recipient", async () => {
     const deliveries: DeliveryRow[] = [delivery(1)];
     const { read } = apiHarness([profile(1), profile(2)], [proposal()], deliveries);
     const first = await read({ category: "difficulty" });
-    expect(ids(first)).toEqual([2]);
+    expect(ids(first)).toEqual([2, 1]);
     deliveries.push(delivery(1), delivery(1, now - day), delivery(1));
-    expect(await read({ category: "difficulty" })).toEqual(first);
+    const retried = await read({ category: "difficulty" });
+    expect(ids(retried)).toEqual(ids(first));
+    expect(retried.summary).toEqual(first.summary);
+    expect(retried.items[1]).toMatchObject({ lastMatchAt: now, waitingFrom: now, waitingDays: 0 });
+    // History uses the earliest receipt per match, while queue priority uses
+    // the latest receipt across matches. Both remain deduplicated per recipient.
+    expect(retried.items[1].matchHistory).toHaveLength(1);
+    expect(retried.items[1].matchHistory[0].sentAt).toBe(now - day);
     deliveries.push(delivery(2), delivery(2));
-    expect(await read({ category: "difficulty" })).toMatchObject({ total: 0, summary: { difficulty: 0, neverDelivered: 0 } });
+    const bothDelivered = await read({ category: "difficulty" });
+    expect(bothDelivered).toMatchObject({ total: 2, summary: { difficulty: 2, neverDelivered: 0 } });
+    expect(ids(bothDelivered)).toEqual([1, 2]);
   });
 
   it.each([
@@ -261,12 +275,12 @@ describe("care queue delivery lifecycle (actual tRPC query, synthetic read-only 
     ["expired", { approvalExpiresAt: now - 1 }],
     ["released", { status: "matched", approvedByA: true, approvedByB: true, returnedToPoolAt: now - 1 }],
     ["ended", { status: "matched", approvedByA: true, approvedByB: true, matchDetailStatus: "ended" }],
-  ])("a %s delivery remains outside difficulty until strictly after 14 days", async (_label, closure) => {
+  ])("a %s delivery remains in difficulty while only overdue waits strictly more than 14 days", async (_label, closure) => {
     const acceptedAt = now - 3 * day;
     const { read } = apiHarness([profile(1), profile(2)], [proposal(closure)], [delivery(1, acceptedAt), delivery(2, acceptedAt)]);
-    expect(await read({ category: "difficulty" })).toMatchObject({ total: 0, summary: { difficulty: 0, over14: 0 } });
+    expect(await read({ category: "difficulty" })).toMatchObject({ total: 2, summary: { difficulty: 2, over14: 0 } });
     vi.mocked(Date.now).mockReturnValue(acceptedAt + 14 * day);
-    expect((await read({ category: "difficulty" })).total).toBe(0);
+    expect(await read({ category: "difficulty" })).toMatchObject({ total: 2, summary: { difficulty: 2, over14: 0 } });
     vi.mocked(Date.now).mockReturnValue(acceptedAt + 14 * day + 1);
     const returned = await read({ category: "difficulty" });
     expect(ids(returned)).toEqual([1, 2]);
@@ -274,23 +288,59 @@ describe("care queue delivery lifecycle (actual tRPC query, synthetic read-only 
     expect(returned.items[0]).toMatchObject({ isMatchingDifficult: true, matchingDifficultyNote: "Private note 1" });
   });
 
-  it("keeps an active old delivered connection absent until release; preserves VIP and personal monitoring", async () => {
+  it("keeps active old delivered connections visible and blocked until release; preserves VIP and personal monitoring", async () => {
     const match = proposal({ status: "matched", approvedByA: true, approvedByB: true, matchDetailStatus: "dating", approvalExpiresAt: now - 29 * day });
     const profiles = [profile(1, { isPersonalMatchmaking: true, isVipWeekly: true }), profile(2)];
     const { read } = apiHarness(profiles, [match], [delivery(1, now - 30 * day), delivery(2, now - 30 * day)]);
-    expect((await read({ category: "difficulty" })).total).toBe(0);
+    const active = await read({ category: "difficulty" });
+    expect(ids(active)).toEqual([1, 2]);
+    expect(active.summary).toMatchObject({ difficulty: 2, over14: 0, blocked: 2 });
+    for (const recipient of active.items) expect(recipient).toMatchObject({ hasBlockingProposal: true, blockingMatchStatus: "matched" });
     expect(ids(await read({ category: "personalMatchmaking" }))).toEqual([1]);
     expect(ids(await read({ category: "vipWeekly" }))).toEqual([1]);
     match.returnedToPoolAt = now;
-    expect(ids(await read({ category: "difficulty" }))).toEqual([1, 2]);
+    const released = await read({ category: "difficulty" });
+    expect(ids(released)).toEqual([1, 2]);
+    expect(released.summary).toMatchObject({ difficulty: 2, over14: 2, blocked: 0 });
+    for (const recipient of released.items) expect(recipient).toMatchObject({ hasBlockingProposal: false, blockingMatchStatus: null });
   });
 
-  it("uses the latest accepted retry rather than an older delivery to start the next 14-day wait", async () => {
+  it("uses the latest actual accepted retry to measure waiting, never draft creation or an older send", async () => {
     const { read } = apiHarness([profile(1)], [proposal({ singleBId: 999, approvalExpiresAt: now - 1 })], [delivery(1, now - 30 * day), delivery(1, now - day, 11)]);
-    expect((await read({ category: "difficulty" })).total).toBe(0);
+    const result = await read({ category: "difficulty" });
+    expect(result).toMatchObject({ total: 1, summary: { difficulty: 1, over14: 0 } });
+    expect(result.items[0]).toMatchObject({ lastMatchAt: now - day, waitingFrom: now - day, waitingDays: 1 });
     vi.mocked(Date.now).mockReturnValue(now + 13 * day);
-    expect((await read({ category: "difficulty" })).total).toBe(0);
+    expect(await read({ category: "difficulty" })).toMatchObject({ total: 1, summary: { difficulty: 1, over14: 0 } });
     vi.mocked(Date.now).mockReturnValue(now + 13 * day + 1);
-    expect(ids(await read({ category: "difficulty" }))).toEqual([1]);
+    expect(await read({ category: "difficulty" })).toMatchObject({ total: 1, summary: { difficulty: 1, over14: 1 } });
+  });
+
+  it("orders never-received first, then longest receipt wait with deterministic ties, before pagination", async () => {
+    const profiles = [profile(8, { questionnaireCompletedAt: now }), profile(7, { questionnaireCompletedAt: now }), profile(6), profile(5), profile(4), profile(3)];
+    const { read, update } = apiHarness(profiles, [proposal({ proposedAt: now, singleAId: 3, singleBId: 4 })], [
+      delivery(6, now - 30 * day, 16), delivery(5, now - 30 * day, 15),
+      delivery(4, now - 10 * day, 14), delivery(3, now - day, 13),
+    ]);
+    const longest = await read({ category: "difficulty" });
+    expect(ids(longest)).toEqual([7, 8, 5, 6, 4, 3]);
+    expect(longest).toMatchObject({ total: 6, summary: { difficulty: 6, neverDelivered: 2, over14: 2 } });
+    expect(longest.items.find((item: { id: number }) => item.id === 6)).toMatchObject({ lastMatchAt: now - 30 * day, waitingDays: 30 });
+    expect(ids(await read({ category: "difficulty", sortOrder: "shortest" }))).toEqual([3, 4, 5, 6, 7, 8]);
+    expect(await read({ category: "difficulty", page: 2, limit: 10 })).toMatchObject({ items: [], total: 6, summary: longest.summary });
+    expect(ids(await read())).toEqual([5, 6]);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("keeps a recently delivered active connection visible without allowing another send", async () => {
+    const marked = profile(1, { email: "a@example.test" });
+    const candidate = profile(3, { email: "c@example.test", isMatchingDifficult: false });
+    const { read, update } = apiHarness([marked, candidate], [proposal({ status: "matched", approvedByA: true, approvedByB: true, matchDetailStatus: "dating" })], [delivery(1)]);
+    const result = await read({ category: "difficulty" });
+    expect(result).toMatchObject({ total: 1, summary: { difficulty: 1, over14: 1, blocked: 1 } });
+    expect(result.items[0]).toMatchObject({ id: 1, lastMatchAt: now, hasBlockingProposal: true, blockingMatchStatus: "matched", matchingDifficultyNote: "Private note 1" });
+    const blockers = new Set<number>(result.items.filter((item: { hasBlockingProposal: boolean }) => item.hasBlockingProposal).map((item: { id: number }) => item.id));
+    expect(canSuggestNewMatch(marked, candidate, blockers, new Set())).toBe(false);
+    expect(update).not.toHaveBeenCalled();
   });
 });

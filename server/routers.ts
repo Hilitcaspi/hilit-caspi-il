@@ -173,7 +173,7 @@ type SingleRow = typeof singles.$inferSelect;
 
 // These fields are private staff metadata even when the customer owns the token.
 // Keep them out of the customer full-profile projections and resulting spreads.
-const { isMatchingDifficult: _privateDifficultyFlag, matchingDifficultyNote: _privateDifficultyNote, ...customerSingleColumns } = getTableColumns(singles);
+const { isMatchingDifficult: _privateDifficultyFlag, matchingDifficultyNote: _privateDifficultyNote, isPersonalMatchmaking: _privatePersonalMatchmakingFlag, personalMatchmakingStartedAt: _privatePersonalMatchmakingStartedAt, ...customerSingleColumns } = getTableColumns(singles);
 
 /**
  * Auto-link DNA quiz result to a single's profile.
@@ -3296,8 +3296,8 @@ export const appRouter = router({
           warnings, hasHardBlock, hardBlockReason, canOverrideCriteria,
           breakdown: previewScoreDimensions(preview),
           narrative,
-          personA: { id: singleA.id, firstName: singleA.firstName, lastName: singleA.lastName, age: singleA.age, city: singleA.city, gender: singleA.gender, photoUrl: singleA.photoUrl, isCoachingClient: singleA.isCoachingClient, isNotBasic: singleA.isNotBasic, isMatchingDifficult: singleA.isMatchingDifficult, matchingDifficultyNote: singleA.matchingDifficultyNote },
-          personB: { id: singleB.id, firstName: singleB.firstName, lastName: singleB.lastName, age: singleB.age, city: singleB.city, gender: singleB.gender, photoUrl: singleB.photoUrl, isCoachingClient: singleB.isCoachingClient, isNotBasic: singleB.isNotBasic, isMatchingDifficult: singleB.isMatchingDifficult, matchingDifficultyNote: singleB.matchingDifficultyNote },
+          personA: { id: singleA.id, firstName: singleA.firstName, lastName: singleA.lastName, age: singleA.age, city: singleA.city, gender: singleA.gender, photoUrl: singleA.photoUrl, isCoachingClient: singleA.isCoachingClient, isNotBasic: singleA.isNotBasic, isPersonalMatchmaking: singleA.isPersonalMatchmaking, isMatchingDifficult: singleA.isMatchingDifficult, matchingDifficultyNote: singleA.matchingDifficultyNote },
+          personB: { id: singleB.id, firstName: singleB.firstName, lastName: singleB.lastName, age: singleB.age, city: singleB.city, gender: singleB.gender, photoUrl: singleB.photoUrl, isCoachingClient: singleB.isCoachingClient, isNotBasic: singleB.isNotBasic, isPersonalMatchmaking: singleB.isPersonalMatchmaking, isMatchingDifficult: singleB.isMatchingDifficult, matchingDifficultyNote: singleB.matchingDifficultyNote },
         };
       }),
 
@@ -5383,6 +5383,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           singleBIsCoachingClient: b?.isCoachingClient,
           singleAIsNotBasic: a?.isNotBasic,
           singleBIsNotBasic: b?.isNotBasic,
+          singleAIsPersonalMatchmaking: a?.isPersonalMatchmaking,
+          singleBIsPersonalMatchmaking: b?.isPersonalMatchmaking,
           singleAIsMatchingDifficult: a?.isMatchingDifficult,
           singleBIsMatchingDifficult: b?.isMatchingDifficult,
           singleAMatchingDifficultyNote: a?.matchingDifficultyNote,
@@ -5464,6 +5466,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
     /**
      * Staff operational categories over the same eligible base pool. Default:
      * waitingFrom is strictly older than 14 days, with no active delivered connection.
+     * Difficulty retains every marked eligible profile after sending; delivery
+     * changes its waiting priority, while blocker metadata and send gates remain.
      * Recipient-level delivery evidence never counts a failed recipient as delivered.
      */
     getSinglesWithoutMatches: teamProcedure
@@ -5716,6 +5720,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
               maxAgePreference: singles.maxAgePreference,
               isMatchingDifficult: singles.isMatchingDifficult,
               matchingDifficultyNote: singles.matchingDifficultyNote,
+              isPersonalMatchmaking: singles.isPersonalMatchmaking,
             }).from(singles).where(inArray(singles.id, allOpponentIds))
           : [];
         const allOpponentMap = new Map(allOpponents.map(o => [o.id, o]));
@@ -5798,6 +5803,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
               email: opponent.email,
               isMatchingDifficult: opponent.isMatchingDifficult,
               matchingDifficultyNote: opponent.matchingDifficultyNote,
+              isPersonalMatchmaking: opponent.isPersonalMatchmaking,
             } : null,
           };
         });

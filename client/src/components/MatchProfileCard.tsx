@@ -69,8 +69,8 @@ export function MatchProfileFacts({ profile, sentCount }: { profile: MatchProfil
     {profile.subscriptionRenewsAt ? <p className={Date.now() > profile.subscriptionRenewsAt ? "text-red-700 font-bold" : ""}>מנוי עד: {new Date(profile.subscriptionRenewsAt).toLocaleDateString("he-IL")}{Date.now() > profile.subscriptionRenewsAt ? " (פג תוקף)" : ""}</p> : null}
   </div>;
 }
-export default function MatchProfileCard({ profile, otherProfile, onPhoto, sentCount, horizontal = false, comparison = false, showMatchingDifficultyControl = true }: { profile: MatchProfile; otherProfile?: MatchProfile; onPhoto?: (url: string) => void; sentCount?: number; horizontal?: boolean; comparison?: boolean; showMatchingDifficultyControl?: boolean }) {
-  if (comparison) return <ComparisonProfile profile={profile} otherProfile={otherProfile} onPhoto={onPhoto} sentCount={sentCount} showMatchingDifficultyControl={showMatchingDifficultyControl} />;
+export default function MatchProfileCard({ profile, otherProfile, onPhoto, sentCount, horizontal = false, comparison = false, showMatchingDifficultyControl = true, hidePersonalMatchmaking = false }: { profile: MatchProfile; otherProfile?: MatchProfile; onPhoto?: (url: string) => void; sentCount?: number; horizontal?: boolean; comparison?: boolean; showMatchingDifficultyControl?: boolean; hidePersonalMatchmaking?: boolean }) {
+  if (comparison) return <ComparisonProfile profile={profile} otherProfile={otherProfile} onPhoto={onPhoto} sentCount={sentCount} showMatchingDifficultyControl={showMatchingDifficultyControl} hidePersonalMatchmaking={hidePersonalMatchmaking} />;
   const name = profile.name || `${profile.firstName || ""} ${profile.lastName || ""}`.trim();
   return <article className={`min-w-0 rounded-xl p-3 ${profileStaffSurface(profile, "bg-[#f8f6f0]")}`}>
     <div className={`flex gap-3 items-start ${horizontal ? "flex-row" : "flex-col sm:flex-row"}`}>
@@ -79,7 +79,7 @@ export default function MatchProfileCard({ profile, otherProfile, onPhoto, sentC
         <h4 className="text-sm sm:text-base font-bold text-[#191265] break-words">{name}</h4>
         <p className="text-xs text-[#727272] mt-1">{profile.gender === "female" ? "אישה" : profile.gender === "male" ? "גבר" : ""} · {profile.age || "גיל לא צוין"} · {profile.city || "עיר לא צוינה"}</p>
         {profile.dnaType && <p className="mt-1 text-[10px] font-bold text-[#1800ad]">{DNA[profile.dnaType] || profile.dnaType}</p>}
-        <ProfileStaffMarkers profile={profile} />
+        <ProfileStaffMarkers profile={profile} hidePersonalMatchmaking={hidePersonalMatchmaking} />
         {horizontal && <div className="hidden sm:block mt-2"><MatchProfileFacts profile={profile} sentCount={sentCount} /></div>}
       </div>
     </div>
@@ -109,7 +109,7 @@ export default function MatchProfileCard({ profile, otherProfile, onPhoto, sentC
 }
 
 /** Familiar pending-match layout, shared by both pair-comparison views. */
-function ComparisonProfile({ profile, otherProfile, onPhoto, sentCount, showMatchingDifficultyControl }: { profile: MatchProfile; otherProfile?: MatchProfile; onPhoto?: (url: string) => void; sentCount?: number; showMatchingDifficultyControl: boolean }) {
+function ComparisonProfile({ profile, otherProfile, onPhoto, sentCount, showMatchingDifficultyControl, hidePersonalMatchmaking }: { profile: MatchProfile; otherProfile?: MatchProfile; onPhoto?: (url: string) => void; sentCount?: number; showMatchingDifficultyControl: boolean; hidePersonalMatchmaking: boolean }) {
   const name = profile.name || `${profile.firstName || ""} ${profile.lastName || ""}`.trim();
   const joined = profile.subscriptionStartedAt || profile.createdAt;
   const date = joined ? new Date(joined) : null;
@@ -120,8 +120,8 @@ function ComparisonProfile({ profile, otherProfile, onPhoto, sentCount, showMatc
       <div className="w-full sm:w-auto flex-1 min-w-0">
         <h4 className="font-bold text-[#191265] text-sm truncate" title={name}>{name}</h4>
         <p className="text-xs leading-5 text-[#727272]">{profile.gender === "female" ? "אישה" : profile.gender === "male" ? "גבר" : "מגדר לא צוין"}<PairCriterionIndicator criterion="מגדר" indicator={indicators?.gender} /> · {profile.age || "גיל לא צוין"}<PairCriterionIndicator criterion="גיל" indicator={indicators?.age} /> · {profile.city || "עיר לא צוינה"}<PairCriterionIndicator criterion="מגורים" indicator={indicators?.location} /></p>
-        {profile.dnaType && <p className="text-xs text-[#1800ad] font-medium">{DNA[profile.dnaType] || profile.dnaType}</p>}
-        <ProfileStaffMarkers profile={profile} compact />
+        {profile.dnaType && <p className="text-xs text-[#1800ad] font-bold">{DNA[profile.dnaType] || profile.dnaType}</p>}
+        <ProfileStaffMarkers profile={profile} compact hidePersonalMatchmaking={hidePersonalMatchmaking} />
       </div>
     </div>
     {showMatchingDifficultyControl && <div className="mb-2"><ProfileMatchingDifficultyControl profile={profile} compact /></div>}

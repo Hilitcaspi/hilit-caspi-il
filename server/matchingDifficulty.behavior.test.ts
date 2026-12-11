@@ -104,18 +104,35 @@ describe("waiting category router wiring and eligibility", () => {
     const fresh = await caller.getSinglesWithoutMatches({ category: "difficulty" });
     expect(fresh.items).toHaveLength(1); expect(fresh.items[0]).toMatchObject({ id: 1, isMatchingDifficult: true, matchingDifficultyNote: "private staff text", matchHistory: [] });
     expect((await caller.getSinglesWithoutMatches()).items).toEqual([]);
+    for (const category of WAITING_QUEUE_CATEGORIES) {
+      const result = await caller.getSinglesWithoutMatches({ category });
+      expect(result.items.every((item: { id: number }) => item.id === 1)).toBe(true);
+      expect(result.summary).toEqual(fresh.summary);
+    }
     const base = predicates.find(p => p.table === singles)!;
     for (const name of ["isActive", "isPaid", "isSeed", "questionnaireCompletedAt", "consentMatchmaking", "consentDataSharing"]) expect(base.sql).toContain(name);
   });
-  it("preserves recipient-specific accepted delivery active-connection exclusion and operational overlap", async () => {
+  it("keeps active delivered marked profiles in difficulty without changing overdue exclusion or blocker metadata", async () => {
     harness([person(1, { isMatchingDifficult: true }), person(2)], [{ id: 10, singleAId: 1, singleBId: 2, status: "matched", approvedByA: true, approvedByB: true, returnedToPoolAt: null, matchDetailStatus: "dating" }], [{ matchId: 10, singleId: 1, acceptedAt: now - 20 * day }], [{ singleId: 1 }]);
     const caller = testRouter.createCaller(context());
     const overdue = await caller.getSinglesWithoutMatches();
     expect(overdue.items.map((p: any) => p.id)).toEqual([2]);
-    expect(overdue.summary).toMatchObject({ over14: 1, fromFeedback: 1, difficulty: 0, neverDelivered: 1, blocked: 2 });
-    expect((await caller.getSinglesWithoutMatches({ category: "difficulty" })).items).toEqual([]);
+    expect(overdue.summary).toMatchObject({ over14: 1, fromFeedback: 1, difficulty: 1, neverDelivered: 1, blocked: 2 });
+    const difficulty = await caller.getSinglesWithoutMatches({ category: "difficulty" });
+    expect(difficulty.items).toHaveLength(1);
+    expect(difficulty.items[0]).toMatchObject({ id: 1, isMatchingDifficult: true, hasBlockingProposal: true, blockingMatchStatus: "matched", lastMatchAt: now - 20 * day });
     expect((await caller.getSinglesWithoutMatches({ category: "feedback" })).items.map((p: any) => p.id)).toEqual([1]);
     expect((await caller.getSinglesWithoutMatches({ category: "blocked" })).items).toHaveLength(2);
+  });
+  it("removes a delivered profile only after explicit unmark through the actual staff mutation", async () => {
+    const { rows, writes } = harness([person(1, { isMatchingDifficult: true })], [], [{ matchId: 10, singleId: 1, acceptedAt: now }]);
+    const caller = testRouter.createCaller(context());
+    expect((await caller.getSinglesWithoutMatches({ category: "difficulty" })).total).toBe(1);
+    expect(writes).toEqual([]);
+    await caller.setMatchingDifficulty({ id: 1, isMatchingDifficult: false });
+    expect(await caller.getSinglesWithoutMatches({ category: "difficulty" })).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, vipWeekly: 1 } });
+    expect(rows[0]).toMatchObject({ isMatchingDifficult: false, matchingDifficultyNote: "private staff text", isCoachingClient: true, isNotBasic: true });
+    expect(writes).toEqual([{ isMatchingDifficult: false, updatedAt: now }]);
   });
   it("returns the difficulty zero summary when DB is unavailable", async () => { getDb.mockResolvedValue(null); expect((await testRouter.createCaller(context()).getSinglesWithoutMatches()).summary).toEqual(emptyWaitingQueueSummary()); });
 });

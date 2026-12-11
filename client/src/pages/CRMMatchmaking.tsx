@@ -2,6 +2,7 @@ import WaitingQueuePagination from "@/components/WaitingQueuePagination";
 import WaitingTreatmentTabs, { waitingTreatmentTitle, type WaitingTreatmentView } from "@/components/WaitingTreatmentTabs";
 import ProfileMatchingDifficultyControl from "@/components/ProfileMatchingDifficultyControl";
 import PersonalMatchmakingPurchases from "@/components/PersonalMatchmakingPurchases";
+import PersonalMatchmakingBadge from "@/components/PersonalMatchmakingBadge";
 import type { WaitingQueueSortOrder } from "@shared/unmatchedQueuePresentation";
 /**
  * CRM Matchmaking   admin page for managing the singles database and matches
@@ -457,6 +458,10 @@ export default function CRMMatchmaking() {
   const [compatDropdownB, setCompatDropdownB] = useState(false);
   const [compatResult, setCompatResult] = useState<any>(null);
   const [compatNarrativeLoading, setCompatNarrativeLoading] = useState(false);
+  // A source profile may seed the first choice only before staff edits the pair.
+  // Clearing/changing either person permanently detaches this initial context.
+  const compatInitialSource = useRef<number | null>(selectedSingle);
+  const compatPairEdited = useRef(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [matchSubTab, setMatchSubTab] = useState<"pending" | "proposed" | "unsuccessful" | "mutual_yes" | "followup">("pending");
   const [matchSearch, setMatchSearch] = useState("");
@@ -931,6 +936,7 @@ export default function CRMMatchmaking() {
     plusStatus?: string | null; plusBillingStatus?: string | null; plusPremiumSupport?: boolean;
     boostStatus?: string | null; isCoachingClient?: boolean; isNotBasic?: boolean;
     isMatchingDifficult?: boolean; matchingDifficultyNote?: string | null;
+    isPersonalMatchmaking?: boolean | null;
     locationPreference?: string | null; shomerShabbat?: boolean | null;
     religiosityPreference?: string | null; isSeed?: boolean; subscriptionStartedAt?: number | null;
     hasPets?: boolean | null; petType?: string | null; acceptsPets?: boolean | null; smokingStatus?: string | null;
@@ -1165,23 +1171,33 @@ export default function CRMMatchmaking() {
   });
   const comparisonProfile = (person: any): MatchProfile => {
     const current = profileById.get(person.id);
-    return current ? asMatchProfile(current) : {
+    return current ? { ...asMatchProfile(current), isPersonalMatchmaking: current.isPersonalMatchmaking ?? person.isPersonalMatchmaking } : {
       ...person, photoUrl: person.photo, dnaType: person.dna, occupation: person.occ,
       locationPreference: person.locationPref, minAgePreference: person.minAge, maxAgePreference: person.maxAge,
       partnerDescription: person.partnerDesc, subscriptionRenewsAt: person.subscriptionEnd,
     };
   };
   const selectCompatPersonA = (id: number | null) => {
+    if (id !== null && id === manualPairRef.current.idB) { toast.error("בחר/י שני אנשים שונים"); return; }
+    compatPairEdited.current = true;
+    compatInitialSource.current = null;
     manualPreviewGeneration.current += 1;
     manualPairRef.current = { ...manualPairRef.current, idA: id };
     setCompatPersonA(id);
+    setCompatSearchA("");
+    setCompatDropdownA(false);
     setCompatResult(null);
     setCompatNarrativeLoading(false);
   };
   const selectCompatPersonB = (id: number | null) => {
+    if (id !== null && id === manualPairRef.current.idA) { toast.error("בחר/י שני אנשים שונים"); return; }
+    compatPairEdited.current = true;
+    compatInitialSource.current = null;
     manualPreviewGeneration.current += 1;
     manualPairRef.current = { ...manualPairRef.current, idB: id };
     setCompatPersonB(id);
+    setCompatSearchB("");
+    setCompatDropdownB(false);
     setCompatResult(null);
     setCompatNarrativeLoading(false);
   };
@@ -1191,7 +1207,10 @@ export default function CRMMatchmaking() {
     // its explicit check/send controls; this never runs a comparison or a send.
     if (loading || !user || user.role !== "admin") return;
     if (activeTab !== "compatibility" || selectedSingle === null || compatPersonA === selectedSingle) return;
+    if (compatPairEdited.current || compatInitialSource.current !== selectedSingle || compatPersonA !== null) return;
     if (!allSinglesForCompat.some(single => single.id === selectedSingle)) return;
+    if (manualPairRef.current.idB === selectedSingle) return;
+    compatInitialSource.current = null;
     manualPreviewGeneration.current += 1;
     manualPairRef.current = { ...manualPairRef.current, idA: selectedSingle };
     setCompatPersonA(selectedSingle);
@@ -1387,41 +1406,54 @@ export default function CRMMatchmaking() {
                 </div>
               )}
               {/* Filter panel */}
-              <div className="bg-white rounded-2xl shadow-sm p-3 sm:p-5" dir="rtl">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h3 className="font-black text-[#191265] text-lg">{embedded ? "חיפוש מתקדם עבור הפרופיל הזה" : "🔎 חיפוש מתקדם לפי פרמטרים"}</h3><button type="button" onClick={() => setActiveTab("compatibility")} className="rounded-lg border border-[#191265]/20 px-3 py-2 text-xs font-bold text-[#191265]">בדיקת התאמה בין שני אנשים</button></div>
-                <p className="mb-4 text-xs text-[#727272]">בבחירת פרופיל, המגדר והגובה המינימלי מתמלאים לפי ההעדפות שלו. טווח הגיל מורחב בשנתיים לכל צד, מגיל 18. אפשר לשנות את כל המסננים לפני החיפוש.</p>
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-4">
+              <div className="bg-white rounded-2xl shadow-sm p-3" dir="rtl" data-advanced-search-compact>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="font-black text-[#191265] text-lg">{embedded ? "חיפוש מתקדם עבור הפרופיל הזה" : "🔎 חיפוש מתקדם לפי פרמטרים"}</h3><button type="button" onClick={() => setActiveTab("compatibility")} className="min-h-11 rounded-lg border border-[#191265]/20 px-3 py-2 text-xs font-bold text-[#191265]">בדיקת התאמה בין שני אנשים</button></div>
+                <p className="mb-2 text-xs text-[#727272]">בבחירת פרופיל, המגדר והגובה המינימלי מתמלאים לפי ההעדפות שלו. טווח הגיל מורחב בשנתיים לכל צד, מגיל 18. אפשר לשנות את כל המסננים לפני החיפוש.</p>
+                <div className="grid grid-cols-2 lg:grid-cols-4 items-start gap-x-2 gap-y-2 mb-2 [&>div]:min-w-0 [&_input:not([type=checkbox])]:min-h-11 [&_select]:min-h-11">
                   {/* Name */}
                   <div>
-                    <label className="block text-xs text-[#727272] mb-1">שם</label>
-                    <input type="text" value={filterName} onChange={e => setFilterName(e.target.value)}
+                    <label htmlFor="advanced-filter-name" className="block text-xs text-[#727272] mb-1">שם</label>
+                    <input id="advanced-filter-name" type="text" value={filterName} onChange={e => setFilterName(e.target.value)}
                       placeholder="חיפוש לפי שם..."
                       className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]" />
                   </div>
                   {/* Gender */}
                   <div>
-                    <label className="block text-xs text-[#727272] mb-1">מגדר</label>
-                    <select value={filterGender} onChange={e => setFilterGender(e.target.value)}
+                    <label htmlFor="advanced-filter-gender" className="block text-xs text-[#727272] mb-1">מגדר</label>
+                    <select id="advanced-filter-gender" value={filterGender} onChange={e => setFilterGender(e.target.value)}
                       className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]">
                       <option value="">הכל</option>
                       <option value="male">גבר</option>
                       <option value="female">אישה</option>
                     </select>
                   </div>
-                  {/* Min age */}
-                  <div>
-                    <label className="block text-xs text-[#727272] mb-1">גיל מינימלי</label>
-                    <input type="number" value={filterMinAge} onChange={e => setFilterMinAge(e.target.value)}
-                      placeholder="מ-" min={18} max={120}
-                      className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]" />
-                  </div>
-                  {/* Max age */}
-                  <div>
-                    <label className="block text-xs text-[#727272] mb-1">גיל מקסימלי</label>
-                    <input type="number" value={filterMaxAge} onChange={e => setFilterMaxAge(e.target.value)}
-                      placeholder="עד-" min={18} max={120}
-                      className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]" />
-                  </div>
+                  {/* Compact ranges: independent values within one field. */}
+                  <fieldset className="min-w-0" data-advanced-range="age">
+                    <legend className="mb-1 text-xs text-[#727272]">טווח גיל</legend>
+                    <div className="flex min-h-11 items-center overflow-hidden rounded-lg border border-[#e9e8e8] focus-within:border-[#191265] focus-within:ring-1 focus-within:ring-[#191265]">
+                      <label htmlFor="advanced-filter-min-age" className="sr-only">גיל מינימלי</label>
+                      <input id="advanced-filter-min-age" type="number" value={filterMinAge} onChange={e => setFilterMinAge(e.target.value)}
+                        placeholder="מ-" min={18} max={120}
+                        className="min-h-11 w-1/2 min-w-0 bg-transparent px-2 py-2 text-sm text-[#191265] focus:outline-none" />
+                      <span aria-hidden="true" className="text-xs text-[#727272]">–</span>
+                      <label htmlFor="advanced-filter-max-age" className="sr-only">גיל מקסימלי</label>
+                      <input id="advanced-filter-max-age" type="number" value={filterMaxAge} onChange={e => setFilterMaxAge(e.target.value)}
+                        placeholder="עד-" min={18} max={120}
+                        className="min-h-11 w-1/2 min-w-0 bg-transparent px-2 py-2 text-sm text-[#191265] focus:outline-none" />
+                    </div>
+                  </fieldset>
+                  <fieldset className="min-w-0" data-advanced-range="height">
+                    <legend className="mb-1 text-xs text-[#727272]">גובה (ס״מ)</legend>
+                    <div className="flex min-h-11 items-center overflow-hidden rounded-lg border border-[#e9e8e8] focus-within:border-[#191265] focus-within:ring-1 focus-within:ring-[#191265]">
+                      <label htmlFor="advanced-filter-min-height" className="sr-only">גובה מינימלי (ס״מ)</label>
+                      <input id="advanced-filter-min-height" type="number" value={filterMinHeight} onChange={e => setFilterMinHeight(e.target.value)} placeholder="מ-"
+                        className="min-h-11 w-1/2 min-w-0 bg-transparent px-2 py-2 text-sm text-[#191265] focus:outline-none" />
+                      <span aria-hidden="true" className="text-xs text-[#727272]">–</span>
+                      <label htmlFor="advanced-filter-max-height" className="sr-only">גובה מקסימלי (ס״מ)</label>
+                      <input id="advanced-filter-max-height" type="number" value={filterMaxHeight} onChange={e => setFilterMaxHeight(e.target.value)} placeholder="עד-"
+                        className="min-h-11 w-1/2 min-w-0 bg-transparent px-2 py-2 text-sm text-[#191265] focus:outline-none" />
+                    </div>
+                  </fieldset>
                   {/* City */}
                   <div>
                     <label htmlFor="advanced-filter-city" className="block text-xs text-[#727272] mb-1">עיר (אופציונלי)</label>
@@ -1431,8 +1463,8 @@ export default function CRMMatchmaking() {
                   </div>
                   {/* Religiosity */}
                   <div>
-                    <label className="block text-xs text-[#727272] mb-1">רמה דתית</label>
-                    <select value={filterReligiosity} onChange={e => setFilterReligiosity(e.target.value)}
+                    <label htmlFor="advanced-filter-religiosity" className="block text-xs text-[#727272] mb-1">רמה דתית</label>
+                    <select id="advanced-filter-religiosity" value={filterReligiosity} onChange={e => setFilterReligiosity(e.target.value)}
                       className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]">
                       <option value="">הכל</option>
                       {Object.entries(RELIGIOSITY_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -1447,8 +1479,8 @@ export default function CRMMatchmaking() {
                   </div>
                   {/* DNA type */}
                   <div>
-                    <label className="block text-xs text-[#727272] mb-1">סוג DNA</label>
-                    <select value={filterDna} onChange={e => setFilterDna(e.target.value)}
+                    <label htmlFor="advanced-filter-dna" className="block text-xs text-[#727272] mb-1">סוג DNA</label>
+                    <select id="advanced-filter-dna" value={filterDna} onChange={e => setFilterDna(e.target.value)}
                       className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]">
                       <option value="">הכל</option>
                       {Object.entries(DNA_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -1456,8 +1488,8 @@ export default function CRMMatchmaking() {
                   </div>
                   {/* Marital Status */}
                   <div>
-                    <label className="block text-xs text-[#727272] mb-1">מצב משפחתי</label>
-                    <select value={filterMaritalStatus} onChange={e => setFilterMaritalStatus(e.target.value)}
+                    <label htmlFor="advanced-filter-marital-status" className="block text-xs text-[#727272] mb-1">מצב משפחתי</label>
+                    <select id="advanced-filter-marital-status" value={filterMaritalStatus} onChange={e => setFilterMaritalStatus(e.target.value)}
                       className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]">
                       <option value="">הכל</option>
                       {Object.entries(MARITAL_LABELS).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -1465,8 +1497,8 @@ export default function CRMMatchmaking() {
                   </div>
                   {/* Wants Kids */}
                   <div>
-                    <label className="block text-xs text-[#727272] mb-1">רוצה ילדים</label>
-                    <select value={filterWantsKids} onChange={e => setFilterWantsKids(e.target.value)}
+                    <label htmlFor="advanced-filter-wants-kids" className="block text-xs text-[#727272] mb-1">רוצה ילדים</label>
+                    <select id="advanced-filter-wants-kids" value={filterWantsKids} onChange={e => setFilterWantsKids(e.target.value)}
                       className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]">
                       <option value="">הכל</option>
                       <option value="yes">כן</option>
@@ -1477,49 +1509,26 @@ export default function CRMMatchmaking() {
                   </div>
                   {/* Has Kids */}
                   <div>
-                    <label className="block text-xs text-[#727272] mb-1">יש ילדים</label>
-                    <select value={filterHasKids} onChange={e => setFilterHasKids(e.target.value)}
+                    <label htmlFor="advanced-filter-has-kids" className="block text-xs text-[#727272] mb-1">יש ילדים</label>
+                    <select id="advanced-filter-has-kids" value={filterHasKids} onChange={e => setFilterHasKids(e.target.value)}
                       className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]">
                       <option value="">הכל</option>
                       <option value="yes">כן, יש ילדים</option>
                       <option value="no">לא, אין ילדים</option>
                     </select>
                   </div>
-                  <fieldset className="col-span-2 min-w-0" aria-describedby="advanced-regions-help">
-                    <legend className="mb-1 text-xs text-[#727272]">אזורי מגורים</legend>
-                    <div className="flex flex-wrap gap-2">
-                      {ISRAELI_SEARCH_REGIONS.map(region => <label key={region.id} className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm text-[#191265] ${filterRegions.includes(region.id) ? "border-[#191265] bg-violet-50" : "border-[#e9e8e8]"}`}>
-                        <input type="checkbox" checked={filterRegions.includes(region.id)} onChange={() => setFilterRegions(current => current.includes(region.id) ? current.filter(id => id !== region.id) : [...current, region.id])} className="size-4 accent-[#191265]" />
-                        {region.label}
-                      </label>)}
-                    </div>
-                    <p id="advanced-regions-help" className="mt-2 text-[11px] text-[#727272]">אפשר לסמן כמה אזורים יחד; ללא סימון מוצגים כל האזורים. המרכז כולל את השרון, השפלה, ירושלים ויהודה ושומרון. החלוקה לפי מחוזות היישובים, לא זמן נסיעה. יישוב שלא זוהה לא יוצג כשנבחר סינון אזורים.</p>
-                  </fieldset>
-                  {/* Height range */}
-                  <div>
-                    <label className="block text-xs text-[#727272] mb-1">גובה מינימלי (ס"מ)</label>
-                    <input type="number" value={filterMinHeight ?? ""} onChange={e => setFilterMinHeight(e.target.value ? (Number(e.target.value) as any) : null as any)}
-                      placeholder="160"
-                      className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]" />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-[#727272] mb-1">גובה מקסימלי (ס"מ)</label>
-                    <input type="number" value={filterMaxHeight ?? ""} onChange={e => setFilterMaxHeight(e.target.value ? (Number(e.target.value) as any) : null as any)}
-                      placeholder="190"
-                      className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]" />
-                  </div>
                   {/* Compare with person */}
-                  {!embedded && <div className="md:col-span-2">
-                    <label className="block text-xs text-[#727272] mb-1">בדוק התאמה מול (אופציונלי)</label>
+                  {!embedded && <div>
+                    <label htmlFor="advanced-filter-target" className="block text-xs text-[#727272] mb-1">בדוק התאמה מול (אופציונלי)</label>
                     <div className="relative">
-                      <input type="text" disabled={!!batchProgress} value={filterCompatSearch}
+                      <input id="advanced-filter-target" type="text" disabled={!!batchProgress} value={filterCompatSearch}
                         onChange={e => { setFilterCompatSearch(e.target.value); setFilterCompatDropdown(true); }}
                         onFocus={() => setFilterCompatDropdown(true)}
                         placeholder="הקלד שם לחיפוש..."
-                        className="w-full border border-[#e9e8e8] rounded-lg px-3 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]" />
+                        className="w-full border border-[#e9e8e8] rounded-lg pr-3 pl-11 py-2 text-sm text-[#191265] focus:outline-none focus:border-[#191265]" />
                       {filterCompatTarget && (
-                        <button disabled={!!batchProgress} onClick={() => { setFilterCompatTarget(null); setFilterCompatSearch(""); setFilterCompatResult({}); }}
-                          className="absolute left-2 top-1/2 -translate-y-1/2 text-[#727272] hover:text-red-500">
+                        <button type="button" aria-label="ניקוי פרופיל החיפוש" disabled={!!batchProgress} onClick={() => { setFilterCompatTarget(null); setFilterCompatSearch(""); setFilterCompatResult({}); }}
+                          className="absolute left-0 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center text-[#727272] hover:text-red-500">
                           <X size={14} />
                         </button>
                       )}
@@ -1545,10 +1554,20 @@ export default function CRMMatchmaking() {
                       <div className={`text-xs text-[#191265] mt-1 font-semibold rounded-lg p-2 flex flex-wrap items-center gap-2 ${profileStaffSurface(filterTargetProfile)}`}>בדיקת התאמה מול: {filterTargetProfile?.firstName} {filterTargetProfile?.lastName}<ProfileStaffMarkers profile={filterTargetProfile} compact /></div>
                     )}
                   </div>}
+                  <fieldset className="col-span-full min-w-0" aria-describedby="advanced-regions-help">
+                    <legend className="mb-1 text-xs text-[#727272]">אזורי מגורים</legend>
+                    <div className="flex flex-wrap gap-2">
+                      {ISRAELI_SEARCH_REGIONS.map(region => <label key={region.id} className={`inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm text-[#191265] ${filterRegions.includes(region.id) ? "border-[#191265] bg-violet-50" : "border-[#e9e8e8]"}`}>
+                        <input type="checkbox" checked={filterRegions.includes(region.id)} onChange={() => setFilterRegions(current => current.includes(region.id) ? current.filter(id => id !== region.id) : [...current, region.id])} className="size-4 accent-[#191265]" />
+                        {region.label}
+                      </label>)}
+                    </div>
+                    <p id="advanced-regions-help" className="mt-1 text-[11px] text-[#727272]">אפשר לסמן כמה אזורים יחד; ללא סימון מוצגים כל האזורים. המרכז כולל את השרון, השפלה, ירושלים ויהודה ושומרון. החלוקה לפי מחוזות היישובים, לא זמן נסיעה. יישוב שלא זוהה לא יוצג כשנבחר סינון אזורים.</p>
+                  </fieldset>
                 </div>
-                <div className="flex items-center gap-3 flex-wrap">
-                  <button onClick={() => { batchGeneration.current += 1; setBatchProgress(null); setFilterVisibleLimit(10); setFilterGender(""); setFilterMinAge(""); setFilterMaxAge(""); setFilterCity(""); setFilterReligiosity(""); setFilterDna(""); setFilterName(""); if (!embedded) { setFilterCompatTarget(null); setFilterCompatSearch(""); } setFilterCompatResult({}); setFilterMinHeight(""); setFilterMaxHeight(""); setFilterMaritalStatus(""); setFilterWantsKids(""); setFilterHasKids(""); setFilterShabbatOnly(false); setFilterRegions([]); }}
-                    className="text-xs text-[#727272] underline">נקה הכל</button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button type="button" onClick={() => { batchGeneration.current += 1; setBatchProgress(null); setFilterVisibleLimit(10); setFilterGender(""); setFilterMinAge(""); setFilterMaxAge(""); setFilterCity(""); setFilterReligiosity(""); setFilterDna(""); setFilterName(""); if (!embedded) { setFilterCompatTarget(null); setFilterCompatSearch(""); } setFilterCompatResult({}); setFilterMinHeight(""); setFilterMaxHeight(""); setFilterMaritalStatus(""); setFilterWantsKids(""); setFilterHasKids(""); setFilterShabbatOnly(false); setFilterRegions([]); }}
+                    className="min-h-11 px-2 text-xs text-[#727272] underline">נקה הכל</button>
                   {embedded && <button type="button" onClick={closeWaitingSearch} className="text-xs underline text-[#191265]">סגור חיפוש</button>}
                   <span className="text-sm font-bold text-[#191265]">{filteredResults.length} תוצאות · מוצגות {Math.min(filterVisibleLimit, filteredResults.length)}</span>
                   {filterCompatTarget && (
@@ -1622,7 +1641,8 @@ export default function CRMMatchmaking() {
                             {single.city && <span className="text-sm text-[#727272]">📍 {single.city}</span>}
                             {single.religiosity && <Badge className="text-xs bg-[#f0eadc] text-[#191265]">{RELIGIOSITY_LABELS[single.religiosity] || single.religiosity}</Badge>}
                             {single.dnaType && <Badge className="text-xs bg-[#ffe27c]/50 text-[#191265]">{DNA_LABELS[single.dnaType] || single.dnaType}</Badge>}
-                            <ProfileStaffMarkers profile={single} compact />
+                            <PersonalMatchmakingBadge profile={single} />
+                            <ProfileStaffMarkers profile={single} compact hidePersonalMatchmaking />
                           </div>
                           <div className="mt-3"><MatchProfileFacts profile={asMatchProfile(single)} sentCount={matchHistoryBySingleId.get(single.id)?.length || 0} /></div>
                           <div className="flex gap-3 mt-1 text-xs text-[#727272] flex-wrap">
@@ -1635,6 +1655,7 @@ export default function CRMMatchmaking() {
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-2 shrink-0 sm:max-w-xs">
+                          <ProfileMatchingDifficultyControl profile={single} compact />
                           {filterCompatTarget && filterCompatTarget !== single.id && (
                             <button
                               onClick={() => void checkOneVisible(single.id)}
@@ -2372,6 +2393,7 @@ export default function CRMMatchmaking() {
                                         </div>
                                       )}
                                       <p className="text-xs font-bold text-[#191265] truncate">{m.opponent?.name || `#${m.opponent?.id}`}</p>
+                                      <PersonalMatchmakingBadge profile={profileById.get(m.opponent?.id) || m.opponent} />
                                       <p className="text-[10px] text-[#727272]">{displayAge(m.opponent?.age)} · {m.opponent?.city || ""}{m.opponent?.height ? ` · ${m.opponent.height} ס"מ` : ''}</p>
                                       <div className="text-[9px] text-[#727272] mt-0.5">
                                         {m.opponent?.maritalStatus && <span>{MARITAL_LABELS[m.opponent.maritalStatus] || m.opponent.maritalStatus}</span>}
@@ -2653,6 +2675,7 @@ export default function CRMMatchmaking() {
                   locationPref: match.singleALocationPref, smokingStatus: match.singleASmokingStatus,
                   subscriptionEnd: match.singleASubscriptionEnd, email: match.singleAEmail, isActive: match.singleAIsActive,
                   isCoachingClient: (match as any).singleAIsCoachingClient, isNotBasic: (match as any).singleAIsNotBasic, isMatchingDifficult: (match as any).singleAIsMatchingDifficult, matchingDifficultyNote: (match as any).singleAMatchingDifficultyNote, updatedAt: (match as any).singleAUpdatedAt,
+                  isPersonalMatchmaking: (match as any).singleAIsPersonalMatchmaking,
                 },
                 {
                   name: match.singleBName, gender: match.singleBGender, city: match.singleBCity,
@@ -2668,6 +2691,7 @@ export default function CRMMatchmaking() {
                   locationPref: match.singleBLocationPref, smokingStatus: match.singleBSmokingStatus,
                   subscriptionEnd: match.singleBSubscriptionEnd, email: match.singleBEmail, isActive: match.singleBIsActive,
                   isCoachingClient: (match as any).singleBIsCoachingClient, isNotBasic: (match as any).singleBIsNotBasic, isMatchingDifficult: (match as any).singleBIsMatchingDifficult, matchingDifficultyNote: (match as any).singleBMatchingDifficultyNote, updatedAt: (match as any).singleBUpdatedAt,
+                  isPersonalMatchmaking: (match as any).singleBIsPersonalMatchmaking,
                 },
               ];
 
@@ -2692,9 +2716,9 @@ export default function CRMMatchmaking() {
                         <Badge className={`text-xs ${cfg.color}`}>{cfg.icon} {cfg.label}</Badge>
                         <div className="flex items-center gap-2 flex-wrap text-sm font-semibold text-[#191265]">
                           <ProfilePhoto profile={comparisonProfile(persons[0])} size="small" onPhoto={setLightboxUrl} />
-                          <span className={`inline-flex flex-wrap items-center gap-1 rounded-lg px-2 py-1 ${profileStaffSurface(comparisonProfile(persons[0]), "")}`}>{match.singleAName}<ProfileStaffMarkers profile={comparisonProfile(persons[0])} compact /></span><span className="text-[#727272]">+</span>
+                          <span className={`inline-flex flex-wrap items-center gap-1 rounded-lg px-2 py-1 ${profileStaffSurface(comparisonProfile(persons[0]), "")}`}>{match.singleAName}<PersonalMatchmakingBadge profile={comparisonProfile(persons[0])} /><ProfileStaffMarkers profile={comparisonProfile(persons[0])} compact hidePersonalMatchmaking /></span><span className="text-[#727272]">+</span>
                           <ProfilePhoto profile={comparisonProfile(persons[1])} size="small" onPhoto={setLightboxUrl} />
-                          <span className={`inline-flex flex-wrap items-center gap-1 rounded-lg px-2 py-1 ${profileStaffSurface(comparisonProfile(persons[1]), "")}`}>{match.singleBName}<ProfileStaffMarkers profile={comparisonProfile(persons[1])} compact /></span>
+                          <span className={`inline-flex flex-wrap items-center gap-1 rounded-lg px-2 py-1 ${profileStaffSurface(comparisonProfile(persons[1]), "")}`}>{match.singleBName}<PersonalMatchmakingBadge profile={comparisonProfile(persons[1])} /><ProfileStaffMarkers profile={comparisonProfile(persons[1])} compact hidePersonalMatchmaking /></span>
                         </div>
                         {!(match as any).singleAQuestionnaireCompleted && <span className="text-[9px] bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded-full font-semibold">⚠️ {match.singleAName?.split(" ")[0]} ללא שאלון</span>}
                         {!(match as any).singleBQuestionnaireCompleted && <span className="text-[9px] bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded-full font-semibold">⚠️ {match.singleBName?.split(" ")[0]} ללא שאלון</span>}
@@ -2788,7 +2812,8 @@ export default function CRMMatchmaking() {
                       <div className="grid grid-cols-2 gap-3 mb-4">
                         {persons.map((s, i) => (
                           <div key={i} className={`rounded-xl p-3 ${profileStaffSurface(comparisonProfile(s), "bg-[#f8f6f0]")}`}>
-                            <MatchProfileCard profile={comparisonProfile(s)} otherProfile={comparisonProfile(persons[i === 0 ? 1 : 0])} comparison onPhoto={setLightboxUrl} sentCount={matchHistoryBySingleId.get(s.id)?.length || 0} />
+                            <PersonalMatchmakingBadge profile={comparisonProfile(s)} />
+                            <MatchProfileCard profile={comparisonProfile(s)} otherProfile={comparisonProfile(persons[i === 0 ? 1 : 0])} comparison onPhoto={setLightboxUrl} sentCount={matchHistoryBySingleId.get(s.id)?.length || 0} hidePersonalMatchmaking />
                             <InternalAdminNotes singleId={s.id} />
                             {/* Per-person status badge */}
                             {s.personStatus && (
@@ -4039,8 +4064,10 @@ interface CompatibilityCheckTabProps {
 
 function PersonSelector({
   label,
+  selectorId,
   allSingles,
   selectedId,
+  excludedId,
   onSelect,
   search,
   setSearch,
@@ -4048,8 +4075,10 @@ function PersonSelector({
   setDropdownOpen,
 }: {
   label: string;
+  selectorId: string;
   allSingles: any[];
   selectedId: number | null;
+  excludedId?: number | null;
   onSelect: (id: number | null) => void;
   search: string;
   setSearch: (s: string) => void;
@@ -4058,10 +4087,12 @@ function PersonSelector({
 }) {
   const selectedPerson = allSingles.find(s => s.id === selectedId);
   const filtered = allSingles.filter(s => {
+    if (s.id === excludedId) return false;
     if (!search) return true;
     const q = search.toLowerCase();
+    const fullName = `${s.firstName || ""} ${s.lastName || ""}`.toLowerCase();
     return (
-      (s.firstName || "").toLowerCase().includes(q) ||
+      fullName.includes(q) ||
       (s.lastName || "").toLowerCase().includes(q) ||
       (s.email || "").toLowerCase().includes(q) ||
       (s.phone || "").includes(q) ||
@@ -4071,20 +4102,30 @@ function PersonSelector({
 
   return (
     <div className="flex-1 min-w-0 relative">
-      <label className="block text-sm font-bold text-[#191265] mb-2">{label}</label>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <label id={`${selectorId}-label`} htmlFor={`${selectorId}-trigger`} className="text-sm font-bold text-[#191265]">{label}</label>
+        {selectedId !== null && <button type="button" aria-label={`ניקוי ${label}`} onClick={() => { onSelect(null); setSearch(""); setDropdownOpen(false); }} className="min-h-11 rounded-lg px-2 text-xs font-bold text-red-700 underline focus-visible:ring-2 focus-visible:ring-[#191265]">נקה בחירה</button>}
+      </div>
       <button
+        id={`${selectorId}-trigger`}
         type="button"
+        aria-labelledby={`${selectorId}-label ${selectorId}-value`}
+        aria-haspopup="listbox"
+        aria-expanded={dropdownOpen}
+        aria-controls={dropdownOpen ? `${selectorId}-options` : undefined}
         onClick={() => setDropdownOpen(!dropdownOpen)}
+        onKeyDown={event => { if (event.key === "Escape") setDropdownOpen(false); }}
         className={`w-full flex items-center justify-between px-4 py-3 border-2 border-[#e9e8e8] rounded-xl text-right hover:border-[#191265] transition-colors focus:outline-none focus:border-[#191265] ${profileStaffSurface(selectedPerson)}`}
       >
         {selectedPerson ? (
-          <span className="text-[#191265] font-semibold text-sm inline-flex flex-wrap items-center gap-1">
-            <ProfileStaffMarkers profile={selectedPerson} compact />{selectedPerson.firstName} {selectedPerson.lastName}
+          <span id={`${selectorId}-value`} className="text-[#191265] font-semibold text-sm inline-flex flex-wrap items-center gap-1">
+            <PersonalMatchmakingBadge profile={selectedPerson} />
+            <ProfileStaffMarkers profile={selectedPerson} compact hidePersonalMatchmaking />{selectedPerson.firstName} {selectedPerson.lastName}
             {selectedPerson.age && selectedPerson.age > 0 ? ` (${selectedPerson.age})` : ""}
             {selectedPerson.city ? ` · ${selectedPerson.city}` : ""}
           </span>
         ) : (
-          <span className="text-[#aaa] text-sm">בחר/י אדם...</span>
+          <span id={`${selectorId}-value`} className="text-[#aaa] text-sm">בחר/י אדם...</span>
         )}
         <ChevronDown size={16} className={`text-[#727272] transition-transform ${dropdownOpen ? "rotate-180" : ""}`} />
       </button>
@@ -4097,19 +4138,21 @@ function PersonSelector({
               <input
                 autoFocus
                 type="text"
+                aria-label={`חיפוש ${label}`}
                 value={search}
                 onChange={e => setSearch(e.target.value)}
+                onKeyDown={event => { if (event.key === "Escape") setDropdownOpen(false); }}
                 placeholder="חיפוש לפי שם, עיר, אימייל..."
-                className="flex-1 bg-transparent text-sm text-[#191265] placeholder-[#aaa] outline-none"
+                className="min-h-11 min-w-0 flex-1 bg-transparent text-sm text-[#191265] placeholder-[#aaa] outline-none"
               />
               {search && (
-                <button onClick={() => setSearch("")} className="text-[#aaa] hover:text-[#191265]">
+                <button type="button" aria-label={`ניקוי חיפוש ${label}`} onClick={() => setSearch("")} className="flex size-11 items-center justify-center text-[#aaa] hover:text-[#191265]">
                   <X size={12} />
                 </button>
               )}
             </div>
           </div>
-          <div className="max-h-64 overflow-y-auto">
+          <div id={`${selectorId}-options`} role="listbox" aria-labelledby={`${selectorId}-label`} className="max-h-64 overflow-y-auto">
             {filtered.length === 0 ? (
               <div className="text-center py-6 text-[#aaa] text-sm">לא נמצאו תוצאות</div>
             ) : (
@@ -4117,6 +4160,8 @@ function PersonSelector({
                 <button
                   key={s.id}
                   type="button"
+                  role="option"
+                  aria-selected={selectedId === s.id}
                   onClick={() => { onSelect(s.id); setDropdownOpen(false); setSearch(""); }}
                   className={`w-full text-right px-4 py-2.5 ${s.isCoachingClient ? "hover:bg-pink-100" : "hover:bg-[#f9f7f3]"} transition-colors flex items-center gap-3 ${profileStaffSurface(s, selectedId === s.id ? "bg-[#f0eadc]" : "bg-white")}`} data-crm-profile-row={s.id}
                 >
@@ -4128,7 +4173,7 @@ function PersonSelector({
                     </div>
                   )}
                   <div className="flex-1 min-w-0">
-                    <div className="font-semibold text-[#191265] text-sm flex flex-wrap gap-1 items-center">{s.firstName} {s.lastName}<ProfileStaffMarkers profile={s} compact /></div>
+                    <div className="font-semibold text-[#191265] text-sm flex flex-wrap gap-1 items-center">{s.firstName} {s.lastName}<PersonalMatchmakingBadge profile={s} /><ProfileStaffMarkers profile={s} compact hidePersonalMatchmaking /></div>
                     <div className="text-xs text-[#727272] truncate">
                       {s.age && s.age > 0 ? `${s.age} · ` : ""}{s.city || ""}{s.gender ? ` · ${s.gender === "female" ? "אישה" : "גבר"}` : ""}
                     </div>
@@ -4223,22 +4268,26 @@ function CompatibilityCheckTab({
 
       {/* Person Selectors */}
       <div className="bg-white rounded-2xl shadow-sm p-5">
-        <div className="flex gap-4 items-start flex-wrap">
+        <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-[1fr_auto_1fr]">
           <PersonSelector
             label="אדם א׳"
+            selectorId="compat-person-a"
             allSingles={allSingles}
             selectedId={compatPersonA}
+            excludedId={compatPersonB}
             onSelect={setCompatPersonA}
             search={compatSearchA}
             setSearch={setCompatSearchA}
             dropdownOpen={compatDropdownA}
             setDropdownOpen={setCompatDropdownA}
           />
-          <div className="flex items-center justify-center pt-8 text-2xl text-[#727272] font-bold">⟷</div>
+          <div aria-hidden="true" className="hidden items-center justify-center pt-14 text-2xl text-[#727272] font-bold sm:flex">⟷</div>
           <PersonSelector
             label="אדם ב׳"
+            selectorId="compat-person-b"
             allSingles={allSingles}
             selectedId={compatPersonB}
+            excludedId={compatPersonA}
             onSelect={setCompatPersonB}
             search={compatSearchB}
             setSearch={setCompatSearchB}
@@ -4249,7 +4298,7 @@ function CompatibilityCheckTab({
 
         <button
           onClick={onCheck}
-          disabled={isLoading || !compatPersonA || !compatPersonB}
+          disabled={isLoading || !compatPersonA || !compatPersonB || compatPersonA === compatPersonB}
           className="mt-5 w-full bg-[#191265] text-white font-black text-base py-3.5 rounded-xl hover:bg-[#1800ad] transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
         >
           {isLoading ? (
@@ -4304,7 +4353,8 @@ function CompatibilityCheckTab({
                       {(compatResult.personA?.firstName || "?")[0]}
                     </div>
                   )}
-                  <div className="text-sm font-bold text-[#191265]">{compatResult.personA?.firstName} {compatResult.personA?.lastName}</div><ProfileStaffMarkers profile={comparisonProfiles?.[0] || compatResult.personA} compact />
+                  <div className="text-sm font-bold text-[#191265]">{compatResult.personA?.firstName} {compatResult.personA?.lastName}</div><ProfileStaffMarkers profile={comparisonProfiles?.[0] || compatResult.personA} compact hidePersonalMatchmaking />
+                  <PersonalMatchmakingBadge profile={comparisonProfiles?.[0] || compatResult.personA} />
                   <div className="text-xs text-[#727272]">{compatResult.personA?.age && compatResult.personA.age > 0 ? `${compatResult.personA.age} · ` : ""}{compatResult.personA?.city || ""}</div>
                 </div>
                 <div className="flex items-center text-2xl text-[#727272]">💛</div>
@@ -4317,7 +4367,8 @@ function CompatibilityCheckTab({
                       {(compatResult.personB?.firstName || "?")[0]}
                     </div>
                   )}
-                  <div className="text-sm font-bold text-[#191265]">{compatResult.personB?.firstName} {compatResult.personB?.lastName}</div><ProfileStaffMarkers profile={comparisonProfiles?.[1] || compatResult.personB} compact />
+                  <div className="text-sm font-bold text-[#191265]">{compatResult.personB?.firstName} {compatResult.personB?.lastName}</div><ProfileStaffMarkers profile={comparisonProfiles?.[1] || compatResult.personB} compact hidePersonalMatchmaking />
+                  <PersonalMatchmakingBadge profile={comparisonProfiles?.[1] || compatResult.personB} />
                   <div className="text-xs text-[#727272]">{compatResult.personB?.age && compatResult.personB.age > 0 ? `${compatResult.personB.age} · ` : ""}{compatResult.personB?.city || ""}</div>
                 </div>
               </div>
@@ -4330,7 +4381,8 @@ function CompatibilityCheckTab({
               <PairCriteriaLegend />
               <div className="grid grid-cols-2 gap-3">
                 {comparisonProfiles.map((profile, index) => profile && <div key={profile.id} className={`min-w-0 rounded-xl p-3 ${profileStaffSurface(profile, "bg-[#f8f6f0]")}`}>
-                  <MatchProfileCard profile={profile} otherProfile={comparisonProfiles[index === 0 ? 1 : 0]} comparison onPhoto={onPhoto} />
+                  <PersonalMatchmakingBadge profile={profile} />
+                  <MatchProfileCard profile={profile} otherProfile={comparisonProfiles[index === 0 ? 1 : 0]} comparison onPhoto={onPhoto} hidePersonalMatchmaking />
                   <InternalAdminNotes singleId={profile.id} />
                 </div>)}
               </div>

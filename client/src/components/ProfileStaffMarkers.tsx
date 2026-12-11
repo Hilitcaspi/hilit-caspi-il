@@ -18,14 +18,16 @@ export function profileStaffSurface(profile?: ProfileStaffFlags | null, fallback
 export default function ProfileStaffMarkers({
   profile,
   compact = false,
+  hidePersonalMatchmaking = false,
 }: {
   profile?: ProfileStaffFlags | null;
   compact?: boolean;
+  hidePersonalMatchmaking?: boolean;
 }) {
   const coaching = profile?.isCoachingClient === true;
   const specialAttention = profile?.isNotBasic === true;
   const matchingDifficult = profile?.isMatchingDifficult === true;
-  const personalMatchmaking = profile?.isPersonalMatchmaking === true;
+  const personalMatchmaking = !hidePersonalMatchmaking && profile?.isPersonalMatchmaking === true;
   const vipWeekly = profile?.isVipWeekly === true;
 
   if (!coaching && !specialAttention && !matchingDifficult && !personalMatchmaking && !vipWeekly) return null;

@@ -62,12 +62,21 @@ describe("waiting category policy (actual API helper, synthetic data only)", () 
     expect(selectWaitingQueueCategory(profiles, facts, { now, category: "difficulty" }).items[0]).toMatchObject({ id: 1, isCoachingClient: true, isNotBasic: true });
   });
 
-  it("overdue and difficulty exclude active recipient-delivered connections; persistent tracking categories remain independent", () => {
+  it("only overdue excludes active recipient-delivered connections; difficulty remains a persistent marker view", () => {
     const profiles = [profile(1, 40, { isMatchingDifficult: true, photoUrl: null }), profile(2, 40)];
     const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[1, now - 30 * day]]), activeDeliveredConnectionIds: new Set([1]), blockingIds: new Set([1, 2]), feedbackAttentionIds: new Set([1]) });
     expect(selectWaitingQueueCategory(profiles, facts, { now }).items.map(p => p.id)).toEqual([2]);
-    expect(selectWaitingQueueCategory(profiles, facts, { category: "difficulty", now }).items).toEqual([]);
+    expect(selectWaitingQueueCategory(profiles, facts, { category: "difficulty", now }).items.map(p => p.id)).toEqual([1]);
     for (const category of ["feedback", "missingPhoto", "blocked"] as const) expect(selectWaitingQueueCategory(profiles, facts, { category, now }).items.some(p => p.id === 1)).toBe(true);
+  });
+
+  it("prioritizes never-received marked profiles then oldest actual receipt with deterministic ties, only in difficulty", () => {
+    const profiles = [profile(9, 1, { isMatchingDifficult: true }), profile(7, 1, { isMatchingDifficult: true }), profile(5, 100, { isMatchingDifficult: true }), profile(4, 100, { isMatchingDifficult: true }), profile(3, 100, { isMatchingDifficult: true })];
+    const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[5, now - 30 * day], [4, now - 30 * day], [3, now - day]]) });
+    expect(selectWaitingQueueCategory(profiles, facts, { category: "difficulty", now }).items.map(p => p.id)).toEqual([7, 9, 4, 5, 3]);
+    expect(selectWaitingQueueCategory(profiles, facts, { category: "difficulty", now, sortOrder: "longest" }).items.map(p => p.id)).toEqual([7, 9, 4, 5, 3]);
+    expect(selectWaitingQueueCategory(profiles, facts, { category: "difficulty", now, sortOrder: "shortest" }).items.map(p => p.id)).toEqual([3, 4, 5, 7, 9]);
+    expect(selectWaitingQueueCategory(profiles, facts, { now }).items.map(p => p.id)).toEqual([4, 5]);
   });
 
   it("uses latest accepted per-recipient delivery and ignores invalid timestamps", () => {

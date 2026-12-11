@@ -36,8 +36,9 @@ export function emptyWaitingQueueSummary(): WaitingQueueSummary {
  * The caller supplies only active, paid, non-seed, consent-eligible profiles with
  * a completed questionnaire. Categories are independent operational views, not
  * authorization to send: blocked/missing-photo profiles remain unsendable.
- * Overdue and difficulty are actionable queues, excluding active recipient-
- * delivered connections. Long-term priority markers remain independent.
+ * Overdue excludes active recipient-delivered connections. Difficulty is a
+ * persistent staff-marker view, regardless of recent delivery or blockers.
+ * Long-term priority markers remain independent.
  */
 export function selectWaitingQueueCategory<T extends WaitingCategoryProfile>(
   eligibleProfiles: readonly T[],
@@ -65,7 +66,6 @@ export function selectWaitingQueueCategory<T extends WaitingCategoryProfile>(
   const summary = emptyWaitingQueueSummary();
   const selected: T[] = [];
   for (const profile of base) {
-    const lastAcceptedAt = evidence.lastAcceptedDeliveryBySingle.get(profile.id);
     const hasActiveDeliveredConnection = evidence.activeDeliveredConnectionIds.has(profile.id);
     const flags: Record<WaitingQueueCategory, boolean> = {
       over14: !hasActiveDeliveredConnection
@@ -74,12 +74,9 @@ export function selectWaitingQueueCategory<T extends WaitingCategoryProfile>(
       feedback: evidence.feedbackAttentionIds.has(profile.id),
       missingPhoto: !profile.photoUrl?.trim(),
       blocked: evidence.blockingIds.has(profile.id),
-      // Hide a treated recipient, not their permanent staff flag/private reason.
-      // A failed opposite-side delivery never removes this person from the queue.
-      // Never-delivered marked profiles are actionable even before day fourteen.
-      difficulty: profile.isMatchingDifficult === true
-        && !hasActiveDeliveredConnection
-        && (!lastAcceptedAt || lastAcceptedAt < cutoff),
+      // Sending changes waiting priority, never the persistent staff marker.
+      // Only explicitly unmarking removes an otherwise eligible profile.
+      difficulty: profile.isMatchingDifficult === true,
       personalMatchmaking: profile.isPersonalMatchmaking === true,
       // VIP is an operational weekly-priority view. It intentionally includes
       // the explicit sun marker as well as the existing staff-priority markers.
@@ -93,6 +90,16 @@ export function selectWaitingQueueCategory<T extends WaitingCategoryProfile>(
     if (flags[category]) selected.push(profile);
   }
   const sorted = sortWaitingProfilesByWaitingFrom(selected, evidence.lastAcceptedDeliveryBySingle, now, options.sortOrder);
+  if (category === "difficulty") {
+    // Never-received profiles have the highest default priority, even if new.
+    // The stable sort retains waitingFrom/id ordering inside each group; an
+    // explicit shortest-first sort reverses the delivery groups as well.
+    const direction = options.sortOrder === "shortest" ? -1 : 1;
+    sorted.sort((a, b) => direction * (
+      Number(evidence.lastAcceptedDeliveryBySingle.has(a.id))
+      - Number(evidence.lastAcceptedDeliveryBySingle.has(b.id))
+    ));
+  }
   if (category === "vipWeekly") {
     const vipPriority = (profile: WaitingCategoryProfile) => {
       if (profile.isCoachingClient === true) return 0;
