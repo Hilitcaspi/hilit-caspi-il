@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "./_core/context";
 const mocks = vi.hoisted(() => ({ getDb: vi.fn(), provider: vi.fn(), reserve: vi.fn(), forbidden: vi.fn(() => { throw new Error("External effect forbidden"); }) }));
@@ -37,7 +38,7 @@ function harness(member: boolean | "free" | "unpaid" = false) {
 beforeEach(() => { vi.clearAllMocks(); mocks.reserve.mockImplementation(async (_input: unknown, callback: () => Promise<unknown>) => callback()); vi.stubEnv("JWT_SECRET", "synthetic-personal-checkout-key"); vi.stubEnv("DATABASE_URL", ""); vi.stubEnv("LEGACY_DATABASE_URL", ""); vi.spyOn(Date, "now").mockReturnValue(now); vi.stubGlobal("fetch", mocks.forbidden); mocks.provider.mockResolvedValue({ processToken: "synthetic-process", authCode: "synthetic-auth" }); });
 afterEach(() => { setCheckoutReservationStoreForTests(); expect(mocks.forbidden).not.toHaveBeenCalled(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 describe("personal createProcess quote authority", () => {
-  async function realReservation() {
+  async function realReservation(options: { legacyPending?: boolean; paidTokens?: Set<string> } = {}) {
     const rows = new Map<string, CheckoutReservationRecord>();
     const store: CheckoutReservationStore = {
       get: async key => rows.get(key) || null,
@@ -45,14 +46,58 @@ describe("personal createProcess quote authority", () => {
       updateOwned: async (key, owner, state, patch) => { const row = rows.get(key); if (!row || row.ownerToken !== owner || row.state !== state) return false; Object.assign(row, patch); return true; },
       claimFailed: async row => { if (rows.get(row.reservationKey)?.state !== "failed") return false; rows.set(row.reservationKey, { ...row }); return true; },
       rotateOpen: mocks.forbidden, takeOver: mocks.forbidden,
-      findPaidEvidence: async () => ({ paidForProductFamily: false, exactProviderProcessConfirmed: false, databaseProfilePaid: false }),
-      hasRecentLegacyPending: async () => false,
+      findPaidEvidence: async context => ({ paidForProductFamily: Boolean(options.paidTokens?.size), exactProviderProcessConfirmed: Boolean(context.providerProcessToken && options.paidTokens?.has(context.providerProcessToken)), databaseProfilePaid: false }),
+      hasRecentLegacyPending: async () => Boolean(options.legacyPending),
     };
     setCheckoutReservationStoreForTests(store);
     const actual = await vi.importActual<typeof import("./checkoutReservation")>("./checkoutReservation");
     mocks.reserve.mockImplementation(actual.withCheckoutReservation);
     return rows;
   }
+  it.each(["open", "uncertain", "creating"] as const)("opens CLICK10 immediately after a legacy %s attempt with a new UUID and updated buyer details", async state => {
+    const h = harness(); const rows = await realReservation({ legacyPending: true });
+    const caller = appRouter.createCaller(context);
+    await caller.payment.createProcess({ ...input, checkoutAttemptId: "11111111-1111-4111-8111-111111111111" });
+    const old = [...rows.values()][0];
+    rows.delete(old.reservationKey);
+    old.reservationKey = createHmac("sha256", process.env.JWT_SECRET!).update(["checkout-reservation-v1", email, "personal_matchmaking"].join("\u0000")).digest("hex");
+    old.state = state;
+    if (state === "creating") old.resultJson = null;
+    rows.set(old.reservationKey, old);
+    const snapshot = { ...old };
+    const quote = await quotePersonalMatchmaking({ email, couponCode: "CLICK10", launchRequested: false }, now);
+    mocks.provider.mockResolvedValueOnce({ processToken: "synthetic-retry-process", authCode: "synthetic-retry-auth" });
+    const result = await caller.payment.createProcess({ ...input, fullName: "Synthetic Updated", phone: "0520000000", couponCode: "CLICK10", quoteToken: quote.quoteToken, checkoutAttemptId: "22222222-2222-4222-8222-222222222222" });
+    expect(result).toMatchObject({ processToken: "synthetic-retry-process", authCode: "synthetic-retry-auth" });
+    expect(mocks.provider).toHaveBeenCalledTimes(2);
+    expect(mocks.provider).toHaveBeenLastCalledWith(expect.objectContaining({ sum: 2295, product: "personal_matchmaking" }));
+    expect(h.order).toMatchObject({ amountAgorot: 229500, processToken: "synthetic-retry-process" });
+    expect(rows.size).toBe(2); expect(rows.get(old.reservationKey)).toEqual(snapshot);
+  });
+  it("paid exact provider process cannot replay or create another order under the same UUID", async () => {
+    const h = harness(); const paidTokens = new Set<string>(); const rows = await realReservation({ paidTokens });
+    const checkout = { ...input, checkoutAttemptId: "11111111-1111-4111-8111-111111111111" };
+    const caller = appRouter.createCaller(context); await caller.payment.createProcess(checkout);
+    const writes = h.writes.length; paidTokens.add("synthetic-process");
+    await expect(caller.payment.createProcess(checkout)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(mocks.provider).toHaveBeenCalledOnce(); expect(h.writes).toHaveLength(writes);
+    expect(rows.size).toBe(1); expect([...rows.values()][0].state).not.toBe("failed");
+  });
+  it("concurrent identical personal UUID creates one order and provider process, then replays once", async () => {
+    const h = harness(); const rows = await realReservation();
+    let release!: (value: unknown) => void;
+    mocks.provider.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const checkout = { ...input, checkoutAttemptId: "11111111-1111-4111-8111-111111111111" };
+    const caller = appRouter.createCaller(context); const winner = caller.payment.createProcess(checkout);
+    await vi.waitFor(() => expect(mocks.provider).toHaveBeenCalledOnce());
+    await expect(caller.payment.createProcess(checkout)).rejects.toMatchObject({ code: "CONFLICT" });
+    release({ processToken: "synthetic-process", authCode: "synthetic-auth" });
+    const result = await winner; const writes = h.writes.length;
+    await expect(caller.payment.createProcess(checkout)).resolves.toEqual(result);
+    expect(mocks.provider).toHaveBeenCalledOnce(); expect(h.writes).toHaveLength(writes);
+    expect(h.writes.filter(write => write.table === personalMatchmakingOrders && write.values.id)).toHaveLength(1);
+    expect(rows.size).toBe(1);
+  });
   it.each(publicPrices)("replays original public $couponCode process after cutoff/TTL without a new order or provider call", async ({ couponCode, ...price }) => {
     const h = harness(); await realReservation();
     const suppliedToken = "synthetic-stale-replay-proof";

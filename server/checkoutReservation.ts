@@ -385,9 +385,22 @@ export async function withCheckoutReservation<Result>(
   const fingerprint = normalizeOpaqueFingerprint(input.fingerprint);
   const attemptId = normalizeAttemptId(input.checkoutAttemptId);
   const scope = checkoutScope(product, input.boostMatchId, Boolean(input.diagnosticTest));
-  const reservationKey = hmac(["checkout-reservation-v1", email, scope.scopeKind].join("\u0000"));
+  const legacyReservationKey = hmac(["checkout-reservation-v1", email, scope.scopeKind].join("\u0000"));
   const bindingHmac = hmac(["checkout-result-binding-v1", email, product, fingerprint].join("\u0000"));
   const store = await activeStore();
+  const productionPersonal = product === "personal_matchmaking" && !input.diagnosticTest;
+  let reservationKey = legacyReservationKey;
+  if (productionPersonal && input.checkoutAttemptId) {
+    // Owner-approved (11.12.2026): a deliberate new personal checkout attempt
+    // must not be blocked by an earlier unpaid attempt, even in another browser.
+    // Keep each attempt's durable row instead of replacing its payment history.
+    // An old global row with this SAME UUID remains authoritative (especially
+    // completed/paid); otherwise the UUID elects one owner across instances.
+    const legacy = await store.get(legacyReservationKey);
+    if (!legacy || legacy.attemptId !== attemptId) {
+      reservationKey = hmac(["checkout-personal-attempt-v1", email, scope.scopeKind, attemptId].join("\u0000"));
+    }
+  }
   const now = Date.now();
   let candidate = newRecord({ reservationKey, scopeKind: scope.scopeKind, attemptId, bindingHmac, diagnosticTest: Boolean(input.diagnosticTest), now });
   let takenOver = false;
@@ -530,8 +543,10 @@ export async function withCheckoutReservation<Result>(
   // Legacy payment_leads are email/product global and carry no match identity, so
   // they cannot safely block a Boost for a different candidate. The durable
   // match-scoped reservation remains the dedupe boundary for Boost.
+  // Production personal purchases are likewise attempt-scoped: an unpaid legacy
+  // lead is not evidence that a new explicit purchase attempt should be blocked.
   // After a takeover the unconfirmed legacy lead is the abandoned process itself.
-  if (!input.diagnosticTest && !takenOver && product !== "match_boost" && await store.hasRecentLegacyPending({ email, productAliases: scope.aliases, sinceMs: Date.now() - RECENT_LEGACY_PENDING_MS })) {
+  if (!input.diagnosticTest && !takenOver && product !== "match_boost" && !productionPersonal && await store.hasRecentLegacyPending({ email, productAliases: scope.aliases, sinceMs: Date.now() - RECENT_LEGACY_PENDING_MS })) {
     // The older provider process is unresolved, not definitely rejected. Preserve
     // its uncertainty so the existing paid-rechecked, production-only CAS recovery
     // can handle a deliberate retry after the protected two-minute window.

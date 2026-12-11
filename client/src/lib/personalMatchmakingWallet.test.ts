@@ -248,6 +248,68 @@ describe("real GrowWallet dedicated Click Personal quote", () => {
     expect(h.validateCoupon).toHaveBeenCalledWith(expect.objectContaining({ product: "guide", code: "OTHER20" }));
     expect(h.quote).not.toHaveBeenCalled();
   });
+  it("prepares an explicit new UUID after an old reservation rejection without submitting automatically", async () => {
+    const h = harness({ coupon: "CLICK10" }); await quoteReady(h);
+    h.createProcess.mockRejectedValueOnce(Object.assign(new Error("נמצאה בקשת תשלום קודמת שעדיין ממתינה לאישור"), { data: { code: "CONFLICT" } }));
+    const first = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await first;
+    const oldEvents = h.events();
+    expect(h.render().pay.props.disabled).toBe(true);
+    const retry = h.render().all.find(n => n.type === "button" && n.props.children === "ניסיון תשלום חדש");
+    expect(retry).toBeDefined();
+    const next = "22222222-2222-4222-8222-222222222222";
+    vi.stubGlobal("crypto", { randomUUID: () => next });
+    retry.props.onClick(); h.render();
+    expect(h.createProcess).toHaveBeenCalledTimes(1);
+    expect(h.render().email.props.disabled).toBe(false);
+    oldEvents.onSuccess({ status: 1, data: { confirmation_number: "123" } });
+    expect(h.text(h.render().pay)).not.toContain("האישור נבדק מול השרת");
+    await quoteReady(h);
+    expect(h.render().pay.props.disabled).toBe(false);
+    const second = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await second;
+    expect(h.createProcess).toHaveBeenCalledTimes(2);
+    expect(h.createProcess.mock.calls[1][0]).toMatchObject({ checkoutAttemptId: next, couponCode: "CLICK10", quoteToken: "synthetic-quote" });
+  });
+  it("allows a deliberate retry immediately after SDK timeout, without waiting for the old reconciliation", async () => {
+    const h = harness({ coupon: "DATABASE299" }); await quoteReady(h);
+    const first = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await first;
+    const oldEvents = h.events(); oldEvents.onTimeout({}); h.render();
+    const retry = h.render().all.find(n => n.type === "button" && n.props.children === "ניסיון תשלום חדש");
+    expect(retry).toBeDefined();
+    vi.stubGlobal("crypto", { randomUUID: () => "22222222-2222-4222-8222-222222222222" });
+    retry.props.onClick(); h.render();
+    expect(h.createProcess).toHaveBeenCalledTimes(1);
+    await quoteReady(h);
+    const second = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await second;
+    expect(h.createProcess).toHaveBeenCalledTimes(2);
+    oldEvents.onError({ message: "late previous callback" });
+    expect(h.render().pay.props.children.props?.children ?? h.text(h.render().pay)).not.toContain("מצב התשלום דורש בדיקה");
+    h.unmount();
+  });
+  it("prepares a fresh quote and retires the original process after an ordinary wallet close", async () => {
+    const h = harness(); await quoteReady(h);
+    const first = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await first;
+    expect(h.render().all.some(n => n.props?.["data-testid"] === "personal-checkout-retry")).toBe(false);
+    h.events().onClose(); h.render();
+    const retry = h.render().all.find(n => n.type === "button" && n.props.children === "ניסיון תשלום חדש");
+    vi.stubGlobal("crypto", { randomUUID: () => "22222222-2222-4222-8222-222222222222" });
+    retry.props.onClick(); h.render();
+    expect(h.createProcess).toHaveBeenCalledTimes(1);
+    expect(h.render().all.some(n => n.props?.["data-testid"] === "personal-checkout-retry")).toBe(false);
+    await quoteReady(h);
+    expect(h.quote).toHaveBeenCalledTimes(2);
+  });
+  it("does not offer a fresh production attempt after a completed payment or for another product", async () => {
+    const h = harness(); await quoteReady(h);
+    const first = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await first;
+    h.events().onSuccess({ status: 1, data: { confirmation_number: "123" } });
+    expect(h.render().all.some(n => n.props?.["data-testid"] === "personal-checkout-retry")).toBe(false);
+    h.unmount(); safety.resetCheckoutSafetyForTests();
+    const guide = harness({ product: "guide" });
+    const payment = guide.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await payment;
+    guide.events().onError({});
+    expect(guide.render().all.some(n => n.props?.["data-testid"] === "personal-checkout-retry")).toBe(false);
+    guide.unmount();
+  });
 });
 
 const existingResume = (): helpers.PersonalMatchmakingResume => ({
@@ -296,6 +358,7 @@ describe("real GrowWallet authenticated replay-only continuation", () => {
     const pay = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await pay;
     expect(h.window.growPayment.renderPaymentOptions).not.toHaveBeenCalled();
     expect(h.createProcess).not.toHaveBeenCalled(); expect(h.render().pay.props.disabled).toBe(true);
+    expect(h.render().all.some(n => n.props?.["data-testid"] === "personal-checkout-retry")).toBe(false);
     h.unmount();
   });
 });

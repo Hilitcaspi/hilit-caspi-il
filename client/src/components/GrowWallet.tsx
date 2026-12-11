@@ -1580,6 +1580,35 @@ export default function GrowWallet({
     void handlePay();
   }, [couponApplied, couponCode, handlePay]);
 
+  // Owner-approved 11.12.2026: an unsuccessful previous Click Personal
+  // attempt must not lock the buyer out. Preparing a new UUID is explicit and
+  // local only; the next payment click uses a fresh server-priced quote.
+  const personalRetryAvailable = product === "personal_matchmaking" && !personalMatchmakingResume &&
+    !walletLoading && !walletOpen && !paymentCompleted && Boolean(checkoutAttemptRef.current) &&
+    checkoutAttemptRef.current?.couponCode !== "TEST1" &&
+    (paymentStatusAmbiguous || Boolean(checkoutAttemptRef.current?.processCreated));
+  const preparePersonalCheckoutRetry = () => {
+    const prior = checkoutAttemptRef.current;
+    if (!personalRetryAvailable || !prior || prior.terminal || checkoutLockRef.current ||
+        isCheckoutAttemptCompleted(prior.attemptId) ||
+        !createFreshProductionCheckoutAttempt({ product, email: prior.email }, prior.couponCode, prior.attemptId)) {
+      toast.message("לא ניתן להכין ניסיון חדש בזמן שתהליך תשלום פעיל בעמוד.");
+      return;
+    }
+    // Retire callbacks and reconciliation from the old attempt without marking
+    // it paid, mutating its provider process or deleting any payment evidence.
+    prior.terminal = true;
+    if (prior.statusToastId !== undefined) toast.dismiss(prior.statusToastId);
+    checkoutAttemptRef.current = null;
+    checkoutLockRef.current = false;
+    lastProcessTokenRef.current = null;
+    activeCheckoutCouponRef.current = undefined;
+    setPaymentStatusAmbiguous(false);
+    setCheckingPayment(false);
+    invalidateMatchmakingQuote();
+    toast.message("ניסיון חדש הוכן. יש לבדוק את המחיר וההטבות וללחוץ להמשך התשלום.");
+  };
+
   const hasAllDetails = hasCompleteCheckoutPrefill(
     { fullName: name, email, phone },
     normalizeIsraeliPhone(phone),
@@ -1939,8 +1968,10 @@ export default function GrowWallet({
       {paymentStatusAmbiguous && !walletLoading && !walletOpen && !paymentCompleted && (
         <div className="mt-3 rounded-xl bg-amber-50 p-4 text-center text-sm leading-6 text-amber-900" role="status" aria-live="polite">
           <p>{boostRecoveryAvailable ? BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED : checkingPayment
-            ? "בודקים את אישור העסקה מול האתר. אין צורך לשלם שוב."
-            : "אישור העסקה עדיין לא אומת באתר. כדי להימנע מחיוב נוסף, אין לשלם שוב."}</p>
+            ? personalRetryAvailable ? "בודקים את אישור העסקה מול האתר." : "בודקים את אישור העסקה מול האתר. אין צורך לשלם שוב."
+            : personalRetryAvailable
+              ? "אישור תשלום לא התקבל באתר. אם לא חויבת, אפשר להכין ניסיון תשלום חדש למטה."
+              : "אישור העסקה עדיין לא אומת באתר. כדי להימנע מחיוב נוסף, אין לשלם שוב."}</p>
           {boostRecoveryAvailable && product === "match_boost" && (
             <button type="button" className="mt-2 font-bold underline" onClick={() => {
               const prior = checkoutAttemptRef.current;
@@ -1966,6 +1997,15 @@ export default function GrowWallet({
              href={`https://wa.me/972552442334?text=${encodeURIComponent(`היי הילית, ניסיתי לרכוש באתר ${PRODUCT_CONFIGS[product]?.description || "מוצר"} ואשמח לעזרה בבדיקת אישור התשלום`)}`}>
             עזרה בבדיקת התשלום בוואטסאפ
           </a>
+        </div>
+      )}
+
+      {personalRetryAvailable && (
+        <div className="mt-3 rounded-xl border border-[#ded5eb] bg-[#f3eef8] p-4 text-sm leading-6" data-testid="personal-checkout-retry">
+          <p>ניסיון קודם שלא הושלם לא צריך לעצור אותך. אם כבר מופיע חיוב בכרטיס, אין לשלם שוב.</p>
+          <button type="button" className="mt-2 min-h-11 w-full rounded-xl border border-[#191265]/30 px-3 py-2 font-bold text-[#191265]" onClick={preparePersonalCheckoutRetry}>
+            ניסיון תשלום חדש
+          </button>
         </div>
       )}
 
