@@ -1,209 +1,153 @@
-/**
- * Enhanced Behavior Tracking (Hotjar-style)
- * Auto-tracks: button clicks, scroll depth, time on page, rage clicks, form interactions
- * All data flows to /api/track and appears in the CRM analytics dashboard
- */
-import { rememberLandingPath, track } from "./track";
+/** Aggregate-only diagnostics, not replay: never reads DOM text, IDs, URLs or field values. */
+import { BEHAVIOR_PAGES, MAX_ACTIVE_SECONDS, publicBehaviorPath, type BehaviorMetadata } from "@shared/businessBehavior";
+import { getBehaviorContext, rememberLandingPath, track } from "./track";
 let initialized = false;
-let scrollDepthMax = 0;
-let pageStartTime = 0;
-let currentPage = "";
-let clickTimestamps: number[] = [];
-
-function getButtonLabel(el: HTMLElement): string {
-  // Try to get meaningful label from element
-  const text = el.textContent?.trim().slice(0, 50) || "";
-  const ariaLabel = el.getAttribute("aria-label") || "";
-  const title = el.getAttribute("title") || "";
-  const id = el.id || "";
-  const className = el.className?.toString().slice(0, 40) || "";
-  return text || ariaLabel || title || id || className || el.tagName;
+type Visit = {
+  page: string; route: string; context: BehaviorMetadata; activeMs: number; runningAt: number | null;
+  maxScroll: number; lastSentActive: number; lastSentScroll: number;
+  thresholds: Set<number>; forms: WeakSet<Element>; invalidForms: WeakSet<Element>;
+  clickTarget: Element | null; clickTimes: number[]; repeatedReported: boolean;
+};
+let visit: Visit | undefined;
+let scrollTimeout: ReturnType<typeof setTimeout> | undefined;
+function now(): number { return performance.now(); }
+function foreground(): boolean {
+  return document.visibilityState === "visible" && (typeof document.hasFocus !== "function" || document.hasFocus());
 }
-
-function getElementPath(el: HTMLElement): string {
-  const parts: string[] = [];
-  let current: HTMLElement | null = el;
-  let depth = 0;
-  while (current && depth < 4) {
-    let desc = current.tagName.toLowerCase();
-    if (current.id) desc += `#${current.id}`;
-    else if (current.className && typeof current.className === 'string') {
-      const cls = current.className.split(' ').filter(c => c && !c.startsWith('_')).slice(0, 2).join('.');
-      if (cls) desc += `.${cls}`;
-    }
-    parts.unshift(desc);
-    current = current.parentElement;
-    depth++;
-  }
-  return parts.join(' > ');
+function safeCurrentVisit(): Visit | undefined {
+  // Guard BEFORE touching event targets or any private/unknown page DOM, including stale SPA callbacks.
+  const page = publicBehaviorPath(window.location.pathname);
+  const route = window.location.pathname.replace(/\/$/, "") || "/";
+  if (!page || page !== visit?.page || route !== visit.route || BEHAVIOR_PAGES[page].stageOnly) return;
+  return visit;
 }
-
-function handleClick(e: MouseEvent) {
-  const target = e.target as HTMLElement;
-  if (!target) return;
-
-  // Find the nearest clickable element
-  const clickable = target.closest("button, a, [role='button'], [onclick], input[type='submit'], input[type='button']") as HTMLElement;
-  
-  if (clickable) {
-    const label = getButtonLabel(clickable);
-    const path = getElementPath(clickable);
-    track({
-      eventType: "button_click",
-      page: currentPage,
-      metadata: { label, path, tag: clickable.tagName },
-    });
-  }
-
-  // Rage click detection (3+ clicks within 1 second)
-  const now = Date.now();
-  clickTimestamps.push(now);
-  clickTimestamps = clickTimestamps.filter(t => now - t < 1000);
-  if (clickTimestamps.length >= 3) {
-    const label = getButtonLabel(target);
-    track({
-      eventType: "button_click",
-      page: currentPage,
-      metadata: { label: `RAGE_CLICK: ${label}`, path: getElementPath(target), rageClick: "true" },
-    });
-    clickTimestamps = []; // Reset after reporting
+function accrue(v: Visit, stop = false): void {
+  const t = now();
+  if (v.runningAt !== null) v.activeMs = Math.min(MAX_ACTIVE_SECONDS * 1000, v.activeMs + Math.max(0, t - v.runningAt));
+  v.runningAt = !stop && foreground() ? t : null;
+}
+function send(v: Visit, eventType: "button_click" | "scroll_depth" | "form_start" | "form_submit" | "section_view", metadata: Record<string, string | number | boolean>): void {
+  track({ eventType, page: v.page, metadata: { ...metadata, ...v.context } });
+}
+function flush(v: Visit | undefined = visit, stop = false): void {
+  if (!v || BEHAVIOR_PAGES[v.page]?.stageOnly) return;
+  accrue(v, stop);
+  const activeSeconds = Math.round(v.activeMs) / 1000;
+  if (activeSeconds === v.lastSentActive && v.maxScroll === v.lastSentScroll) return;
+  v.lastSentActive = activeSeconds;
+  v.lastSentScroll = v.maxScroll;
+  // CUMULATIVE per visit. Server takes maxima, so duplicate delivery never adds duration.
+  send(v, "section_view", { action: "engagement", activeSeconds, maxScroll: v.maxScroll });
+}
+function handleClick(e: Event): void {
+  const v = safeCurrentVisit();
+  if (!v || !foreground()) return;
+  const target = e.target as Element | null;
+  if (!target || typeof target.closest !== "function") return;
+  if (target.closest("[data-behavior-private]")) return;
+  const clickable = target.closest("button, a, [role='button'], input[type='submit'], input[type='button']");
+  if (!clickable) return;
+  const tag = clickable.tagName.toLowerCase();
+  const category = tag === "a" ? "link" : tag === "input" ? "submit" : "button";
+  send(v, "button_click", { action: "interaction", category, label: category });
+  const t = now();
+  if (v.clickTarget !== clickable) { v.clickTarget = clickable; v.clickTimes = []; v.repeatedReported = false; }
+  v.clickTimes = v.clickTimes.filter(time => t - time <= 1200);
+  if (v.clickTimes.length === 0) v.repeatedReported = false;
+  v.clickTimes.push(t);
+  if (v.clickTimes.length >= 3 && !v.repeatedReported) {
+    send(v, "button_click", { action: "repeated_click", category, label: category });
+    v.repeatedReported = true;
   }
 }
-
-function handleScroll() {
-  const scrollHeight = document.documentElement.scrollHeight - window.innerHeight;
-  if (scrollHeight <= 0) return;
-  const currentDepth = Math.round((window.scrollY / scrollHeight) * 100);
-  
-  // Track at 25%, 50%, 75%, 90%, 100% thresholds
-  const thresholds = [25, 50, 75, 90, 100];
-  for (const threshold of thresholds) {
-    if (currentDepth >= threshold && scrollDepthMax < threshold) {
-      track({
-        eventType: "scroll_depth",
-        page: currentPage,
-        metadata: { depth: String(threshold), percent: String(threshold) },
-      });
+function handleScroll(): void {
+  const v = safeCurrentVisit();
+  if (!v || !foreground()) return;
+  const height = document.documentElement.scrollHeight - window.innerHeight;
+  if (height <= 0) return; // A short page does not prove deep scrolling.
+  const depth = Math.min(100, Math.max(0, Math.round(window.scrollY / height * 100)));
+  v.maxScroll = Math.max(v.maxScroll, depth);
+  for (const threshold of [25, 50, 75, 90, 100]) {
+    if (depth >= threshold && !v.thresholds.has(threshold)) {
+      v.thresholds.add(threshold);
+      send(v, "scroll_depth", { depth: threshold });
     }
   }
-  scrollDepthMax = Math.max(scrollDepthMax, currentDepth);
+}
+function formFor(e: Event, v: Visit): Element | null {
+  if (!safeCurrentVisit() || !foreground()) return null;
+  const target = e.target as Element | null;
+  if (!target || typeof target.closest !== "function" || target.closest("[data-behavior-private]")) return null;
+  return target.closest("form");
+}
+function handleFormFocus(e: Event): void {
+  const v = safeCurrentVisit();
+  if (!v) return;
+  const form = formFor(e, v);
+  if (!form || v.forms.has(form)) return;
+  v.forms.add(form);
+  send(v, "form_start", { category: "form" });
+}
+function handleFormSubmit(e: Event): void {
+  const v = safeCurrentVisit();
+  if (!v || !formFor(e, v)) return;
+  send(v, "form_submit", { category: "form" });
+}
+function handleInvalid(e: Event): void {
+  const v = safeCurrentVisit();
+  if (!v) return;
+  const form = formFor(e, v);
+  if (!form || v.invalidForms.has(form)) return;
+  v.invalidForms.add(form);
+  // Native validity signal only. No values, validationMessage, field name or element ID.
+  const type = (e.target as HTMLInputElement | null)?.type;
+  const reason = type === "email" ? "email" : type === "tel" ? "phone" : type === "file" ? "photo" : "required_field";
+  send(v, "button_click", { action: "form_invalid", category: "form", reason });
 }
 
-function handleFormFocus(e: FocusEvent) {
-  const target = e.target as HTMLElement;
-  if (!target) return;
-  const form = target.closest("form");
-  if (form && !form.dataset.trackStarted) {
-    form.dataset.trackStarted = "1";
-    const formId = form.id || form.getAttribute("name") || form.action || "unknown";
-    track({
-      eventType: "form_start",
-      page: currentPage,
-      metadata: { form: formId },
-    });
-  }
+export function resetBehaviorTracker(newPage: string): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  // main.tsx already initializes; also support navigation hooks mounted independently.
+  // init sets initialized BEFORE its first reset, so this cannot recurse indefinitely.
+  if (!initialized) initBehaviorTracker();
+  const page = publicBehaviorPath(newPage);
+  const route = newPage.split(/[?#]/, 1)[0].replace(/\/$/, "") || "/";
+  if (page === visit?.page && route === visit?.route) return; // Duplicate hooks must not restart the visit.
+  flush(visit, true);
+  if (scrollTimeout) { clearTimeout(scrollTimeout); scrollTimeout = undefined; }
+  visit = undefined;
+  const context = getBehaviorContext(newPage);
+  if (!page || !context) return;
+  visit = {
+    page, route, context, activeMs: 0, runningAt: !BEHAVIOR_PAGES[page].stageOnly && foreground() ? now() : null,
+    maxScroll: 0, lastSentActive: 0, lastSentScroll: 0, thresholds: new Set(), forms: new WeakSet(),
+    invalidForms: new WeakSet(), clickTarget: null, clickTimes: [], repeatedReported: false,
+  };
 }
-
-function handleFormSubmit(e: Event) {
-  const form = e.target as HTMLFormElement;
-  if (!form) return;
-  const formId = form.id || form.getAttribute("name") || form.action || "unknown";
-  track({
-    eventType: "form_submit",
-    page: currentPage,
-    metadata: { form: formId },
-  });
-}
-
-function trackTimeOnPage() {
-  if (!pageStartTime) return;
-  const timeSpent = Math.round((Date.now() - pageStartTime) / 1000);
-  if (timeSpent >= 5) { // Only track if > 5 seconds
-    track({
-      eventType: "page_view",
-      page: currentPage,
-      metadata: { timeOnPage: String(timeSpent), maxScroll: String(scrollDepthMax) },
-    });
-  }
-}
-
-// Intersection Observer for section visibility
-let sectionObserver: IntersectionObserver | null = null;
-const observedSections = new Set<string>();
-
-function setupSectionObserver() {
-  if (sectionObserver) sectionObserver.disconnect();
-  observedSections.clear();
-
-  sectionObserver = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) {
-          const id = entry.target.id || entry.target.getAttribute("data-section") || "";
-          if (id && !observedSections.has(id)) {
-            observedSections.add(id);
-            track({
-              eventType: "section_view",
-              page: currentPage,
-              metadata: { section: id },
-            });
-          }
-        }
-      }
-    },
-    { threshold: 0.3 }
-  );
-
-  // Observe all sections with id or data-section attribute
-  document.querySelectorAll("section[id], [data-section]").forEach(el => {
-    sectionObserver!.observe(el);
-  });
-}
-
-let scrollTimeout: ReturnType<typeof setTimeout> | null = null;
-
-export function initBehaviorTracker() {
-  if (initialized) return;
+export function initBehaviorTracker(): void {
+  if (initialized || typeof window === "undefined" || typeof document === "undefined") return;
   initialized = true;
   rememberLandingPath();
-
-  currentPage = window.location.pathname;
-  pageStartTime = Date.now();
-  scrollDepthMax = 0;
-
-  // Click tracking
+  resetBehaviorTracker(window.location.pathname);
   document.addEventListener("click", handleClick, { capture: true, passive: true });
-
-  // Scroll tracking (debounced)
+  document.addEventListener("focusin", handleFormFocus, { passive: true });
+  document.addEventListener("submit", handleFormSubmit, { capture: true });
+  document.addEventListener("invalid", handleInvalid, { capture: true });
   window.addEventListener("scroll", () => {
+    if (!safeCurrentVisit()) return;
     if (scrollTimeout) clearTimeout(scrollTimeout);
     scrollTimeout = setTimeout(handleScroll, 200);
   }, { passive: true });
-
-  // Form interaction tracking
-  document.addEventListener("focusin", handleFormFocus, { passive: true });
-  document.addEventListener("submit", handleFormSubmit, { capture: true });
-
-  // Track time on page when leaving
-  window.addEventListener("beforeunload", trackTimeOnPage);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") trackTimeOnPage();
+    if (!foreground()) flush(visit, true);
+    else if (safeCurrentVisit() && visit && visit.runningAt === null) visit.runningAt = now();
   });
-
-  // Section observer (delay to let DOM render)
-  setTimeout(setupSectionObserver, 1000);
-}
-
-export function resetBehaviorTracker(newPage: string) {
-  // Track time on previous page
-  trackTimeOnPage();
-  
-  // Reset for new page
-  currentPage = newPage;
-  pageStartTime = Date.now();
-  scrollDepthMax = 0;
-  clickTimestamps = [];
-
-  // Re-observe sections after route change
-  setTimeout(setupSectionObserver, 500);
+  window.addEventListener("blur", () => flush(visit, true));
+  window.addEventListener("focus", () => { if (safeCurrentVisit() && foreground() && visit && visit.runningAt === null) visit.runningAt = now(); });
+  window.addEventListener("pagehide", () => flush(visit, true));
+  window.addEventListener("pageshow", () => { if (safeCurrentVisit() && foreground() && visit && visit.runningAt === null) visit.runningAt = now(); });
+  setInterval(() => {
+    if (!safeCurrentVisit()) { flush(visit, true); return; }
+    flush(visit, !foreground());
+  }, 15_000);
 }

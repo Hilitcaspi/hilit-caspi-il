@@ -1,5 +1,6 @@
 import { editorialArticleHandler } from "../editorialAutomation";
 import "dotenv/config";
+import { sanitizeBusinessTrackingPayload } from "../businessTrackingPayload";
 import { recordAcquisitionSafely } from "../acquisitionCapture";
 import { fetchMetaLeadDetails, metaAcquisitionSnapshot } from "../metaAcquisitionSnapshot";
 import express from "express";
@@ -348,9 +349,13 @@ async function startServer() {
   app.post("/api/track", express.json(), async (req, res) => {
     res.status(204).end();
     try {
+      // v2 anonymous measurement is allowlisted. Invalid v2 must not fall back
+      // to legacy ingestion; existing transactional events retain their flow.
+      const safeBusinessPayload = sanitizeBusinessTrackingPayload(req.body);
+      if (safeBusinessPayload === null) return;
       const db = await getDb();
       if (!db) return;
-      const { eventType, email, leadId, page, emailJourney, emailIndex, utmSource, utmMedium, utmCampaign, utmContent, metadata } = req.body || {};
+      const { eventType, email, leadId, page, emailJourney, emailIndex, utmSource, utmMedium, utmCampaign, utmContent, metadata } = (safeBusinessPayload ?? req.body) || {};
       if (!eventType) return;
       await db.insert(analyticsEvents).values({
         eventType: eventType as any,
@@ -364,7 +369,7 @@ async function startServer() {
         utmCampaign: utmCampaign || null,
         utmContent: utmContent || null,
         metadata: metadata ? JSON.stringify(metadata) : null,
-        userAgent: (req.headers["user-agent"] || "").slice(0, 500),
+        userAgent: safeBusinessPayload ? null : (req.headers["user-agent"] || "").slice(0, 500),
         createdAt: Date.now(),
       });
     } catch (err) { console.error("[Track]", err); }

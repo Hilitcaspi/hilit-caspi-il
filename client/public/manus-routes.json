@@ -1,0 +1,337 @@
+{
+  "routes": [
+    {
+      "path": "/"
+    },
+    {
+      "path": "/database"
+    },
+    {
+      "path": "/join/complete"
+    },
+    {
+      "path": "/join/questionnaire"
+    },
+    {
+      "path": "/join/:token"
+    },
+    {
+      "path": "/join"
+    },
+    {
+      "path": "/about"
+    },
+    {
+      "path": "/coaching"
+    },
+    {
+      "path": "/session"
+    },
+    {
+      "path": "/course"
+    },
+    {
+      "path": "/guide"
+    },
+    {
+      "path": "/dna"
+    },
+    {
+      "path": "/blog/:slug"
+    },
+    {
+      "path": "/blog"
+    },
+    {
+      "path": "/speaking"
+    },
+    {
+      "path": "/unsubscribe"
+    },
+    {
+      "path": "/my-profile"
+    },
+    {
+      "path": "/thank-you/database"
+    },
+    {
+      "path": "/thank-you/coaching"
+    },
+    {
+      "path": "/thank-you/course"
+    },
+    {
+      "path": "/thank-you/session"
+    },
+    {
+      "path": "/thank-you/digital"
+    },
+    {
+      "path": "/terms"
+    },
+    {
+      "path": "/privacy"
+    },
+    {
+      "path": "/refunds"
+    },
+    {
+      "path": "/crm/matchmaking"
+    },
+    {
+      "path": "/crm/analytics"
+    },
+    {
+      "path": "/crm/dashboard"
+    },
+    {
+      "path": "/crm/emails"
+    },
+    {
+      "path": "/crm/blog"
+    },
+    {
+      "path": "/crm"
+    },
+    {
+      "path": "/match/respond"
+    },
+    {
+      "path": "/match/outcome"
+    },
+    {
+      "path": "/match/owner-approve"
+    },
+    {
+      "path": "/team/login"
+    },
+    {
+      "path": "/dna-quiz"
+    },
+    {
+      "path": "/compass"
+    },
+    {
+      "path": "/join/recover"
+    },
+    {
+      "path": "/matches"
+    },
+    {
+      "path": "/admin"
+    },
+    {
+      "path": "/u"
+    },
+    {
+      "path": "/ld"
+    },
+    {
+      "path": "/ll"
+    },
+    {
+      "path": "/lp"
+    },
+    {
+      "path": "/o14"
+    },
+    {
+      "path": "/pages/:slug"
+    },
+    {
+      "path": "/guide-free"
+    },
+    {
+      "path": "/guide/view"
+    },
+    {
+      "path": "/guide/access"
+    },
+    {
+      "path": "/terms/guide"
+    },
+    {
+      "path": "/terms/coaching"
+    },
+    {
+      "path": "/terms/course"
+    },
+    {
+      "path": "/now"
+    },
+    {
+      "path": "/maagar"
+    },
+    {
+      "path": "/terms/database"
+    },
+    {
+      "path": "/database-plus"
+    },
+    {
+      "path": "/terms/plus"
+    },
+    {
+      "path": "/thank-you/plus"
+    },
+    {
+      "path": "/course-sales"
+    },
+    {
+      "path": "/course/view"
+    },
+    {
+      "path": "/single-session"
+    },
+    {
+      "path": "/personal-matchmaking"
+    },
+    {
+      "path": "/personal-matchmaking/continue"
+    },
+    {
+      "path": "/terms/personal-matchmaking"
+    },
+    {
+      "path": "/click10"
+    },
+    {
+      "path": "/database10"
+    },
+    {
+      "path": "/terms/single-session"
+    },
+    {
+      "path": "/thank-you/personal-matchmaking"
+    },
+    {
+      "path": "/testimonial/feedback"
+    },
+    {
+      "path": "/testimonial/reward"
+    },
+    {
+      "path": "/match/return-to-pool"
+    },
+    {
+      "path": "/live/register"
+    },
+    {
+      "path": "/live/thank-you"
+    },
+    {
+      "path": "/live/question"
+    },
+    {
+      "path": "/terms/live-october"
+    },
+    {
+      "path": "/live/database"
+    },
+    {
+      "path": "/live"
+    },
+    {
+      "path": "/lead"
+    },
+    {
+      "path": "/signs"
+    },
+    {
+      "path": "/attraction"
+    },
+    {
+      "path": "/lamekabel"
+    },
+    {
+      "path": "/brain"
+    },
+    {
+      "path": "/tu-bav"
+    },
+    {
+      "path": "/november"
+    },
+    {
+      "path": "/november-love"
+    },
+    {
+      "path": "/terms/november-love"
+    },
+    {
+      "path": "/thank-you/november-love"
+    },
+    {
+      "path": "/thank-you/bundle"
+    },
+    {
+      "path": "/upload-photo"
+    },
+    {
+      "path": "/en/database"
+    },
+    {
+      "path": "/en/join"
+    },
+    {
+      "path": "/en/about"
+    },
+    {
+      "path": "/en/coaching"
+    },
+    {
+      "path": "/en/session"
+    },
+    {
+      "path": "/en/course"
+    },
+    {
+      "path": "/en/guide"
+    },
+    {
+      "path": "/en/dna"
+    },
+    {
+      "path": "/en/blog/:slug"
+    },
+    {
+      "path": "/en/blog"
+    },
+    {
+      "path": "/en/terms"
+    },
+    {
+      "path": "/en/privacy"
+    },
+    {
+      "path": "/en/refunds"
+    },
+    {
+      "path": "/en/speaking"
+    },
+    {
+      "path": "/en/unsubscribe"
+    },
+    {
+      "path": "/en/my-profile"
+    },
+    {
+      "path": "/en/thank-you/database"
+    },
+    {
+      "path": "/en/thank-you/coaching"
+    },
+    {
+      "path": "/en/thank-you/course"
+    },
+    {
+      "path": "/en/thank-you/session"
+    },
+    {
+      "path": "/en/thank-you/digital"
+    },
+    {
+      "path": "/en"
+    }
+  ]
+}

@@ -26,8 +26,8 @@ export default function PageScrollReset() {
   }, []);
 
   useEffect(() => {
-    trackPageView(path);
     resetBehaviorTracker(path);
+    trackPageView(path);
   }, [path]);
   return null;
 }

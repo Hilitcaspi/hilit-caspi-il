@@ -27,6 +27,7 @@ const PRODUCT_LABELS: Record<string, string> = {
   guide: "מדריך",
   course: "קורס",
   session: "פגישה",
+  personal_matchmaking: "קליק אישי",
   coaching: "ליווי",
   coaching_mas: "ליווי",
   bundle_tubav: "באנדל ט״ו באב",

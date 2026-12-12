@@ -104,6 +104,7 @@ const PRODUCTS: Record<
   bundle_tubav: { group: "database", label: "חבילת ט״ו באב" },
   bundle_new_year: { group: "database", label: "חבילת שנה חדשה" },
   session: { group: "meetings", label: "פגישה אישית" },
+  personal_matchmaking: { group: "meetings", label: "קליק אישי" },
   plus: { group: "plus", label: "Plus · סוג חיוב לא מסווג" },
   database_plus: { group: "plus", label: "Database Plus · סוג חיוב לא מסווג" },
   match_boost: { group: "boost", label: "Match Boost" },

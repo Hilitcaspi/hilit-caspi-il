@@ -233,8 +233,8 @@ function ScrollToTop() {
       window.scrollTo({ top: 0, left: 0, behavior: "instant" });
     }
     // Track page view on every route change
-    trackPageView(location);
     resetBehaviorTracker(location);
+    trackPageView(location);
   }, [location]);
   return null;
 }

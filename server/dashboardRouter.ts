@@ -12,6 +12,7 @@ import { formatMetaCalendarDate, normalizeMetaCampaign, summarizeMetaSpend } fro
 import { hasVerifiedGrowCoverage, previousComparisonPeriod } from "./dashboardPeriods";
 import { getDailyReportMediaPlan } from "./dailyReportMetrics";
 import { getSalesIntelligence } from "./salesIntelligence";
+import { businessDashboardInputSchema, BusinessDashboardUnavailableError, getBusinessOverview } from "./businessDashboard";
 
 import { sendSMS } from "./vibrate";
 import crypto from "crypto";
@@ -575,6 +576,23 @@ async function calculateProfitAndLossPeriod(startDate: number, endDate: number) 
 }
 
 export const dashboardRouter = router({
+  businessOverview: teamProcedure
+    .input(businessDashboardInputSchema)
+    .query(async ({ ctx, input }) => {
+      guardAdmin(ctx);
+      ctx.res.setHeader("Cache-Control", "private, no-store");
+      try {
+        return await getBusinessOverview(input);
+      } catch (error) {
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: error instanceof BusinessDashboardUnavailableError
+            ? error.message
+            : "נתוני העסק אינם זמינים כרגע",
+        });
+      }
+    }),
+
   salesIntelligence: teamProcedure
     .input(z.object({
       startDate: z.number().finite(),

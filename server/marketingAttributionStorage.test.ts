@@ -437,7 +437,7 @@ describe("atomic marketing attribution storage", () => {
     ).toEqual({ utmSource: "israel-only", utmCampaign: "old", capturedAt: 10 });
   });
 
-  it("uses explicit tracking override fields atomically and sanitizes them without changing other tracking fields", () => {
+  it("uses explicit tracking override fields atomically and enforces anonymous v2 metadata", () => {
     const b = browser({
       search: "?utm_source=google&utm_medium=cpc&utm_campaign=old",
     });
@@ -451,18 +451,25 @@ describe("atomic marketing attribution storage", () => {
       eventType: "button_click",
       utmSource: "newsletter",
       page: "/",
-      metadata: { action: "synthetic_action" },
+      metadata: {
+        behaviorVersion: 2,
+        behaviorSessionId: expect.stringMatching(/^b2s_[a-f0-9]{32}$/),
+        behaviorPageId: expect.stringMatching(/^b2p_[a-f0-9]{32}$/),
+      },
     });
+    const callsBeforePrivateStage = b.fetchMock.mock.calls.length;
     track({
       eventType: "button_click",
       utmSource: "synthetic@example.test",
       utmCampaign: "answer: private",
       page: "/dna-quiz?email=synthetic@example.test",
     });
-    expect(lastTrafficPayload(b.fetchMock)).toEqual({
-      eventType: "button_click",
-      page: "/dna-quiz",
-    });
+    // A DNA button with no explicit safe stage is dropped, not reflected as a
+    // meaningful action or combined with identity-bearing URL/UTM values.
+    expect(b.fetchMock.mock.calls.length).toBe(callsBeforePrivateStage);
+    expect(JSON.stringify(lastTrafficPayload(b.fetchMock))).not.toMatch(
+      /synthetic@example|answer: private|old/
+    );
   });
 
   it("redacts page URLs and stored landing paths containing synthetic personal identifiers", () => {
