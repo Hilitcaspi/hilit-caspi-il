@@ -3,11 +3,13 @@ export const PERSONAL_MATCHMAKING_LAUNCH = {
   policyVersion: "click-personal-20261208-v1",
   timezone: "Asia/Jerusalem",
   startsAt: Date.parse("2026-12-08T00:00:00+02:00"),
-  endsAt: Date.parse("2026-12-12T00:00:00+02:00"),
+  endsAt: Date.parse("2026-12-15T00:00:00+02:00"),
   baseAgorot: 255000,
   databaseCreditAgorot: 29900,
   quoteTtlMs: 15 * 60 * 1000,
 } as const;
+
+export const PERSONAL_MATCHMAKING_LAUNCH_END_TEXT = "סוף יום שני, 14.12.2026, לפי שעון ישראל";
 
 export interface PersonalMatchmakingPrice {
   amountAgorot: number;

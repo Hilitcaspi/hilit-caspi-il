@@ -8,11 +8,12 @@ import * as readiness from "./growSdkReadiness";
 import * as safety from "./checkoutSafety";
 import * as identity from "../../../shared/checkoutIdentity";
 import { normalizeIsraeliPhone } from "../../../shared/profileValidation";
+import * as launchPolicy from "../../../shared/personalMatchmakingLaunch";
 
 const NOW = Date.UTC(2026, 11, 8, 12);
 const ATTEMPT = "11111111-1111-4111-8111-111111111111";
 const VALID_QUOTE = { amountAgorot: 202590, baseAgorot: 255000, databaseCreditAgorot: 29900, launchDiscountAgorot: 22510,
-  proposalTarget: 6, priorityMeeting: true, launchActive: true, quoteToken: "synthetic-quote", expiresAt: NOW + 60000, requiresIdentityVerification: false };
+  proposalTarget: 6 as const, priorityMeeting: true, launchActive: true, quoteToken: "synthetic-quote", expiresAt: NOW + 60000, requiresIdentityVerification: false };
 
 /** Run the actual TSX with hook, SDK and tRPC mocks. No browser or API process. */
 function harness(opts: { quote?: ReturnType<typeof vi.fn>; product?: "personal_matchmaking" | "guide"; coupon?: string; token?: string; launch?: boolean;
@@ -59,6 +60,7 @@ function harness(opts: { quote?: ReturnType<typeof vi.fn>; product?: "personal_m
     "@/lib/applePaySdk": { preloadApplePaySDKScript: vi.fn().mockResolvedValue(undefined) },
     "@/lib/growSdkReadiness": readiness, "@/lib/checkoutSafety": safety,
     "@shared/checkoutIdentity": identity, "@shared/profileValidation": { normalizeIsraeliPhone },
+    "@shared/personalMatchmakingLaunch": launchPolicy,
     "@shared/checkoutFunnel": { classifyCheckoutErrorReason: () => "other" },
     "@shared/paymentFailureClassification": { isExpectedCheckoutRejection: () => false },
     "@/lib/purchaseTracking": { getMetaBrowserIdentifiers: () => ({}), rememberPurchaseTrackingToken: vi.fn() },
@@ -113,6 +115,7 @@ describe("real GrowWallet dedicated Click Personal quote", () => {
     expect(h.text(h.render().summary)).toContain("2,025.90 ₪");
     expect(h.text(h.render().summary)).toMatch(/לפחות\s+6/);
     expect(h.text(h.render().summary)).toContain(helpers.PERSONAL_MATCHMAKING_PRIORITY_TEXT);
+    expect(h.text(h.render().summary)).toContain(launchPolicy.PERSONAL_MATCHMAKING_LAUNCH_END_TEXT);
     expect(h.render().pay.props.disabled).toBe(false);
   });
   it.each([undefined, "synthetic-stale-link"])("pays DATABASE10 directly without an email request with token %s", async token => {

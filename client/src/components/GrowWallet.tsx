@@ -38,6 +38,7 @@ import {
 import { preloadApplePaySDKScript } from "@/lib/applePaySdk";
 import { track, trackCheckoutStage } from "@/lib/track";
 import { classifyCheckoutErrorReason, type CheckoutReason, type CheckoutStage } from "@shared/checkoutFunnel";
+import { PERSONAL_MATCHMAKING_LAUNCH_END_TEXT } from "@shared/personalMatchmakingLaunch";
 import {
   isGrowPaymentOutcomeUnknown,
   isGrowPaymentRendererReady,
@@ -1710,7 +1711,7 @@ export default function GrowWallet({
               {matchmakingQuoteLoading ? "בודקים..." : "בדיקת הקוד"}
             </button>
           </div>
-          <p className="mt-2 text-xs leading-6 text-[#746d7c]">קוד DATABASE299 מקזז 299 ₪ ללא מייל אימות. עד סוף 11.12.2026 לפי שעון ישראל, DATABASE10 מקזז 299 ₪ ומעניק 10% נוספים על היתרה; CLICK10 וגם CLICK מעניקים 10% הנחה. אפשר לשלם ישירות עם כל אחד מהקודים. הכניסה למאגר כלולה במסלול לאחר אישור התשלום.</p>
+          <p className="mt-2 text-xs leading-6 text-[#746d7c]">קוד DATABASE299 מקזז 299 ₪ ללא מייל אימות. עד {PERSONAL_MATCHMAKING_LAUNCH_END_TEXT}, DATABASE10 מקזז 299 ₪ ומעניק 10% נוספים על היתרה; CLICK10 וגם CLICK מעניקים 10% הנחה. אפשר לשלם ישירות עם כל אחד מהקודים. הכניסה למאגר כלולה במסלול לאחר אישור התשלום.</p>
           {quoteInput.launchRequested && <p className="mt-1 text-xs leading-6 text-[#59406f]">10% הנחת ההשקה מתבקשים בנפרד משדה הקוד. ההנחה מחושבת פעם אחת ומאומתת בשרת. קוד אחר אינו משתלב בה אוטומטית.</p>}
         </div>
       )}
@@ -1901,7 +1902,7 @@ export default function GrowWallet({
               <p className="mt-2 text-xs leading-6">3 חודשים ממועד הפגישה בפועל. ממשיכים עד השלמת כל {currentMatchmakingQuote.proposalTarget} ההצעות ללא תוספת תשלום. אין התחייבות לדייט או לזוגיות.</p>
               {currentMatchmakingQuote.databaseCreditAgorot > 0 && <p className="mt-1 text-xs leading-6">הקיזוז הוא ממחיר המסלול ואינו החזר כספי.</p>}
               <p className="mt-2 text-xs font-bold leading-6">אפשר להמשיך ישירות לתשלום, ללא מייל אימות. לאחר אישור התשלום, הרכישה תירשם והגישה למאגר כלולה במסלול. אם עדיין אין לך פרופיל, יישלח למייל קישור להרשמה למאגר ללא תשלום נוסף.</p>
-              {currentMatchmakingQuote.launchActive && <p className="mt-1 text-xs leading-6">הטבות ההשקה בתוקף עד סוף יום שישי, 11.12.2026, לפי שעון ישראל. הזכאות נבדקת שוב לפני פתיחת התשלום.</p>}
+              {currentMatchmakingQuote.launchActive && <p className="mt-1 text-xs leading-6">הטבות ההשקה בתוקף עד {PERSONAL_MATCHMAKING_LAUNCH_END_TEXT}. הזכאות נבדקת שוב לפני פתיחת התשלום.</p>}
             </> : <p className="mt-2 text-sm leading-7">המחיר וההטבות יוצגו לאחר בדיקה בשרת. יש להזין אימייל ולבדוק את הסיכום לפני התשלום.</p>}
           {matchmakingQuoteError && <p role="alert" className="mt-2 text-sm leading-6 text-red-700">{matchmakingQuoteError}</p>}
           {!personalMatchmakingResume && !customerInputFrozen && !matchmakingQuoteLoading && <button type="button" onClick={() => { void requestMatchmakingQuote(); }} className="mt-3 min-h-10 text-sm font-bold underline underline-offset-2">{currentMatchmakingQuote ? "בדיקה מחדש של המחיר וההטבות" : "בדיקת מחיר והטבות"}</button>}
