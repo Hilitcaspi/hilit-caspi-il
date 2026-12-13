@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Calendar, HeartHandshake, RefreshCw } from "lucide-react";
+import { Calendar, ChevronDown, HeartHandshake, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -56,7 +56,22 @@ export default function PersonalMatchmakingPurchases({ onFindMatch }: { onFindMa
         {row.assignedProposals.length > 0 && <details className="mt-3 text-xs text-[#655774]"><summary className="cursor-pointer font-bold">היסטוריית ההצעות של השירות</summary><ul className="mt-2 space-y-2">{row.assignedProposals.map(proposal => <li key={proposal.id} className="rounded-lg bg-violet-50 p-2"><span className="font-semibold">{proposal.candidateName || "שם אינו זמין"}</span><span> · הצעה {proposal.matchId} · {proposal.status === "delivered" ? `נמסרה ${displayDate(proposal.sentAt)}` : "משויכת, טרם נמסרה"}</span></li>)}</ul></details>}
         {row.priorityMeeting && <p className="mt-1 text-xs text-amber-800">קדימות במתן תאריך לפגישה עם הילית, כי מספר שעות הפגישה מוגבל.</p>}
         <details className="mt-3 text-xs text-[#655774]"><summary className="cursor-pointer">פרטי תיאום לצוות</summary><p dir="ltr" className="mt-2 break-all text-right">{row.email}</p>{row.phone && <p dir="ltr" className="mt-1 text-right">{row.phone}</p>}</details>
-        <div className="mt-4 flex flex-wrap items-end gap-2"><label className="min-w-0 w-full sm:w-auto sm:flex-1 text-xs font-bold text-[#191265]" htmlFor={`personal-meeting-${row.id}`}>מועד הפגישה שהתקיימה, שעון ישראל<input id={`personal-meeting-${row.id}`} type="datetime-local" value={meetingDrafts[row.id] ?? meetingInputValue(row.meetingAt)} onChange={event => setMeetingDrafts(drafts => ({ ...drafts, [row.id]: event.target.value }))} className="mt-1 block min-h-10 w-full rounded-lg border border-violet-200 bg-white px-2 text-sm" /></label><button type="button" onClick={() => saveMeeting(row.id, row.meetingAt)} disabled={setMeeting.isPending} className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-[#191265] px-3 py-2 text-xs font-bold text-white disabled:opacity-50"><Calendar size={14} /> שמירת פגישה בפועל</button><button type="button" disabled={!row.singleId || row.status === "pending_profile" || row.status === "requires_review"} onClick={() => row.singleId && onFindMatch(row.singleId)} className="min-h-10 rounded-lg border border-violet-200 px-3 py-2 text-xs font-bold text-[#191265] disabled:opacity-40">חיפוש התאמה לפרופיל</button></div>
+        <div className="mt-4 flex flex-wrap items-start gap-2">
+          <details data-personal-meeting-editor={row.id} className="group min-w-0 w-full rounded-lg border border-violet-200 sm:w-auto sm:flex-1">
+            <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs font-bold text-[#191265] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300 [&::-webkit-details-marker]:hidden">
+              <span className="flex items-center gap-1.5"><Calendar size={14} aria-hidden="true" /> מועד הפגישה הראשונית</span>
+              <ChevronDown size={15} aria-hidden="true" className="shrink-0 transition-transform group-open:rotate-180" />
+            </summary>
+            <div className="space-y-3 border-t border-violet-100 p-3">
+              <p className="text-xs leading-6 text-[#766a82]">מזינים את מועד הפגישה שכבר התקיימה. ספירת שלושת החודשים מתחילה ממועד זה, לפי שעון ישראל.</p>
+              <label className="block min-w-0 text-xs font-bold text-[#191265]" htmlFor={`personal-meeting-${row.id}`}>מועד הפגישה שהתקיימה, שעון ישראל
+                <input id={`personal-meeting-${row.id}`} type="datetime-local" value={meetingDrafts[row.id] ?? meetingInputValue(row.meetingAt)} onChange={event => setMeetingDrafts(drafts => ({ ...drafts, [row.id]: event.target.value }))} className="mt-1 block min-h-10 w-full min-w-0 rounded-lg border border-violet-200 bg-white px-2 text-sm" />
+              </label>
+              <button type="button" onClick={() => saveMeeting(row.id, row.meetingAt)} disabled={setMeeting.isPending} className="inline-flex min-h-10 items-center gap-1 rounded-lg bg-[#191265] px-3 py-2 text-xs font-bold text-white disabled:opacity-50"><Calendar size={14} aria-hidden="true" /> שמירת פגישה בפועל</button>
+            </div>
+          </details>
+          <button type="button" disabled={!row.singleId || row.status === "pending_profile" || row.status === "requires_review"} onClick={() => row.singleId && onFindMatch(row.singleId)} className="min-h-10 rounded-lg border border-violet-200 px-3 py-2 text-xs font-bold text-[#191265] disabled:opacity-40">חיפוש התאמה לפרופיל</button>
+        </div>
         {row.status !== "pending_profile" && row.meetingAt && row.status !== "completed" && <details className="mt-4 border-t border-violet-100 pt-3"><summary className="cursor-pointer text-xs font-bold text-[#191265]">שיוך הצעה לקליק אישי לפני שליחה</summary><p className="mt-2 text-xs leading-6 text-[#766a82]">מזינים את מספר ההצעה החדשה מהדאשבורד. השיוך אינו מאשר או שולח אותה. רק הצעה שאישרת ונמסרה תיספר; בוסט והצעות Plus קודמות לא ייספרו.</p><div className="mt-2 flex gap-2"><input aria-label={`מספר הצעה לרכישה ${row.id}`} type="number" min="1" inputMode="numeric" value={proposalDrafts[row.id] || ""} onChange={event => setProposalDrafts(drafts => ({ ...drafts, [row.id]: event.target.value }))} className="min-h-10 min-w-0 flex-1 rounded-lg border border-violet-200 px-3 text-sm" /><button type="button" onClick={() => assign(row.id)} disabled={assignProposal.isPending} className="rounded-lg bg-violet-100 px-3 py-2 text-xs font-bold text-violet-900 disabled:opacity-50">שיוך לשירות</button></div></details>}
         <PersonalMatchmakingExternalProposals purchaseId={row.id} proposals={row.externalProposals || []} meetingAt={row.meetingAt} requiresReview={row.status === "requires_review"} onSaved={refresh} />
       </article>)}

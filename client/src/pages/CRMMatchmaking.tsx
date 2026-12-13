@@ -2076,8 +2076,16 @@ export default function CRMMatchmaking() {
                     >
                       {(single as any).isNotBasic ? "⭐ דורש תשומת לב" : "⭐"}
                     </button>
-                    <button type="button" onClick={(e) => { e.stopPropagation(); setPersonalMatchmaking.mutate({ id: single.id, enabled: !(single as any).isPersonalMatchmaking }); }} disabled={setPersonalMatchmaking.isPending} className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold transition-all ${(single as any).isPersonalMatchmaking ? "bg-violet-200 text-violet-900" : "bg-gray-100 text-gray-500 hover:bg-violet-100 hover:text-violet-800"}`} title={(single as any).isPersonalMatchmaking ? "הסר מקליק אישי" : "העבר לקליק אישי"}>
-                      <HeartHandshake size={12} />קליק אישי
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); setPersonalMatchmaking.mutate({ id: single.id, enabled: !single.isPersonalMatchmaking }); }}
+                      disabled={setPersonalMatchmaking.isPending}
+                      aria-pressed={Boolean(single.isPersonalMatchmaking)}
+                      aria-label={single.isPersonalMatchmaking ? "הסרה מקליק אישי" : "העברה לקליק אישי"}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all disabled:cursor-wait disabled:opacity-50 ${single.isPersonalMatchmaking ? "bg-violet-200 text-violet-900" : "bg-violet-50 text-violet-800 hover:bg-violet-100"}`}
+                      title="סימון צוות בלבד — ללא יצירת רכישה או קביעת פגישה"
+                    >
+                      <HeartHandshake size={14} aria-hidden="true" />{single.isPersonalMatchmaking ? "הסרה מקליק אישי" : "העברה לקליק אישי"}
                     </button>
                     <button type="button" onClick={(e) => { e.stopPropagation(); setVipWeekly.mutate({ id: single.id, enabled: !(single as any).isVipWeekly }); }} disabled={setVipWeekly.isPending} className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold transition-all ${(single as any).isVipWeekly ? "bg-yellow-200 text-yellow-900" : "bg-gray-100 text-gray-500 hover:bg-yellow-100 hover:text-yellow-800"}`} title={(single as any).isVipWeekly ? "הסר מהתאמות VIP" : "העבר להתאמות VIP"}>
                       <Sun size={12} fill="currentColor" />{(single as any).isVipWeekly ? "VIP" : "VIP"}
