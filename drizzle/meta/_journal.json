@@ -372,6 +372,13 @@
       "when": 1796753381702,
       "tag": "0052_personal_matchmaking_receipt_proof",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "5",
+      "when": 1797187527464,
+      "tag": "0053_personal_matchmaking_external_proposals",
+      "breakpoints": true
     }
   ]
 }

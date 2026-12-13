@@ -89,6 +89,9 @@ describe("dedicated verified personal fulfillment", () => {
   it("continues beyond three calendar months rather than marking complete automatically", () => {
     expect(personalPurchaseView({ status: "active", serviceEndsAt: now - 1, proposalTarget: 6 } as PersonalMatchmakingPurchase, now).status).toBe("continuing");
   });
+  it("always supplies an empty external proposal collection before aggregation", () => {
+    expect(personalPurchaseView({ status: "active", serviceEndsAt: now + 1, proposalTarget: 6 } as PersonalMatchmakingPurchase, now).externalProposals).toEqual([]);
+  });
 });
 describe("strict read-only service receipt", () => {
   const proof = { trackingToken: "a".repeat(64), processToken: input.processToken, expectedProduct: "personal_matchmaking" as const };
@@ -97,14 +100,23 @@ describe("strict read-only service receipt", () => {
     expect(h.db.select).not.toHaveBeenCalled(); expect(mocks.url).not.toHaveBeenCalled();
   });
   it("returns target and private registration URL only after exact proof, read-only", async () => {
-    const data = fixture(); data.purchase = { id: 1, ...data.order, transactionId: input.transactionId, status: "pending_profile", singleId: null, paidAt: now, meetingAt: null, serviceEndsAt: null }; const h = harness(data);
+    const data = fixture(); data.purchase = { ...data.order, id: 1, transactionId: input.transactionId, status: "pending_profile", singleId: null, paidAt: now, meetingAt: null, serviceEndsAt: null }; const h = harness(data);
     mocks.paymentProof.mockResolvedValue({ status: "confirmed", product: "personal_matchmaking", amountAgorot: input.amountAgorot, currency: "ILS", confirmedAt: now });
     expect(await personalMatchmakingReceiptStatus(proof)).toMatchObject({ status: "confirmed", proposalTarget: 6, priorityMeeting: true, registrationUrl: "https://hilitcaspi.com/join?free_token=synthetic" });
     expect(h.db.insert).not.toHaveBeenCalled(); expect(h.db.update).not.toHaveBeenCalled(); expect(mocks.registration).not.toHaveBeenCalled();
     expect(mocks.email).not.toHaveBeenCalled();
+    expect(mocks.progress).toHaveBeenCalledWith([data.purchase], { includeExternalDetails: false });
+  });
+  it("never returns external names, phone, notes or full progress from a public receipt", async () => {
+    const data = fixture(); data.purchase = { ...data.order, id: 1, transactionId: input.transactionId, status: "active", singleId: null, paidAt: now, meetingAt: now, serviceEndsAt: null }; harness(data);
+    mocks.paymentProof.mockResolvedValue({ status: "confirmed", product: "personal_matchmaking", amountAgorot: input.amountAgorot });
+    mocks.progress.mockResolvedValue(new Map([[1, { deliveredPersonalCount: 6, externalProposals: [{ candidateName: "PRIVATE_NAME", phone: "PRIVATE_PHONE", notes: "PRIVATE_NOTES" }] }]]));
+    const response = await personalMatchmakingReceiptStatus(proof);
+    expect(response).toMatchObject({ serviceStatus: "completed" });
+    expect(response).not.toHaveProperty("externalProposals"); expect(JSON.stringify(response)).not.toContain("PRIVATE_");
   });
   it("never exposes buyer URL when purchase email mismatches verified ledger", async () => {
-    const data = fixture(); data.purchase = { id: 1, ...data.order, transactionId: input.transactionId, email: "other@example.test" }; harness(data);
+    const data = fixture(); data.purchase = { ...data.order, id: 1, transactionId: input.transactionId, email: "other@example.test" }; harness(data);
     mocks.paymentProof.mockResolvedValue({ status: "confirmed", amountAgorot: input.amountAgorot });
     expect(await personalMatchmakingReceiptStatus(proof)).toEqual({ status: "review" }); expect(mocks.url).not.toHaveBeenCalled();
   });

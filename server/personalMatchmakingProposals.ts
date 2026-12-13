@@ -1,9 +1,10 @@
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import { matchBoostRequests, matchDeliveryEvents, matches, personalMatchmakingAssignments, personalMatchmakingPurchases, singles, type Match, type MatchDeliveryEvent, type PersonalMatchmakingAssignment, type PersonalMatchmakingPurchase } from "../drizzle/schema";
+import { matchBoostRequests, matchDeliveryEvents, matches, personalMatchmakingAssignments, personalMatchmakingExternalProposals, personalMatchmakingPurchases, singles, type Match, type MatchDeliveryEvent, type PersonalMatchmakingAssignment, type PersonalMatchmakingExternalProposal, type PersonalMatchmakingPurchase } from "../drizzle/schema";
 import { getDb } from "./db";
 import { wasMatchProposalSent } from "../shared/matchDelivery";
 import type { PersonalMatchmakingPurchaseView } from "../shared/personalMatchmakingLaunch";
+import { externalProposalCountsTowardTarget, externalProposalView } from "./personalMatchmakingExternal";
 
 export function canAssignPersonalProposal(purchase: PersonalMatchmakingPurchase, match: Match, hasBoost: boolean, hasPriorDelivery: boolean, now = Date.now()) {
   if (!purchase.singleId || !purchase.meetingAt || purchase.meetingAt > now || !["active", "continuing"].includes(purchase.status)) return false;
@@ -14,7 +15,7 @@ export function canAssignPersonalProposal(purchase: PersonalMatchmakingPurchase,
 
 /** Counts distinct candidates with first accepted recipient delivery, only
  * after assignment, actual meeting and owner approval. Never uses all matches. */
-export function personalProposalProgress(purchase: PersonalMatchmakingPurchase, assignments: PersonalMatchmakingAssignment[], matchRows: Match[], events: MatchDeliveryEvent[], boostIds: Set<number> = new Set(), names: Map<number, string> = new Map()) {
+export function personalProposalProgress(purchase: PersonalMatchmakingPurchase, assignments: PersonalMatchmakingAssignment[], matchRows: Match[], events: MatchDeliveryEvent[], boostIds: Set<number> = new Set(), names: Map<number, string> = new Map(), externalRows: PersonalMatchmakingExternalProposal[] = [], options: { includeExternalDetails?: boolean; now?: number } = {}) {
   const byMatch = new Map(matchRows.map(m => [m.id, m]));
   const deliveredCandidates = new Set<number>();
   const assignedProposals: PersonalMatchmakingPurchaseView["assignedProposals"] = assignments.map(assignment => {
@@ -32,15 +33,20 @@ export function personalProposalProgress(purchase: PersonalMatchmakingPurchase, 
     return { id: assignment.id, matchId: assignment.matchId, candidateName: names.get(assignment.candidateSingleId) || "", sentAt,
       status: sentAt != null ? "delivered" as const : "assigned" as const };
   });
-  return { assignedProposals, deliveredPersonalCount: deliveredCandidates.size,
-    remainingPersonalCount: Math.max(0, purchase.proposalTarget - deliveredCandidates.size), proposalTrackingStatus: "explicit_assignment" as const };
+  const now = options.now ?? Date.now();
+  const purchaseExternalRows = externalRows.filter(row => row.purchaseId === purchase.id);
+  const externalCandidates = new Set(purchaseExternalRows.filter(row => externalProposalCountsTowardTarget(purchase, row, now)).map(row => row.candidateKey));
+  const deliveredPersonalCount = deliveredCandidates.size + externalCandidates.size;
+  return { assignedProposals, externalProposals: options.includeExternalDetails === false ? [] : purchaseExternalRows.map(row => externalProposalView(purchase, row, now)),
+    deliveredPersonalCount, remainingPersonalCount: Math.max(0, purchase.proposalTarget - deliveredPersonalCount), proposalTrackingStatus: "explicit_assignment" as const };
 }
 
-export async function loadPersonalProposalProgress(purchases: PersonalMatchmakingPurchase[]) {
+export async function loadPersonalProposalProgress(purchases: PersonalMatchmakingPurchase[], options: { includeExternalDetails?: boolean } = {}) {
   const result = new Map<number, ReturnType<typeof personalProposalProgress>>();
   if (!purchases.length) return result;
   const db = await getDb(); if (!db) throw new Error("personal_proposals_database_unavailable");
   const assignments = await db.select().from(personalMatchmakingAssignments).where(inArray(personalMatchmakingAssignments.purchaseId, purchases.map(p => p.id)));
+  const externalRows = await db.select().from(personalMatchmakingExternalProposals).where(inArray(personalMatchmakingExternalProposals.purchaseId, purchases.map(p => p.id)));
   const matchIds = Array.from(new Set(assignments.map(a => a.matchId)));
   const candidateIds = Array.from(new Set(assignments.map(a => a.candidateSingleId)));
   const matchRows = matchIds.length ? await db.select().from(matches).where(inArray(matches.id, matchIds)) : [];
@@ -49,7 +55,7 @@ export async function loadPersonalProposalProgress(purchases: PersonalMatchmakin
   const candidates = candidateIds.length ? await db.select({ id: singles.id, firstName: singles.firstName, lastName: singles.lastName }).from(singles).where(inArray(singles.id, candidateIds)) : [];
   const names = new Map(candidates.map(p => [p.id, [p.firstName, p.lastName].filter(Boolean).join(" ")]));
   const boostIds = new Set(boostRows.map(row => row.matchId).filter((id): id is number => id != null));
-  for (const purchase of purchases) result.set(purchase.id, personalProposalProgress(purchase, assignments.filter(a => a.purchaseId === purchase.id), matchRows, events, boostIds, names));
+  for (const purchase of purchases) result.set(purchase.id, personalProposalProgress(purchase, assignments.filter(a => a.purchaseId === purchase.id), matchRows, events, boostIds, names, externalRows, options));
   return result;
 }
 

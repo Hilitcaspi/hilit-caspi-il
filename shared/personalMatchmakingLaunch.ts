@@ -1,3 +1,5 @@
+import type { ExternalPersonalProposalView } from "./personalMatchmakingExternal";
+
 export const PERSONAL_MATCHMAKING_LAUNCH = {
   product: "personal_matchmaking",
   policyVersion: "click-personal-20261208-v1",
@@ -40,6 +42,7 @@ export interface PersonalMatchmakingPurchaseView extends PersonalMatchmakingPric
   remainingPersonalCount: number;
   proposalTrackingStatus: "explicit_assignment";
   assignedProposals: { id: number; matchId: number; candidateName: string; sentAt: number | null; status: "assigned" | "delivered" }[];
+  externalProposals: ExternalPersonalProposalView[];
 }
 
 export function isPersonalMatchmakingLaunchActive(now = Date.now()): boolean {

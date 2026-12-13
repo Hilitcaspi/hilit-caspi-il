@@ -1,0 +1,23 @@
+CREATE TABLE IF NOT EXISTS `personal_matchmaking_external_proposals` (
+  `id` varchar(36) NOT NULL,
+  `purchase_id` int NOT NULL,
+  `candidate_key` varchar(64) NOT NULL,
+  `candidate_name` varchar(200) NOT NULL,
+  `phone` varchar(30) NOT NULL,
+  `match_date` varchar(10) NOT NULL,
+  `compatibility_notes` varchar(2000) NOT NULL,
+  `outcome` enum('unknown','successful','unsuccessful') NOT NULL,
+  `notes` varchar(4000) NOT NULL,
+  `status` enum('draft','proposed','in_contact','closed','void') NOT NULL,
+  `follow_up_date` varchar(10) DEFAULT NULL,
+  `revision` int NOT NULL,
+  `created_at` bigint NOT NULL,
+  `updated_at` bigint NOT NULL,
+  `created_by_actor_type` enum('admin','team') DEFAULT NULL,
+  `created_by_actor_id` int DEFAULT NULL,
+  `updated_by_actor_type` enum('admin','team') DEFAULT NULL,
+  `updated_by_actor_id` int DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `personal_external_purchase_candidate_uq` (`purchase_id`,`candidate_key`),
+  KEY `personal_external_purchase_idx` (`purchase_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

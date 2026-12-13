@@ -68,3 +68,29 @@ export const personalMatchmakingAssignments = mysqlTable("personal_matchmaking_a
   purchaseIdx: index("personal_assignment_purchase_idx").on(t.purchaseId),
 }));
 export type PersonalMatchmakingAssignment = typeof personalMatchmakingAssignments.$inferSelect;
+
+/** Real external people, recorded manually by staff. No singles/matches linkage. */
+export const personalMatchmakingExternalProposals = mysqlTable("personal_matchmaking_external_proposals", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  purchaseId: int("purchase_id").notNull(),
+  candidateKey: varchar("candidate_key", { length: 64 }).notNull(),
+  candidateName: varchar("candidate_name", { length: 200 }).notNull(),
+  phone: varchar("phone", { length: 30 }).notNull(),
+  matchDate: varchar("match_date", { length: 10 }).notNull(),
+  compatibilityNotes: varchar("compatibility_notes", { length: 2000 }).notNull(),
+  outcome: mysqlEnum("outcome", ["unknown", "successful", "unsuccessful"]).notNull(),
+  notes: varchar("notes", { length: 4000 }).notNull(),
+  status: mysqlEnum("status", ["draft", "proposed", "in_contact", "closed", "void"]).notNull(),
+  followUpDate: varchar("follow_up_date", { length: 10 }),
+  revision: int("revision").notNull(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  createdByActorType: mysqlEnum("created_by_actor_type", ["admin", "team"]),
+  createdByActorId: int("created_by_actor_id"),
+  updatedByActorType: mysqlEnum("updated_by_actor_type", ["admin", "team"]),
+  updatedByActorId: int("updated_by_actor_id"),
+}, t => ({
+  purchaseIdx: index("personal_external_purchase_idx").on(t.purchaseId),
+  candidateIdx: uniqueIndex("personal_external_purchase_candidate_uq").on(t.purchaseId, t.candidateKey),
+}));
+export type PersonalMatchmakingExternalProposal = typeof personalMatchmakingExternalProposals.$inferSelect;

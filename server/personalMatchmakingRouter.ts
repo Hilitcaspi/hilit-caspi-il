@@ -6,6 +6,7 @@ import { activatePersonalMatchmakingProfile, listPersonalMatchmakingPurchases, p
 import { assignPersonalProposal } from "./personalMatchmakingProposals";
 import { resumePersonalMatchmakingCheckout } from "./personalMatchmakingResume";
 import { requestMemberCheckoutLink } from "./personalMatchmakingMemberAccess";
+import { externalPersonalProposalInputSchema, saveExternalPersonalProposal } from "./personalMatchmakingExternal";
 
 export const personalMatchmakingRouter = router({
   requestMemberCheckoutLink: publicProcedure.input(z.object({
@@ -16,11 +17,17 @@ export const personalMatchmakingRouter = router({
   quote: publicProcedure.input(z.object({ email: z.string().email().max(320), personalToken: z.string().min(16).max(200).optional(),
     couponCode: z.string().max(50).optional(), launchRequested: z.boolean() })).mutation(({ input }) => quotePersonalMatchmaking(input)),
   listPurchases: teamProcedure.input(z.object({ cursor: z.number().int().positive().optional(), limit: z.number().int().min(1).max(100).optional() }).optional())
-    .query(({ input }) => listPersonalMatchmakingPurchases(input || {})),
+    .query(({ input, ctx }) => {
+      ctx.res.setHeader("Cache-Control", "private, no-store");
+      return listPersonalMatchmakingPurchases(input || {});
+    }),
   setMeeting: teamProcedure.input(z.object({ purchaseId: z.number().int().positive(), meetingAt: z.number().int().positive() }))
     .mutation(({ input }) => setPersonalMatchmakingMeeting(input)),
   assignProposal: teamProcedure.input(z.object({ purchaseId: z.number().int().positive(), matchId: z.number().int().positive() }))
     .mutation(({ input }) => assignPersonalProposal(input)),
+  saveExternalProposal: teamProcedure.input(externalPersonalProposalInputSchema)
+    .mutation(({ input, ctx }) => saveExternalPersonalProposal(input, ctx.user
+      ? { type: "admin", id: ctx.user.id } : { type: "team", id: ctx.teamMember!.id })),
   activateProfile: publicProcedure.input(z.object({ email: z.string().email().max(320), personalToken: z.string().min(16).max(200) }))
     .mutation(({ input }) => activatePersonalMatchmakingProfile(input)),
   receiptStatus: publicProcedure.input(checkoutStatusInputSchema).query(({ input }) => personalMatchmakingReceiptStatus(input)),

@@ -25,7 +25,7 @@ export function personalPurchaseView(row: PersonalMatchmakingPurchase, now = Dat
     priorityMeeting: row.priorityMeeting, launchActive: row.launchActive,
     status: row.status === "active" && row.serviceEndsAt != null && row.serviceEndsAt <= now ? "continuing" : row.status,
     paidAt: row.paidAt, meetingAt: row.meetingAt, serviceEndsAt: row.serviceEndsAt,
-    deliveredPersonalCount: 0, remainingPersonalCount: row.proposalTarget, proposalTrackingStatus: "explicit_assignment", assignedProposals: [],
+    deliveredPersonalCount: 0, remainingPersonalCount: row.proposalTarget, proposalTrackingStatus: "explicit_assignment", assignedProposals: [], externalProposals: [],
   };
 }
 
@@ -176,7 +176,7 @@ export async function personalMatchmakingReceiptStatus(input: CheckoutStatusInpu
     if (!ledger || ledger.transactionId !== purchase.transactionId || ledger.product !== "personal_matchmaking" || ledger.amountSource !== "grow" ||
       ledger.email.trim().toLowerCase() !== purchase.email || ledger.amountAgorot !== purchase.amountAgorot) return { status: "review" as const };
     const view = personalPurchaseView(purchase);
-    const progress = (await loadPersonalProposalProgress([purchase])).get(purchase.id);
+    const progress = (await loadPersonalProposalProgress([purchase], { includeExternalDetails: false })).get(purchase.id);
     if (progress && progress.deliveredPersonalCount >= view.proposalTarget && view.status !== "requires_review") view.status = "completed";
     return { ...payment, proposalTarget: view.proposalTarget, priorityMeeting: view.priorityMeeting, serviceStatus: view.status,
       meetingAt: view.meetingAt, serviceEndsAt: view.serviceEndsAt, proposalTrackingStatus: view.proposalTrackingStatus,
