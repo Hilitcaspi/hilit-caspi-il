@@ -43,7 +43,8 @@ describe("consistent match email profile wiring", () => {
     const conditional = source("./matchResponseReminder.ts");
     expect(conditional).toContain("buildMatchResponseReminderEmail(contentInput)");
     expect(conditional).toContain("classifyMatchDecision(match, ownToken, now)");
-    expect(conditional).not.toContain("...matchEmailProfile(");
+    expect(conditional).toContain("...matchEmailProfile(opponent)");
+    expect(source("./matchResponseReminderContent.ts")).toContain("return buildMatchProposalEmail({");
   });
   it("boost proposals pass full profile and text alternatives", () => {
     const boost = source("./matchBoostRouter.ts");

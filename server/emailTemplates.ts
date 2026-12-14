@@ -1536,6 +1536,8 @@ export function buildMatchProposalEmail(params: MatchEmailProfileDetails & {
   trackingPixelUrl?: string;
   proposalSource?: "manual" | "boost";
   boostRole?: "sender" | "recipient";
+  /** Same public proposal card, with neutral reminder copy and an absolute deadline. */
+  reminder?: { message: string; deadlineLabel: string };
 }): EmailTemplate {
   const matchPhotoUrl = toEmailImageUrl(params.matchPhotoUrl);
   const isBoost = params.proposalSource === "boost";
@@ -1557,7 +1559,7 @@ export function buildMatchProposalEmail(params: MatchEmailProfileDetails & {
   const yesLabel = "כן — המשך לאישור";
   const noLabel = "לא — המשך לדחייה";
   const instruction = `כדי להשיב להצעה, יש לפתוח את עמוד ההצעה דרך אחד הכפתורים בתחתית המייל: ״${yesLabel}״ או ״${noLabel}״. בעמוד שייפתח יש לבחור במפורש בכפתור האישור והשמירה. התשובה נשמרת רק לאחר הבחירה בעמוד — פתיחת הקישור או מענה למייל אינם שומרים תשובה.`;
-  const intro = isBoost
+  const intro = params.reminder ? params.reminder.message : isBoost
     ? (isBoostSender
       ? "בקשת ה־Boost שלך נשלחה לשני הצדדים. התשלום ושליחת ה־Boost אינם אישור להתאמה. גם האישור שלך עדיין נדרש בעמוד ההצעה. ההצעה לא נבחרה או נבדקה אישית על ידי הילית."
       : "נשלחה עבורך התאמה במסגרת מסלול Boost. ההתאמה ממתינה לאישור שלך בעמוד ההצעה. ההצעה לא נבחרה או נבדקה אישית על ידי הילית.")
@@ -1568,8 +1570,8 @@ export function buildMatchProposalEmail(params: MatchEmailProfileDetails & {
     <div style="background:#fff8e1;border:2px solid #ffe27c;border-radius:12px;padding:18px 20px;margin-bottom:20px;">
       <p style="font-size:16px;font-weight:700;color:#191265;margin:0;">${escapeMatchHtml(instruction)}</p>
     </div>
-    <h2 style="font-size:22px;color:#191265;">${isBoost ? (isBoostSender ? "בקשת ה־Boost שלך נשלחה ומחכה לאישור שלך" : "נשלחה עבורך התאמת Boost שמחכה לאישור שלך") : "הצעת התאמה חדשה"}, ${escapeMatchHtml(firstName)}</h2>
-    <p style="font-size:15px;color:#444;">${escapeMatchHtml(intro)}</p>
+    <h2 style="font-size:22px;color:#191265;">${params.reminder ? "ההתאמה מחכה לתשובתך" : isBoost ? (isBoostSender ? "בקשת ה־Boost שלך נשלחה ומחכה לאישור שלך" : "נשלחה עבורך התאמת Boost שמחכה לאישור שלך") : "הצעת התאמה חדשה"}, ${escapeMatchHtml(firstName)}</h2>
+    <p style="font-size:15px;color:#444;">${escapeMatchHtml(intro)}</p>${params.reminder ? `<p style="background:#f0eadc;border-radius:10px;padding:14px;font-size:15px;font-weight:700;color:#191265;">אפשר להשיב עד ${escapeMatchHtml(params.reminder.deadlineLabel)} (שעון ישראל).<br><span style="font-size:13px;font-weight:400;">כדאי לפתוח את ההצעה ולבחור תשובה לפני מועד הסיום. הזמינות נבדקת שוב בעמוד ההצעה.</span></p>` : ""}
     ${isBoost ? `<p style="font-size:13px;color:#727272;">${isBoostSender ? "זו בקשת ה־Boost שבחרת לשלוח" : "זו התאמה שהגיעה עבורך דרך שירות Boost. ההצעה לא נבחרה ונשלחה אישית על ידי הילית."}</p>` : ""}
     <div style="background:#f9f6f0;border-radius:14px;padding:24px;margin:20px 0;">
       ${matchPhotoUrl ? `<a href="${escapeMatchHtml(matchPhotoUrl)}" target="_blank" rel="noopener noreferrer" style="display:block;margin:0 auto 20px;width:200px;height:200px;border-radius:16px;overflow:hidden;background:#191265;"><img src="${escapeMatchHtml(matchPhotoUrl)}" alt="" width="200" height="200" style="width:200px;height:200px;border-radius:16px;object-fit:cover;object-position:center 20%;border:3px solid #ffe27c;box-sizing:border-box;display:block;background:#191265;color:transparent;"></a>` : ""}
@@ -1589,11 +1591,13 @@ export function buildMatchProposalEmail(params: MatchEmailProfileDetails & {
     ${params.trackingPixelUrl && matchLink(params.trackingPixelUrl) !== "#" ? `<img src="${matchLink(params.trackingPixelUrl)}" width="1" height="1" style="display:none;" alt="">` : ""}
   `;
   return {
-    subject: isBoost
+    subject: params.reminder ? "ההתאמה מחכה לתשובתך" : isBoost
       ? (isBoostSender ? `בקשת ה־Boost שלך נשלחה ומחכה לאישור${score ? ` · ${score}` : ""}` : `התאמת Boost מחכה לאישור${score ? ` · ${score}` : ""}`)
       : `יש לך הצעת התאמה חדשה${score ? ` · ${score}` : ""}`,
     htmlBody: matchServiceTemplate(content, params.recipientEmail, params.singleId),
     textBody: [instruction, `שלום ${firstName},`, intro,
+      params.reminder ? `אפשר להשיב עד ${params.reminder.deadlineLabel} (שעון ישראל). הזמינות נבדקת שוב בעמוד ההצעה.` : "",
+      params.reminder && isBoost ? "ההצעה הגיעה דרך שירות Boost, ולא נבחרה או נבדקה אישית על ידי הילית." : "",
       matchPhotoUrl ? `תמונה: ${matchPhotoUrl}` : "", `ההתאמה: ${matchFirstName}`, matchFactsText(facts),
       about ? `תיאור עצמי:\n${about}` : "", note ? `${noteHeading}:\n${note}\n${noteAttribution}` : "",
       dna ? `DNA זוגי: ${dna}` : "", score ? `ציון התאמה אלגוריתמי: ${score}. הציון אינו הבטחה לזוגיות.` : "",

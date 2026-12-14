@@ -4,6 +4,7 @@ import PlusPilotAdminSection from "@/components/PlusPilotAdminSection";
 import OperationsSection from "@/components/OperationsSection";
 import MarketingMessageLibrary from "@/components/MarketingMessageLibrary";
 import OutcomeSegmentsSection from "@/components/OutcomeSegmentsSection";
+import DatabaseDemographicsPanel from "@/components/DatabaseDemographicsPanel";
 
 type ChartPoint = { label: string; value: number; color?: string };
 
@@ -232,6 +233,8 @@ export default function MatchmakingDashboard() {
           </article>
         ))}
       </section>
+
+      <DatabaseDemographicsPanel />
 
       <section className="rounded-2xl border border-[#f1d478] bg-[#fff9e6] p-4 md:p-5">
         <h3 className="font-black text-[#191265] text-sm">הגדרת השירות שחשוב לשמור בכל המסרים</h3>

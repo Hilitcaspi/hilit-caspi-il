@@ -7,7 +7,8 @@ import {
   type Single,
 } from "../drizzle/schema";
 import { classifyMatchDecision } from "./matchDecision";
-import { getProposalDeadline } from "../shared/matchLifecycle";
+import { getProposalDeadline, PROPOSAL_WINDOW_MS } from "../shared/matchLifecycle";
+import { matchEmailProfile, matchEmailReason } from "./matchEmailProfile";
 import {
   matchDeliveryEventKey,
   recordMatchDelivery,
@@ -24,6 +25,7 @@ import {
 import type { getDb } from "./db";
 
 const REMINDER_DELAY_MS = 24 * 60 * 60 * 1000;
+const MIN_RESPONSE_TIME_MS = 6 * 60 * 60 * 1000;
 const PAGE_SIZE = 50;
 const MAX_CANDIDATES = 200;
 type AppDb = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -32,7 +34,7 @@ type Channel = "email" | "sms";
 export type ReminderRecipient = Pick<
   Single,
   "id" | "firstName" | "email" | "phone" | "isActive" | "isSeed"
-> & { emailSuppressed?: boolean };
+> & Partial<Pick<Single, "gender" | "age" | "city" | "height" | "occupation" | "dnaType" | "photoUrl" | "education" | "about" | "maritalStatus" | "hasKids" | "numKids" | "wantsKids" | "religiosity" | "smokingStatus" | "hasPets" | "petType" | "interests" | "religiosityOrigin" | "shomerShabbat">> & { emailSuppressed?: boolean };
 export type ReminderContext = {
   match: Match;
   singleA?: ReminderRecipient;
@@ -107,6 +109,13 @@ const validId = (id: number) => Number.isSafeInteger(id) && id > 0;
 const validTime = (value: number | null | undefined): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
+/** Reminder-specific cap only: never changes the proposal's enforceable deadline. */
+export function matchResponseReminderDeadline(match: Pick<Match, "proposedAt" | "approvalExpiresAt">): number | null {
+  if (!validTime(match.proposedAt)) return null;
+  const originalDeadline = getProposalDeadline(match);
+  return originalDeadline == null ? null : Math.min(originalDeadline, match.proposedAt + PROPOSAL_WINDOW_MS);
+}
+
 /** The other side's saved yes is required; default false and open pixels are irrelevant. */
 export function matchResponseReminderEligibility(
   context: ReminderContext,
@@ -139,8 +148,9 @@ export function matchResponseReminderEligibility(
     validTime(match.ownerApprovedAt) && match.ownerApprovedAt <= now;
   if (!ownerApproved && !boostSent) return "not_authorized_dispatch";
   if (now - match.proposedAt < REMINDER_DELAY_MS) return "before_24h";
-  const deadline = getProposalDeadline(match);
+  const deadline = matchResponseReminderDeadline(match);
   if (deadline == null || now >= deadline) return "expired";
+  if (deadline - now < MIN_RESPONSE_TIME_MS) return "insufficient_response_time";
   const recipient = side === "A" ? singleA : singleB;
   const opponent = side === "A" ? singleB : singleA;
   const myId = side === "A" ? match.singleAId : match.singleBId;
@@ -176,7 +186,7 @@ export function matchResponseReminderEligibility(
     return "other_no_saved_yes";
   if (classifyMatchDecision(match, ownToken, now).kind !== "active")
     return "token_not_active";
-  // Only the explicitly authorized first-name fields reach the content module.
+  // Public profile details use the same explicit allowlist as the original proposal.
   if (!recipient.firstName?.trim() || !opponent.firstName?.trim())
     return "missing_first_name";
   return null;
@@ -351,9 +361,16 @@ export async function runMatchResponseReminders(input: {
                 ? fresh!.match.approvalTokenA!
                 : fresh!.match.approvalTokenB!;
             const opponent = side === "A" ? fresh!.singleB! : fresh!.singleA!;
+            const isBoost = String(fresh!.match.autoExplanation || "").startsWith("[BOOST]");
             const contentInput = {
+              ...matchEmailProfile(opponent),
               firstName: freshRecipient!.firstName,
-              matchFirstName: opponent.firstName,
+              recipientEmail: freshRecipient!.email || "",
+              singleId: freshRecipient!.id,
+              compatibilityScore: fresh!.match.score ?? Number.NaN,
+              hilitsNote: matchEmailReason(fresh!.match, isBoost),
+              proposalSource: isBoost ? "boost" as const : "manual" as const,
+              responseDeadline: matchResponseReminderDeadline(fresh!.match)!,
               responseUrl: `https://hilitcaspi.com/match/respond?token=${encodeURIComponent(ownToken)}`,
             };
             const email =
@@ -506,7 +523,7 @@ export function createMatchResponseReminderStore(
             isNull(matches.matchedAt),
             isNull(matches.contactRevealedAt),
             sql`(${matches.matchDetailStatus} IS NULL OR ${matches.matchDetailStatus} <> 'ended')`,
-            sql`COALESCE(NULLIF(GREATEST(COALESCE(${matches.approvalExpiresAt}, 0), 0), 0), ${matches.proposedAt} + ${48 * 60 * 60 * 1000}) > ${now}`,
+            sql`LEAST(COALESCE(NULLIF(GREATEST(COALESCE(${matches.approvalExpiresAt}, 0), 0), 0), ${matches.proposedAt} + ${PROPOSAL_WINDOW_MS}), ${matches.proposedAt} + ${PROPOSAL_WINDOW_MS}) >= ${now + MIN_RESPONSE_TIME_MS}`,
             sql`((${matches.ownerApprovedAt} > 0 AND ${matches.ownerApprovedAt} <= ${now})
           OR (LEFT(COALESCE(${matches.autoExplanation}, ''), 7) = '[BOOST]' AND LEFT(COALESCE(${matches.notes}, ''), 12) = '[BOOST_SENT]'))`,
             sql`(${availableSide("A")} OR ${availableSide("B")})`
@@ -529,6 +546,26 @@ export function createMatchResponseReminderStore(
         phone: singles.phone,
         isActive: singles.isActive,
         isSeed: singles.isSeed,
+        gender: singles.gender,
+        age: singles.age,
+        city: singles.city,
+        height: singles.height,
+        occupation: singles.occupation,
+        dnaType: singles.dnaType,
+        photoUrl: singles.photoUrl,
+        education: singles.education,
+        about: singles.about,
+        maritalStatus: singles.maritalStatus,
+        hasKids: singles.hasKids,
+        numKids: singles.numKids,
+        wantsKids: singles.wantsKids,
+        religiosity: singles.religiosity,
+        smokingStatus: singles.smokingStatus,
+        hasPets: singles.hasPets,
+        petType: singles.petType,
+        interests: singles.interests,
+        religiosityOrigin: singles.religiosityOrigin,
+        shomerShabbat: singles.shomerShabbat,
       };
       const [[singleA], [singleB]] = await Promise.all([
         db

@@ -24,6 +24,7 @@ import {
   dryRunMatchResponseReminders,
   isMatchReminderSmsAllowed,
   matchReminderIsraelHour,
+  matchResponseReminderDeadline,
   matchResponseReminderEligibility,
   matchResponseReminderKey,
   processMatchResponseReminders,
@@ -135,6 +136,7 @@ beforeEach(() => {
     })
   );
   vi.stubEnv("NODE_ENV", "test");
+  vi.stubEnv("JWT_SECRET", "synthetic-reminder-test-signing-key");
 });
 afterEach(() => {
   expect(forbidden.db).not.toHaveBeenCalled();
@@ -161,11 +163,15 @@ describe("conditional match response reminders", () => {
       );
       Object.assign(ctx.singleA!, {
         lastName: "SECRET_SURNAME",
-        about: "SECRET_ABOUT",
+        about: "תיאור ציבורי של ראשון. private-a@example.test",
+        age: 35,
+        city: "חיפה",
       });
       Object.assign(ctx.singleB!, {
         lastName: "SECRET_SURNAME",
-        about: "SECRET_ABOUT",
+        about: "תיאור ציבורי של שני. private-b@example.test",
+        age: 37,
+        city: "תל אביב",
       });
       const f = fixture(ctx);
       const result = await f.run();
@@ -183,8 +189,8 @@ describe("conditional match response reminders", () => {
         other,
         "c".repeat(48),
         "SECRET_SURNAME",
-        "SECRET_ABOUT",
-        "response=",
+        "private-a@example.test",
+        "private-b@example.test",
         "intent=",
         "autoSubmit",
         "api/match-open",
@@ -194,6 +200,14 @@ describe("conditional match response reminders", () => {
         side === "A" ? "a@example.invalid" : "b@example.invalid"
       );
       expect(f.sms.mock.calls[0][1]).not.toContain("example.invalid");
+      expect(f.sms.mock.calls[0][1]).not.toContain("response=");
+      const body = f.email.mock.calls[0][0].textContent;
+      expect(body).toContain(side === "A" ? "תיאור ציבורי של שני" : "תיאור ציבורי של ראשון");
+      expect(body).not.toContain(side === "A" ? "תיאור ציבורי של ראשון" : "תיאור ציבורי של שני");
+      expect(body).toContain(`token=${token}&response=yes`);
+      expect(body).toContain(`token=${token}&response=no`);
+      expect(body).toContain("התקבלה כבר תשובה מהצד השני, והוא ממתין לתשובתך.");
+      expect(body).not.toContain("התקבל אישור מ־");
       expect(JSON.stringify(result)).not.toContain(token);
       expect(f.store.record).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -351,7 +365,7 @@ describe("conditional match response reminders", () => {
     "enforces explicit expiry exactly at offset %s",
     async offset => {
       const f = fixture(context({ approvalExpiresAt: NOW + offset }));
-      expect((await f.run()).emailAccepted).toBe(offset > 0 ? 1 : 0);
+      expect((await f.run()).emailAccepted).toBe(0);
     }
   );
 
@@ -366,22 +380,49 @@ describe("conditional match response reminders", () => {
           ownerApprovedAt: proposedAt,
         })
       );
-      expect((await f.run()).emailAccepted).toBe(offset > 0 ? 1 : 0);
+      expect((await f.run()).emailAccepted).toBe(0);
     }
   );
 
-  it("explicit shorter and longer deadlines override the 48h fallback without renewal", async () => {
+  it("an extended proposal never extends the reminder's original 48h cap", async () => {
     expect(
       (await fixture(context({ approvalExpiresAt: NOW })).run()).emailAccepted
     ).toBe(0);
     const ctx = context({
       proposedAt: NOW - 72 * HOUR,
       ownerApprovedAt: NOW - 72 * HOUR,
-      approvalExpiresAt: NOW + 1,
+      approvalExpiresAt: NOW + 24 * HOUR,
     });
     const f = fixture(ctx);
-    expect((await f.run()).emailAccepted).toBe(1);
-    expect(ctx.match.approvalExpiresAt).toBe(NOW + 1);
+    expect((await f.run()).emailAccepted).toBe(0);
+    expect(ctx.match.approvalExpiresAt).toBe(NOW + 24 * HOUR);
+    expect(f.store.claim).not.toHaveBeenCalled();
+  });
+
+  it.each([-1, 0, 1])("requires at least 6h remaining at offset %s ms", async offset => {
+    const f = fixture(context({ approvalExpiresAt: NOW + 6 * HOUR + offset }));
+    const result = await f.run();
+    expect(result.emailAccepted).toBe(offset < 0 ? 0 : 1);
+    expect(result.smsAccepted).toBe(offset < 0 ? 0 : 1);
+    if (offset < 0) expect(f.store.claim).not.toHaveBeenCalled();
+  });
+
+  it.each([-1, 0, 1])("48h cap with extended expiry preserves 6h boundary at offset %s ms", async offset => {
+    const proposedAt = NOW - 42 * HOUR + offset;
+    const ctx = context({ proposedAt, ownerApprovedAt: proposedAt, approvalExpiresAt: NOW + 72 * HOUR });
+    expect(matchResponseReminderDeadline(ctx.match)).toBe(proposedAt + 48 * HOUR);
+    expect((await fixture(ctx).run()).emailAccepted).toBe(offset < 0 ? 0 : 1);
+    expect(ctx.match.approvalExpiresAt).toBe(NOW + 72 * HOUR);
+  });
+
+  it("uses the shorter explicit deadline without changing any match field", async () => {
+    const ctx = context({ approvalExpiresAt: NOW + 8 * HOUR });
+    const original = structuredClone(ctx.match);
+    const f = fixture(ctx);
+    await f.run();
+    expect(matchResponseReminderDeadline(ctx.match)).toBe(NOW + 8 * HOUR);
+    expect(f.email.mock.calls[0][0].textContent).toContain("11/12/2026, 20:00");
+    expect(ctx.match).toEqual(original);
   });
 
   it.each([
@@ -558,7 +599,7 @@ describe("conditional match response reminders", () => {
     expect(f.sms).toHaveBeenCalledTimes(1);
   });
 
-  it("quiet-hours SMS is not claimed and can send next run after email", async () => {
+  it("quiet-hours SMS stays unclaimed and is skipped when the next morning has under 6h left", async () => {
     const f = fixture();
     f.setNow(Date.parse("2026-12-11T18:00:00Z")); // 20:00 Israel.
     const first = await f.run();
@@ -571,7 +612,9 @@ describe("conditional match response reminders", () => {
     f.setNow(Date.parse("2026-12-12T07:00:00Z")); // 09:00 Israel, before noon expiry.
     const second = await f.run();
     expect(second.emailAccepted).toBe(0);
-    expect(second.smsAccepted).toBe(1);
+    expect(second.smsAccepted).toBe(0);
+    expect(f.sms).not.toHaveBeenCalled();
+    expect(f.claims.size).toBe(1);
     expect(f.email).toHaveBeenCalledTimes(1);
   });
 
@@ -588,7 +631,7 @@ describe("conditional match response reminders", () => {
     expect(f.sms).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["expiry", "answer", "returned", "inactive", "legacy", "quiet"])(
+  it.each(["expiry", "insufficient_time", "answer", "returned", "inactive", "legacy", "quiet"])(
     "late state change after claim cancels %s without releasing claim",
     async mode => {
       const f = fixture();
@@ -596,6 +639,7 @@ describe("conditional match response reminders", () => {
       f.store.claim = vi.fn(async (key, now) => {
         const won = await original(key, now);
         if (mode === "expiry") f.setNow(NOW + 24 * HOUR);
+        if (mode === "insufficient_time") f.setNow(NOW + 18 * HOUR + 1);
         if (mode === "answer")
           f.setContext(context({ tokenAUsedAt: NOW, approvedByA: false }));
         if (mode === "returned")
@@ -740,7 +784,7 @@ describe("conditional match response reminders", () => {
     }
   );
 
-  it("checks expiry again immediately before provider even after post-claim validation", async () => {
+  it.each([18 * HOUR + 1, 24 * HOUR])("checks the final useful-response boundary before provider at +%s ms", async elapsed => {
     const f = fixture();
     const clock = vi.fn(() => NOW);
     const read = f.store.readContext;
@@ -755,7 +799,7 @@ describe("conditional match response reminders", () => {
       const ctx = await read(id);
       if (claimed && !changedClock) {
         changedClock = true;
-        clock.mockReturnValueOnce(NOW).mockReturnValue(NOW + 24 * HOUR);
+        clock.mockReturnValueOnce(NOW).mockReturnValue(NOW + elapsed);
       }
       return ctx;
     };
@@ -765,6 +809,7 @@ describe("conditional match response reminders", () => {
       clock,
     });
     expect(result.cancelled).toBe(1);
+    expect(result.reasons[elapsed < 24 * HOUR ? "insufficient_response_time" : "expired"]).toBeGreaterThan(0);
     expect(f.email).not.toHaveBeenCalled();
     expect(f.sms).not.toHaveBeenCalled();
     expect(f.claims.size).toBe(1);
@@ -995,6 +1040,9 @@ describe("strict Drizzle store adapter", () => {
     expect(query.sql).toContain(" OR ");
     expect(query.sql).not.toContain("OpenedAt");
     expect(query.params).toContain(NOW - 24 * HOUR);
+    expect(query.sql).toContain("LEAST(COALESCE(NULLIF(GREATEST(COALESCE(");
+    expect(query.params.filter(value => value === 48 * HOUR)).toHaveLength(2);
+    expect(query.params).toContain(NOW + 6 * HOUR);
     expect(query.sql).toContain("[BOOST_SENT]");
     expect(query.sql).toContain("ownerApprovedAt");
     expect(query.sql).toContain(

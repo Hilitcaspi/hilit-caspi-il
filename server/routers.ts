@@ -117,6 +117,8 @@ import { isSafeBlogCoverImage, sanitizeBlogContent } from "./blogContent";
 import { mergePersonalMatchmakingArticles, personalMatchmakingArticle } from "../shared/personalMatchmakingArticles";
 import { hanukkah80Price, isHanukkah80Code, isHanukkah80Product } from "../shared/hanukkah80Offer";
 import { personalMatchmakingRouter } from "./personalMatchmakingRouter";
+import { databaseDemographicsFiltersSchema } from "../shared/databaseDemographics";
+import { getDatabaseDemographics } from "./databaseDemographics";
 
 // ─── Payment log ring buffer (in-memory, last 200 entries) ─────────────────────
 const PAYMENT_LOG_BUFFER: string[] = [];
@@ -6628,6 +6630,19 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         const [row] = await db.select({ adminNotes: singles.adminNotes }).from(singles).where(eq(singles.id, input.id));
         return { notes: row?.adminNotes || "" };
+      }),
+    getDatabaseDemographics: teamProcedure
+      .input(databaseDemographicsFiltersSchema)
+      .query(async ({ ctx, input }) => {
+        if (!ctx.user && !ctx.teamMember) throw new TRPCError({ code: "FORBIDDEN" });
+        if (ctx.user && ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
+        ctx.res.setHeader("Cache-Control", "private, no-store");
+        try {
+          return await getDatabaseDemographics(input);
+        } catch {
+          // Do not expose raw SQL/transport errors or fabricate empty counts on failure.
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "נתוני הדמוגרפיה אינם זמינים כרגע. לא מוצגים נתונים חלקיים." });
+        }
       }),
     // ── Dashboard: comprehensive matchmaking analytics ──────────────────────
     getDashboardData: teamProcedure
