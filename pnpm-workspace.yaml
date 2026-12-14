@@ -1,0 +1,6 @@
+packages:
+  - .
+onlyBuiltDependencies:
+  - esbuild
+ignoredBuiltDependencies:
+  - '@tailwindcss/oxide'

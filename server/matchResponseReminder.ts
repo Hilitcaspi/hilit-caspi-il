@@ -17,6 +17,10 @@ import {
   buildMatchResponseReminderEmail,
   buildMatchResponseReminderSms,
 } from "./matchResponseReminderContent";
+import {
+  getMatchSmsOnlyPreference,
+  isSmsOnlyForProposal,
+} from "./matchProposalEmail";
 import type { getDb } from "./db";
 
 const REMINDER_DELAY_MS = 24 * 60 * 60 * 1000;
@@ -28,7 +32,7 @@ type Channel = "email" | "sms";
 export type ReminderRecipient = Pick<
   Single,
   "id" | "firstName" | "email" | "phone" | "isActive" | "isSeed"
->;
+> & { emailSuppressed?: boolean };
 export type ReminderContext = {
   match: Match;
   singleA?: ReminderRecipient;
@@ -258,12 +262,16 @@ export async function runMatchResponseReminders(input: {
               reason(invalid);
               continue;
             }
+            const recipient =
+              side === "A" ? context.singleA! : context.singleB!;
+            if (channel === "email" && recipient.emailSuppressed === true) {
+              reason("email_suppressed");
+              continue;
+            }
             if (!countedMatch) {
               result.matches++;
               countedMatch = true;
             }
-            const recipient =
-              side === "A" ? context.singleA! : context.singleB!;
             const destination =
               channel === "email" ? recipient.email : recipient.phone;
             if (!destination?.trim()) {
@@ -317,8 +325,11 @@ export async function runMatchResponseReminders(input: {
               fresh?.match.singleBId !== context.match.singleBId ||
               fresh?.match.proposedAt !== context.match.proposedAt ||
               refreshedToken !== originalToken;
+            const emailSuppressed =
+              channel === "email" && freshRecipient?.emailSuppressed === true;
             if (
               stale ||
+              emailSuppressed ||
               proposalChanged ||
               freshRecipient?.id !== recipient.id ||
               !freshDestination?.trim() ||
@@ -327,9 +338,11 @@ export async function runMatchResponseReminders(input: {
               result.cancelled++;
               reason(
                 stale ||
-                  (proposalChanged
-                    ? "proposal_changed_after_claim"
-                    : "channel_changed_after_claim")
+                  (emailSuppressed
+                    ? "email_suppressed"
+                    : proposalChanged
+                      ? "proposal_changed_after_claim"
+                      : "channel_changed_after_claim")
               );
               continue;
             }
@@ -357,12 +370,20 @@ export async function runMatchResponseReminders(input: {
               side,
               clock()
             );
+            const finalEmailSuppressed =
+              channel === "email" && freshRecipient!.emailSuppressed === true;
             if (
               finalInvalid ||
+              finalEmailSuppressed ||
               (channel === "sms" && !isMatchReminderSmsAllowed(clock()))
             ) {
               result.cancelled++;
-              reason(finalInvalid || "sms_quiet_hours");
+              reason(
+                finalInvalid ||
+                  (finalEmailSuppressed
+                    ? "email_suppressed"
+                    : "sms_quiet_hours")
+              );
               continue;
             }
             let accepted = false;
@@ -456,6 +477,12 @@ export function createMatchResponseReminderStore(
           AND EXISTS (SELECT 1 FROM singles reminder_recipient WHERE reminder_recipient.id = ${ownId}
             AND reminder_recipient.isActive = true AND reminder_recipient.isSeed = false
             AND ((NULLIF(TRIM(reminder_recipient.email), '') IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM lifecycle_marketing_settings reminder_preference
+                WHERE reminder_preference.name = CONCAT(${"match-sms-only:single:"}, ${ownId})
+                  AND reminder_preference.is_enabled = true
+                  AND reminder_preference.launched_at > 0
+                  AND reminder_preference.launched_at <= ${Number.MAX_SAFE_INTEGER}
+                  AND ${matches.proposedAt} >= reminder_preference.launched_at)
               AND (${!excludeClaimed} OR NOT EXISTS (SELECT 1 FROM lifecycle_message_keys reminder_key
                 WHERE reminder_key.message_key = CONCAT('match-reminder:', ${matches.id}, ':', ${ownId}, ':email'))))
               OR (${smsAllowed || !excludeClaimed} AND NULLIF(TRIM(reminder_recipient.phone), '') IS NOT NULL
@@ -515,7 +542,21 @@ export function createMatchResponseReminderStore(
           .where(eq(singles.id, match.singleBId))
           .limit(1),
       ]);
-      return { match, singleA, singleB };
+      const [preferenceA, preferenceB] = await Promise.all([
+        getMatchSmsOnlyPreference(db, match.singleAId),
+        getMatchSmsOnlyPreference(db, match.singleBId),
+      ]);
+      return {
+        match,
+        singleA: singleA && {
+          ...singleA,
+          emailSuppressed: isSmsOnlyForProposal(preferenceA, match.proposedAt),
+        },
+        singleB: singleB && {
+          ...singleB,
+          emailSuppressed: isSmsOnlyForProposal(preferenceB, match.proposedAt),
+        },
+      };
     },
     async hasClaim(key) {
       const [row] = await db

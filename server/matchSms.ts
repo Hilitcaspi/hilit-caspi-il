@@ -5,12 +5,13 @@ import { sendSMS } from "./vibrate";
 import { matchDeliveryEventKey, recordMatchDelivery } from "./matchDeliveryLog";
 import { getMatchSmsLinkPreference } from "./matchSmsPreferences";
 import { buildMatchSmsResponseLink } from "./matchSmsResponseLink";
+import { getMatchSmsOnlyPreference, isSmsOnlyForProposal, MATCH_SMS_ONLY } from "./matchProposalEmail";
 
 type AppDb = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 type MatchSide = "A" | "B";
 export type BoostRecipientRole = "sender" | "recipient";
 type SmsSender = (phone: string, message: string) => Promise<boolean>;
-type ProposalEmailResult = { success: boolean; messageId?: string };
+type ProposalEmailResult = { success: boolean; messageId?: string; skipped?: boolean; error?: string };
 
 /** Brevo's local blocklist returns success with "blocked", not provider acceptance. */
 export function isBoostProposalEmailAccepted(result?: ProposalEmailResult): boolean {
@@ -38,12 +39,15 @@ export function buildInitialMatchSmsMessage(
   proposalSource: "manual" | "boost" = "manual",
   boostRole: BoostRecipientRole = "recipient",
   responseLink?: string | null,
+  smsOnly = false,
 ): string {
   if (responseLink) {
     if (proposalSource === "boost") {
       const introduction = boostRole === "sender"
         ? `בקשת ה־Boost שלך עם ${score}% התאמה נשלחה לשני הצדדים. השליחה והתשלום אינם אישור להתאמה.`
-        : `נשלחה אליך התאמת Boost עם ${score}% התאמה. זו הצעה אלגוריתמית שלא נבחרה אישית על ידי הילית. התאמת ה־Boost ממתינה לך במייל; כדאי לבדוק גם בספאם ובתיקיית השיווק.`;
+        : smsOnly
+          ? `נשלחה אליך התאמת Boost עם ${score}% התאמה. זו הצעה אלגוריתמית שלא נבחרה אישית על ידי הילית.`
+          : `נשלחה אליך התאמת Boost עם ${score}% התאמה. זו הצעה אלגוריתמית שלא נבחרה אישית על ידי הילית. התאמת ה־Boost ממתינה לך במייל; כדאי לבדוק גם בספאם ובתיקיית השיווק.`;
       return `היי ${firstName}, ${introduction} לצפייה ולהחלטה אישית: ${responseLink} פתיחת הקישור אינה אישור להתאמה. הילית כספי`;
     }
     return `היי ${firstName}, בחרתי עבורך התאמה של ${score}%. ${matchFirstName} מחכה לתשובתך. לצפייה ולהחלטה אישית: ${responseLink} פתיחת הקישור אינה אישור להתאמה. הילית`;
@@ -83,6 +87,7 @@ export async function sendInitialMatchSmsOnce(
     // Only the non-requesting side is gated. Missing/failed/suppressed email
     // results must not trigger a recipient SMS claiming a proposal is in email.
     boostEmailResults?: Partial<Record<MatchSide, ProposalEmailResult>>;
+    proposalEmailResults?: Partial<Record<MatchSide, ProposalEmailResult>>;
   },
   sender: SmsSender = sendSMS,
 ) {
@@ -97,10 +102,15 @@ export async function sendInitialMatchSmsOnce(
       return { skipped: true, sentA: false, sentB: false };
     }
 
+    const needsDirectLink = (side: MatchSide) => {
+      const result = input.proposalEmailResults?.[side] || input.boostEmailResults?.[side];
+      return result?.skipped === true && result.error === MATCH_SMS_ONLY;
+    };
     const eligibleForSide = (side: MatchSide, recipient: Omit<MatchSmsRecipient, "side">) =>
       canReceiveMatchSms(recipient) && (input.proposalSource !== "boost"
         || side === input.boostSenderSide
-        || isBoostProposalEmailAccepted(input.boostEmailResults?.[side]));
+        || isBoostProposalEmailAccepted(input.boostEmailResults?.[side])
+        || needsDirectLink(side));
     const eligibleA = eligibleForSide("A", input.recipientA);
     const eligibleB = eligibleForSide("B", input.recipientB);
 
@@ -117,10 +127,12 @@ export async function sendInitialMatchSmsOnce(
         const [match] = await db.select().from(matches).where(eq(matches.id, input.matchId)).limit(1);
         if (match) {
           if (preferenceA?.enabled && input.recipientA.singleId) {
-            linkA = buildMatchSmsResponseLink(match, "A", input.recipientA.singleId, preferenceA);
+            const allowed = !needsDirectLink("A") || isSmsOnlyForProposal(await getMatchSmsOnlyPreference(db, input.recipientA.singleId), match.proposedAt);
+            if (allowed) linkA = buildMatchSmsResponseLink(match, "A", input.recipientA.singleId, preferenceA);
           }
           if (preferenceB?.enabled && input.recipientB.singleId) {
-            linkB = buildMatchSmsResponseLink(match, "B", input.recipientB.singleId, preferenceB);
+            const allowed = !needsDirectLink("B") || isSmsOnlyForProposal(await getMatchSmsOnlyPreference(db, input.recipientB.singleId), match.proposedAt);
+            if (allowed) linkB = buildMatchSmsResponseLink(match, "B", input.recipientB.singleId, preferenceB);
           }
         }
       } catch {
@@ -128,7 +140,7 @@ export async function sendInitialMatchSmsOnce(
       }
     }
 
-    const messageA = eligibleA
+    const messageA = eligibleA && (!needsDirectLink("A") || linkA)
       ? buildInitialMatchSmsMessage(
           input.recipientA.firstName,
           input.recipientA.matchFirstName,
@@ -136,9 +148,10 @@ export async function sendInitialMatchSmsOnce(
           input.proposalSource,
           input.proposalSource === "boost" && input.boostSenderSide === "A" ? "sender" : "recipient",
           linkA,
+          needsDirectLink("A"),
         )
       : null;
-    const messageB = eligibleB
+    const messageB = eligibleB && (!needsDirectLink("B") || linkB)
       ? buildInitialMatchSmsMessage(
           input.recipientB.firstName,
           input.recipientB.matchFirstName,
@@ -146,6 +159,7 @@ export async function sendInitialMatchSmsOnce(
           input.proposalSource,
           input.proposalSource === "boost" && input.boostSenderSide === "B" ? "sender" : "recipient",
           linkB,
+          needsDirectLink("B"),
         )
       : null;
 

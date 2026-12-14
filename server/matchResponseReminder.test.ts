@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import type { SQL } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import type { Match } from "../drizzle/schema";
 
@@ -207,6 +208,99 @@ describe("conditional match response reminders", () => {
       );
     }
   );
+
+  it.each(["A", "B"] as const)(
+    "SMS-only future proposal skips side %s email before counts or claims, preserving the original SMS link",
+    async side => {
+      const ctx = context(
+        side === "B"
+          ? {
+              approvedByA: true,
+              tokenAUsedAt: NOW - HOUR,
+              approvedByB: false,
+              tokenBUsedAt: null,
+            }
+          : {}
+      );
+      const recipient = side === "A" ? ctx.singleA! : ctx.singleB!;
+      recipient.emailSuppressed = true;
+      const f = fixture(ctx);
+      const result = await f.run();
+      const emailKey = matchResponseReminderKey(1, recipient.id, "email");
+      const smsKey = matchResponseReminderKey(1, recipient.id, "sms");
+      expect(result).toMatchObject({
+        eligibleEmail: 0,
+        emailAccepted: 0,
+        eligibleSms: 1,
+        smsAccepted: 1,
+        claims: 1,
+        reasons: { email_suppressed: 1 },
+      });
+      expect(f.email).not.toHaveBeenCalled();
+      expect(f.store.hasClaim).not.toHaveBeenCalledWith(emailKey);
+      expect(f.claims).toEqual(new Set([smsKey]));
+      expect(f.sms).toHaveBeenCalledWith(
+        recipient.phone,
+        expect.stringContaining(
+          `https://hilitcaspi.com/match/respond?token=${side === "A" ? TOKEN_A : TOKEN_B}`
+        )
+      );
+      expect(f.sms.mock.calls[0][1]).not.toContain(
+        side === "A" ? TOKEN_B : TOKEN_A
+      );
+      expect(f.store.record).toHaveBeenCalledTimes(1);
+      expect(f.store.record).toHaveBeenCalledWith(
+        expect.objectContaining({ side, channel: "sms", success: true })
+      );
+      await f.run();
+      expect(f.sms).toHaveBeenCalledTimes(1);
+      expect(f.email).not.toHaveBeenCalled();
+    }
+  );
+
+  it("SMS-only dry-run omits email without claims, logs, or provider calls", async () => {
+    const ctx = context();
+    ctx.singleA!.emailSuppressed = true;
+    const f = fixture(ctx);
+    const result = await f.run(true);
+    expect(result).toMatchObject({
+      eligibleEmail: 0,
+      eligibleSms: 1,
+      claims: 0,
+    });
+    expect(f.store.hasClaim).not.toHaveBeenCalledWith(
+      matchResponseReminderKey(1, 101, "email")
+    );
+    expect(f.store.claim).not.toHaveBeenCalled();
+    expect(f.store.record).not.toHaveBeenCalled();
+    expect(f.email).not.toHaveBeenCalled();
+    expect(f.sms).not.toHaveBeenCalled();
+  });
+
+  it("SMS-only suppression preserves quiet hours without claiming either channel", async () => {
+    const ctx = context();
+    ctx.singleA!.emailSuppressed = true;
+    const f = fixture(ctx);
+    f.setNow(Date.parse("2026-12-11T18:00:00Z"));
+    const result = await f.run();
+    expect(result).toMatchObject({
+      eligibleEmail: 0,
+      smsAccepted: 0,
+      quietHoursSms: 1,
+      claims: 0,
+    });
+    expect(f.store.claim).not.toHaveBeenCalled();
+    expect(f.email).not.toHaveBeenCalled();
+    expect(f.sms).not.toHaveBeenCalled();
+  });
+
+  it("an SMS-only preference on the other side does not suppress this side's default email", async () => {
+    const ctx = context();
+    ctx.singleB!.emailSuppressed = true;
+    const f = fixture(ctx);
+    expect(await f.run()).toMatchObject({ emailAccepted: 1, smsAccepted: 1 });
+    expect(f.email.mock.calls[0][0].to.email).toBe(ctx.singleA!.email);
+  });
 
   it.each(["A", "B"] as const)(
     "legacy NULL own approval remains unanswered for side %s",
@@ -524,6 +618,71 @@ describe("conditional match response reminders", () => {
     }
   );
 
+  it("new SMS-only suppression after an email claim cancels without false delivery or acceptance", async () => {
+    const f = fixture();
+    const original = f.store.claim;
+    f.store.claim = vi.fn(async (key, now) => {
+      const won = await original(key, now);
+      if (key.endsWith(":email")) {
+        const changed = context();
+        changed.singleA!.emailSuppressed = true;
+        f.setContext(changed);
+      }
+      return won;
+    });
+    const result = await f.run();
+    expect(result).toMatchObject({
+      emailAccepted: 0,
+      smsAccepted: 1,
+      cancelled: 1,
+      claims: 2,
+      reasons: { email_suppressed: 1 },
+    });
+    expect(f.email).not.toHaveBeenCalled();
+    expect(f.claims.has(matchResponseReminderKey(1, 101, "email"))).toBe(true);
+    expect(f.sms.mock.calls[0][1]).toContain(
+      `https://hilitcaspi.com/match/respond?token=${TOKEN_A}`
+    );
+    expect(f.store.record).toHaveBeenCalledTimes(1);
+    expect(f.store.record).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: "sms", success: true })
+    );
+    await f.run();
+    expect(f.email).not.toHaveBeenCalled();
+    expect(f.sms).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks email suppression immediately before provider after fresh validation", async () => {
+    const f = fixture();
+    const read = f.store.readContext;
+    let reads = 0;
+    const suppression = vi
+      .fn()
+      .mockReturnValueOnce(false)
+      .mockReturnValue(true);
+    f.store.readContext = vi.fn(async id => {
+      const ctx = await read(id);
+      if (++reads === 2)
+        Object.defineProperty(ctx!.singleA!, "emailSuppressed", {
+          get: suppression,
+        });
+      return ctx;
+    });
+    const result = await f.run();
+    expect(suppression).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({
+      emailAccepted: 0,
+      smsAccepted: 1,
+      cancelled: 1,
+      reasons: { email_suppressed: 1 },
+    });
+    expect(f.email).not.toHaveBeenCalled();
+    expect(f.store.record).toHaveBeenCalledTimes(1);
+    expect(f.store.record).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: "sms", success: true })
+    );
+  });
+
   it("refreshes state separately before SMS after email provider changes it", async () => {
     const f = fixture();
     f.email.mockImplementation(async () => {
@@ -792,7 +951,7 @@ describe("strict Drizzle store adapter", () => {
         };
         return chain;
       }),
-      execute: vi.fn(async () => [{ affectedRows: 1 }]),
+      execute: vi.fn(async (_statement: SQL) => [{ affectedRows: 1 }]),
       insert: vi.fn(() => {
         throw new Error("WRITE_FORBIDDEN");
       }),
@@ -847,13 +1006,138 @@ describe("strict Drizzle store adapter", () => {
     expect(query.sql).toContain("`matches`.`tokenAUsedAt` IS NULL");
     expect(query.sql).toContain("`matches`.`tokenBUsedAt` IS NULL");
   });
+
+  it.each([true, false])(
+    "candidate email availability excludes only exact valid SMS-only cutoff rows (SMS allowed: %s)",
+    async smsAllowed => {
+      const { db, statements } = dbMock();
+      await createMatchResponseReminderStore(db as any).listCandidates({
+        afterId: 0,
+        limit: 50,
+        now: NOW,
+        smsAllowed,
+        excludeClaimed: true,
+      });
+      const query = new MySqlDialect().sqlToQuery(statements[0]);
+      expect(
+        query.sql.match(/FROM lifecycle_marketing_settings/g)
+      ).toHaveLength(2);
+      for (const side of ["A", "B"]) {
+        expect(query.sql).toContain(
+          `reminder_preference.name = CONCAT(?, \`matches\`.\`single${side}Id\`)`
+        );
+      }
+      expect(
+        query.params.filter(value => value === "match-sms-only:single:")
+      ).toHaveLength(2);
+      expect(
+        query.params.filter(value => value === Number.MAX_SAFE_INTEGER)
+      ).toHaveLength(2);
+      expect(query.sql).toContain("reminder_preference.is_enabled = true");
+      expect(query.sql).toContain("reminder_preference.launched_at > 0");
+      expect(query.sql).toContain("reminder_preference.launched_at <= ?");
+      expect(query.sql).toContain(
+        "`matches`.`proposedAt` >= reminder_preference.launched_at"
+      );
+      expect(query.sql).not.toContain("LIKE");
+      expect(query.sql).not.toContain("match-sms-response-link");
+      const branches = query.sql
+        .split("NULLIF(TRIM(reminder_recipient.email), '') IS NOT NULL")
+        .slice(1);
+      expect(branches).toHaveLength(2);
+      for (const branch of branches) {
+        const [emailBranch, smsBranch] = branch.split(
+          "NULLIF(TRIM(reminder_recipient.phone), '') IS NOT NULL"
+        );
+        expect(emailBranch).toContain(
+          "AND NOT EXISTS (SELECT 1 FROM lifecycle_marketing_settings"
+        );
+        expect(emailBranch).toContain("':email'");
+        expect(smsBranch.split("':sms'")[0]).not.toContain(
+          "reminder_preference"
+        );
+      }
+      expect(db.execute).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ["missing", undefined, false],
+    ["off", { isEnabled: false, launchedAt: NOW - 24 * HOUR }, false],
+    ["missing cutoff", { isEnabled: true, launchedAt: null }, false],
+    ["zero cutoff", { isEnabled: true, launchedAt: 0 }, false],
+    [
+      "unsafe cutoff",
+      { isEnabled: true, launchedAt: Number.MAX_SAFE_INTEGER + 1 },
+      false,
+    ],
+    ["fractional cutoff", { isEnabled: true, launchedAt: 1.5 }, false],
+    [
+      "string cutoff",
+      { isEnabled: true, launchedAt: String(NOW - 24 * HOUR) },
+      false,
+    ],
+    [
+      "pre-cutoff proposal",
+      { isEnabled: true, launchedAt: NOW - 24 * HOUR + 1 },
+      false,
+    ],
+    [
+      "proposal at cutoff",
+      { isEnabled: true, launchedAt: NOW - 24 * HOUR },
+      true,
+    ],
+    [
+      "proposal after cutoff",
+      { isEnabled: true, launchedAt: NOW - 24 * HOUR - 1 },
+      true,
+    ],
+  ] as const)(
+    "production context uses persisted proposal time and exact per-side SMS-only preference: %s",
+    async (_label, preference, suppressed) => {
+      const { db, statements, selectRows } = dbMock();
+      const original = context();
+      selectRows.push(
+        [original.match],
+        [original.singleA],
+        [original.singleB],
+        preference ? [preference] : [],
+        [{ isEnabled: true, launchedAt: original.match.proposedAt }]
+      );
+      const ctx = await createMatchResponseReminderStore(db as any).readContext(
+        1
+      );
+      expect(ctx!.singleA!.emailSuppressed).toBe(suppressed);
+      expect(ctx!.singleB!.emailSuppressed).toBe(true);
+      const dialect = new MySqlDialect();
+      expect(dialect.sqlToQuery(statements[3]).params).toEqual([
+        "match-sms-only:single:101",
+      ]);
+      expect(dialect.sqlToQuery(statements[4]).params).toEqual([
+        "match-sms-only:single:202",
+      ]);
+      expect(dialect.sqlToQuery(statements[3]).sql).toContain(
+        "`lifecycle_marketing_settings`.`name` = ?"
+      );
+      const f = fixture(ctx!);
+      expect(await f.run()).toMatchObject({
+        emailAccepted: suppressed ? 0 : 1,
+        smsAccepted: 1,
+      });
+      expect(db.execute).not.toHaveBeenCalled();
+      expect(db.insert).not.toHaveBeenCalled();
+      expect(db.update).not.toHaveBeenCalled();
+      expect(db.delete).not.toHaveBeenCalled();
+    }
+  );
+
   it("real adapter dry-run executes SELECTs only, even when channels are eligible", async () => {
     const { db, selectRows } = dbMock();
     const ctx = context();
     selectRows.push([ctx.match]);
     // A email context + claim, A SMS context + claim, B email context, B SMS context.
     for (const sideChannel of [0, 1, 2, 3]) {
-      selectRows.push([ctx.match], [ctx.singleA], [ctx.singleB]);
+      selectRows.push([ctx.match], [ctx.singleA], [ctx.singleB], [], []);
       if (sideChannel < 2) selectRows.push([]);
     }
     const result = await dryRunMatchResponseReminders(db as any, {

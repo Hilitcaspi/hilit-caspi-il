@@ -11,6 +11,7 @@ export type MatchDeliveryLogInput = {
   channel: "email" | "sms";
   attemptType?: "initial" | "manual_resend" | "followup";
   success: boolean;
+  skipped?: boolean;
   providerMessageId?: string | null;
   failureReason?: string | null;
   attemptedAt?: number;
@@ -25,17 +26,17 @@ export async function recordMatchDelivery(db: AppDb, input: MatchDeliveryLogInpu
     side: input.side,
     channel: input.channel,
     attemptType: input.attemptType || "initial",
-    status: input.success ? "accepted" : "failed",
+    status: input.skipped ? "skipped" : input.success ? "accepted" : "failed",
     providerMessageId: input.providerMessageId?.slice(0, 255) || null,
     failureReason: input.success ? null : input.failureReason || "provider_not_accepted",
     attemptedAt,
-    acceptedAt: input.success ? attemptedAt : null,
+    acceptedAt: input.success && !input.skipped ? attemptedAt : null,
   }).onDuplicateKeyUpdate({ set: {
-    status: input.success ? "accepted" : "failed",
+    status: input.skipped ? "skipped" : input.success ? "accepted" : "failed",
     providerMessageId: input.providerMessageId?.slice(0, 255) || null,
     failureReason: input.success ? null : input.failureReason || "provider_not_accepted",
     attemptedAt,
-    acceptedAt: input.success ? attemptedAt : null,
+    acceptedAt: input.success && !input.skipped ? attemptedAt : null,
   } });
 }
 
@@ -58,8 +59,8 @@ export function matchDeliveryEventKey(input: {
 
 export async function recordProposalEmailResults(db: AppDb, input: {
   matchId: number;
-  recipientA: { singleId: number; result: { success: boolean; messageId?: string; error?: string } };
-  recipientB: { singleId: number; result: { success: boolean; messageId?: string; error?: string } };
+  recipientA: { singleId: number; result: { success: boolean; messageId?: string; error?: string; skipped?: boolean } };
+  recipientB: { singleId: number; result: { success: boolean; messageId?: string; error?: string; skipped?: boolean } };
   attemptType?: "initial" | "manual_resend" | "followup";
   attemptRef?: string | number;
 }) {
@@ -72,6 +73,7 @@ export async function recordProposalEmailResults(db: AppDb, input: {
       channel: "email",
       attemptType: input.attemptType,
       success: input.recipientA.result.success,
+      skipped: input.recipientA.result.skipped,
       providerMessageId: input.recipientA.result.messageId,
       failureReason: input.recipientA.result.error,
     }),
@@ -83,6 +85,7 @@ export async function recordProposalEmailResults(db: AppDb, input: {
       channel: "email",
       attemptType: input.attemptType,
       success: input.recipientB.result.success,
+      skipped: input.recipientB.result.skipped,
       providerMessageId: input.recipientB.result.messageId,
       failureReason: input.recipientB.result.error,
     }),

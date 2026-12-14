@@ -183,3 +183,47 @@ describe("initial SMS delivery resolves preference without caller token payloads
     expect(sender.mock.calls[0][1]).not.toContain("token=");
   });
 });
+
+
+describe("explicit future SMS-only replacement", () => {
+  const skipped = { success: false, skipped: true, error: "match_sms_only" };
+  const accepted = { success: true, messageId: "synthetic-email" };
+  const enabledRow = [{ isEnabled: true, launchedAt: NOW }];
+  it.each(["A", "B"] as const)("delivers only the opted-in %s side original link, preserving the other side", async side => {
+    const rows = side === "A" ? [enabledRow, [], [match()], enabledRow] : [[], enabledRow, [match()], enabledRow];
+    const { db } = fakeDb(rows); const sender = vi.fn().mockResolvedValue(true);
+    const result = await sendInitialMatchSmsOnce(db, { matchId: 303, score: 80, recipientA, recipientB, proposalEmailResults: side === "A" ? { A: skipped, B: accepted } : { A: accepted, B: skipped } }, sender);
+    expect(result).toEqual({ skipped: false, sentA: true, sentB: true });
+    const text = sender.mock.calls[side === "A" ? 0 : 1][1];
+    expect(text).toContain(side === "A" ? TOKEN_A : TOKEN_B);
+    expect(text).not.toContain(side === "A" ? TOKEN_B : TOKEN_A);
+    expect(text).not.toContain("response="); expect(text).not.toContain("במייל");
+  });
+  it.each(["A", "B"] as const)("allows an SMS-only non-requesting Boost %s side only after independent preference/link verification", async side => {
+    const rows = side === "A" ? [enabledRow, [], [match({ ownerApprovedAt: null, autoExplanation: "[BOOST]", notes: "[BOOST_SENT]" })], enabledRow]
+      : [[], enabledRow, [match({ ownerApprovedAt: null, autoExplanation: "[BOOST]", notes: "[BOOST_SENT]" })], enabledRow];
+    const { db } = fakeDb(rows); const sender = vi.fn().mockResolvedValue(true);
+    const result = await sendInitialMatchSmsOnce(db, { matchId: 303, score: 75, recipientA, recipientB, proposalSource: "boost", boostSenderSide: side === "A" ? "B" : "A", boostEmailResults: side === "A" ? { A: skipped, B: accepted } : { A: accepted, B: skipped } }, sender);
+    expect(result.sentA && result.sentB).toBe(true);
+    const text = sender.mock.calls[side === "A" ? 0 : 1][1];
+    expect(text).toContain(side === "A" ? TOKEN_A : TOKEN_B);
+    expect(text).toContain("לא נבחרה אישית"); expect(text).not.toContain("במייל"); expect(text).not.toContain("בספאם");
+  });
+  it.each([{}, { approvalExpiresAt: NOW }, { tokenAUsedAt: NOW }, { proposedAt: NOW - 1 }, { ownerApprovedAt: null }, { approvalTokenA: TOKEN_B }])("does not substitute an invalid link or a forged SMS-only marker %j", async overrides => {
+    const verified = Object.keys(overrides).length ? enabledRow : [];
+    const { db } = fakeDb([enabledRow, [], [match(overrides)], verified]); const sender = vi.fn().mockResolvedValue(true);
+    const result = await sendInitialMatchSmsOnce(db, { matchId: 303, score: 80, recipientA, recipientB, proposalEmailResults: { A: skipped, B: accepted } }, sender);
+    expect(result.sentA).toBe(false); expect(result.sentB).toBe(true);
+    expect(sender).toHaveBeenCalledTimes(1); expect(sender.mock.calls[0][0]).toBe(recipientB.phone);
+  });
+  it("does not send an email-directed fallback without link opt-in", async () => {
+    const { db } = fakeDb([[], []]); const sender = vi.fn().mockResolvedValue(true);
+    const result = await sendInitialMatchSmsOnce(db, { matchId: 303, score: 80, recipientA, recipientB, proposalEmailResults: { A: skipped, B: accepted } }, sender);
+    expect(result.sentA).toBe(false); expect(sender).toHaveBeenCalledTimes(1);
+  });
+  it("does not report replacement delivery when SMS is rejected", async () => {
+    const { db } = fakeDb([enabledRow, [], [match()], enabledRow]); const sender = vi.fn().mockResolvedValue(false);
+    const result = await sendInitialMatchSmsOnce(db, { matchId: 303, score: 80, recipientA, recipientB, proposalEmailResults: { A: skipped, B: accepted } }, sender);
+    expect(result.sentA).toBe(false);
+  });
+});

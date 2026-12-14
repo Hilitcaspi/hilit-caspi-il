@@ -873,7 +873,9 @@ export default function CRMMatchmaking() {
   });
 
   const sendMatchReminder = (trpc.matchmaking as any).sendMatchReminder.useMutation({
-    onSuccess: () => toast.success("תזכורת נשלחה במייל! 📧"),
+    onSuccess: (result: { skipped?: boolean }) => result.skipped
+      ? toast.info("מוגדרת קבלת התאמות בסמס בלבד. לא נשלח מייל נוסף.")
+      : toast.success("תזכורת נשלחה במייל"),
     onError: (err: any) => toast.error(err?.message || "שגיאה בשליחת תזכורת"),
   });
   const updatePhotoMutation = (trpc.matchmaking as any).updateSinglePhoto.useMutation({

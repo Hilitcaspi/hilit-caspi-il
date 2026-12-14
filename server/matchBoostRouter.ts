@@ -22,6 +22,7 @@ import { buildMatchProposalEmail } from "./emailTemplates";
 import { normalizeEmail, normalizedEmailEquals } from "./emailNormalization";
 import { getMissingProfileFields } from "./matchmakingMetrics";
 import { sendInitialMatchSmsOnce } from "./matchSms";
+import { sendMatchProposalEmail } from "./matchProposalEmail";
 import { recordProposalEmailResults } from "./matchDeliveryLog";
 import { isBoostExcludedProfile, loadBoostExclusionAnchors, type BoostExclusionAnchors } from "./boostExclusions";
 import { BOOST_CANDIDATE_NOTE_MARKER, REGULAR_REVIEW_NOTE_MARKER, isBoostCandidate, isBoostScore, isRegularReviewScore, regularReviewNotes } from "../shared/boostScorePolicy";
@@ -968,8 +969,8 @@ async function dispatchAlgorithmicBoostProposal(db: any, requestId: number) {
     boostRole: senderIsA ? "recipient" : "sender",
   });
   const [emailAResult, emailBResult] = await Promise.all([
-    sendEmail({ to: { email: partyA.email, name: partyA.firstName }, subject: emailA.subject, htmlContent: emailA.htmlBody, textContent: emailA.textBody }),
-    sendEmail({ to: { email: partyB.email, name: partyB.firstName }, subject: emailB.subject, htmlContent: emailB.htmlBody, textContent: emailB.textBody }),
+    sendMatchProposalEmail(db, partyA.id, now, { to: { email: partyA.email, name: partyA.firstName }, subject: emailA.subject, htmlContent: emailA.htmlBody, textContent: emailA.textBody }),
+    sendMatchProposalEmail(db, partyB.id, now, { to: { email: partyB.email, name: partyB.firstName }, subject: emailB.subject, htmlContent: emailB.htmlBody, textContent: emailB.textBody }),
   ]);
   await recordProposalEmailResults(db, {
     matchId: match.id,

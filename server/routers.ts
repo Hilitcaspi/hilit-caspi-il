@@ -65,6 +65,7 @@ import {
 import { applySmsMarketingUnsubscribe, verifySignedSmsUnsubscribeToken } from "./smsMarketingUnsubscribe";
 import { sendSMS } from "./vibrate";
 import { sendInitialMatchSmsOnce } from "./matchSms";
+import { sendMatchProposalEmail } from "./matchProposalEmail";
 import { matchDeliveryEventKey, recordMatchDelivery, recordProposalEmailResults } from "./matchDeliveryLog";
 import { calculateMatchmakingMetrics } from "./matchmakingMetrics";
 import { calculateOutcomeSegments } from "./matchmakingSegments";
@@ -3488,8 +3489,8 @@ export const appRouter = router({
         });
 
         const [emailResultA, emailResultB] = await Promise.all([
-          sendEmail({ to: { email: singleA.email!, name: singleA.firstName }, subject: emailA.subject, htmlContent: emailA.htmlBody, textContent: emailA.textBody }),
-          sendEmail({ to: { email: singleB.email!, name: singleB.firstName }, subject: emailB.subject, htmlContent: emailB.htmlBody, textContent: emailB.textBody }),
+          sendMatchProposalEmail(db, singleA.id, now, { to: { email: singleA.email!, name: singleA.firstName }, subject: emailA.subject, htmlContent: emailA.htmlBody, textContent: emailA.textBody }),
+          sendMatchProposalEmail(db, singleB.id, now, { to: { email: singleB.email!, name: singleB.firstName }, subject: emailB.subject, htmlContent: emailB.htmlBody, textContent: emailB.textBody }),
         ]);
         await recordProposalEmailResults(db, {
           matchId,
@@ -3501,6 +3502,7 @@ export const appRouter = router({
           score,
           recipientA: { singleId: singleA.id, phone: singleA.phone, firstName: singleA.firstName, matchFirstName: singleB.firstName, isActive: singleA.isActive, isSeed: singleA.isSeed },
           recipientB: { singleId: singleB.id, phone: singleB.phone, firstName: singleB.firstName, matchFirstName: singleA.firstName, isActive: singleB.isActive, isSeed: singleB.isSeed },
+          proposalEmailResults: { A: emailResultA, B: emailResultB },
         });
 
         await recordSelfServiceEventSafely(db, {
@@ -4797,24 +4799,25 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         });
 
         const [emailResultA, emailResultB] = await Promise.all([
-          sendEmail({ to: { email: singleA.email!, name: singleA.firstName }, subject: emailA.subject, htmlContent: emailA.htmlBody, textContent: emailA.textBody }),
-          sendEmail({ to: { email: singleB.email!, name: singleB.firstName }, subject: emailB.subject, htmlContent: emailB.htmlBody, textContent: emailB.textBody }),
+          sendMatchProposalEmail(db, singleA.id, now, { to: { email: singleA.email!, name: singleA.firstName }, subject: emailA.subject, htmlContent: emailA.htmlBody, textContent: emailA.textBody }),
+          sendMatchProposalEmail(db, singleB.id, now, { to: { email: singleB.email!, name: singleB.firstName }, subject: emailB.subject, htmlContent: emailB.htmlBody, textContent: emailB.textBody }),
         ]);
         await recordProposalEmailResults(db, {
           matchId: input.matchId,
           recipientA: { singleId: singleA.id, result: emailResultA },
           recipientB: { singleId: singleB.id, result: emailResultB },
         });
-        await sendInitialMatchSmsOnce(db, {
+        const smsResult = await sendInitialMatchSmsOnce(db, {
           matchId: input.matchId,
           score,
           recipientA: { singleId: singleA.id, phone: singleA.phone, firstName: singleA.firstName, matchFirstName: singleB.firstName, isActive: singleA.isActive, isSeed: singleA.isSeed },
           recipientB: { singleId: singleB.id, phone: singleB.phone, firstName: singleB.firstName, matchFirstName: singleA.firstName, isActive: singleB.isActive, isSeed: singleB.isSeed },
+          proposalEmailResults: { A: emailResultA, B: emailResultB },
         });
 
         await syncBoostRequestAfterMatchDecision(db, { matchId: input.matchId, decision: "approved" });
 
-        return { success: true, sentTo: [singleA.email, singleB.email] };
+        return { success: true, sentTo: [emailResultA.success ? singleA.email : null, emailResultB.success ? singleB.email : null].filter(Boolean), smsSent: { A: smsResult.sentA, B: smsResult.sentB } };
       }),
 
     /**
@@ -4908,8 +4911,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           trackingPixelUrl: `${baseUrl}/api/match-open?token=${tokenB}&side=b`,
         });
         const [emailResultA, emailResultB] = await Promise.all([
-          sendEmail({ to: { email: singleA.email!, name: singleA.firstName }, subject: emailA.subject, htmlContent: emailA.htmlBody, textContent: emailA.textBody }),
-          sendEmail({ to: { email: singleB.email!, name: singleB.firstName }, subject: emailB.subject, htmlContent: emailB.htmlBody, textContent: emailB.textBody }),
+          sendMatchProposalEmail(db, singleA.id, now, { to: { email: singleA.email!, name: singleA.firstName }, subject: emailA.subject, htmlContent: emailA.htmlBody, textContent: emailA.textBody }),
+          sendMatchProposalEmail(db, singleB.id, now, { to: { email: singleB.email!, name: singleB.firstName }, subject: emailB.subject, htmlContent: emailB.htmlBody, textContent: emailB.textBody }),
         ]);
         await recordProposalEmailResults(db, {
           matchId: match.id,
@@ -4917,13 +4920,14 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           recipientB: { singleId: singleB.id, result: emailResultB },
         });
         await notifyOwner({ title: "✅ התאמה נשלחה!", content: `ההצעה ל-${singleA.firstName} ו-${singleB.firstName} נשלחה בהצלחה.` });
-        await sendInitialMatchSmsOnce(db, {
+        const smsResult = await sendInitialMatchSmsOnce(db, {
           matchId: match.id,
           score,
           recipientA: { singleId: singleA.id, phone: singleA.phone, firstName: singleA.firstName, matchFirstName: singleB.firstName, isActive: singleA.isActive, isSeed: singleA.isSeed },
           recipientB: { singleId: singleB.id, phone: singleB.phone, firstName: singleB.firstName, matchFirstName: singleA.firstName, isActive: singleB.isActive, isSeed: singleB.isSeed },
+          proposalEmailResults: { A: emailResultA, B: emailResultB },
         });
-        return { success: true, action: "approved", sentTo: [singleA.email, singleB.email] };
+        return { success: true, action: "approved", sentTo: [emailResultA.success ? singleA.email : null, emailResultB.success ? singleB.email : null].filter(Boolean), smsSent: { A: smsResult.sentA, B: smsResult.sentB } };
       }),
 
     /**
@@ -6115,7 +6119,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           trackingPixelUrl: `${baseUrl}/api/match-open?token=${token}&side=${isA ? "a" : "b"}`,
         });
         const attemptedAt = Date.now();
-        const result = await sendEmail({ to: { email: single.email, name: single.firstName }, subject: `תזכורת: ${template.subject}`, htmlContent: template.htmlBody, textContent: template.textBody });
+        const result = await sendMatchProposalEmail(db, single.id, match.proposedAt, { to: { email: single.email, name: single.firstName }, subject: `תזכורת: ${template.subject}`, htmlContent: template.htmlBody, textContent: template.textBody });
+        if (result.skipped) return { success: true, skipped: true as const, channel: "sms" as const };
         await recordMatchDelivery(db, {
           eventKey: matchDeliveryEventKey({ matchId: match.id, singleId: single.id, channel: "email", attemptType: "followup", attemptRef: attemptedAt }),
           matchId: match.id,
