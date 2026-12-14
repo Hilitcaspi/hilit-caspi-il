@@ -3,6 +3,7 @@ import WaitingTreatmentTabs, { waitingTreatmentTitle, type WaitingTreatmentView 
 import ProfileMatchingDifficultyControl from "@/components/ProfileMatchingDifficultyControl";
 import PersonalMatchmakingPurchases from "@/components/PersonalMatchmakingPurchases";
 import PersonalMatchmakingBadge from "@/components/PersonalMatchmakingBadge";
+import InactiveProfilesSearch from "@/components/InactiveProfilesSearch";
 import type { WaitingQueueSortOrder } from "@shared/unmatchedQueuePresentation";
 /**
  * CRM Matchmaking   admin page for managing the singles database and matches
@@ -3738,14 +3739,8 @@ export default function CRMMatchmaking() {
               <p className="text-sm text-[#191265] font-semibold">🚫 חברי מאגר לא פעילים — אפשר להפעיל אותם חזרה</p>
               <p className="text-xs text-[#727272] mt-1">{(allInactiveSingles as any[]).length} חברי מאגר לא פעילים</p>
             </div>
-            {(allInactiveSingles as any[]).length === 0 ? (
-              <div className="bg-white rounded-xl p-8 text-center text-[#727272]">
-                <div className="text-4xl mb-2">🎉</div>
-                <p>אין חברי מאגר לא פעילים</p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {(allInactiveSingles as any[]).map((s: any) => (
+            <InactiveProfilesSearch profiles={allInactiveSingles as any[]}>
+                {(s: any) => (
                   <div key={s.id} data-crm-profile-row={s.id} className={`rounded-xl p-4 shadow-sm border-r-4 border-red-300 ${profileStaffSurface(s)}`}>
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex-1">
@@ -3797,9 +3792,8 @@ export default function CRMMatchmaking() {
                       </div>
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
+                )}
+            </InactiveProfilesSearch>
           </div>
         )}
         {activeTab === "dashboard" && (
