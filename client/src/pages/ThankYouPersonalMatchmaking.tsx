@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, CircleAlert, Clock3, ShieldCheck } from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import { trackPersonalMatchmakingPurchase } from "@/lib/personalMatchmakingMeasurement";
 import {
   PERSONAL_MATCHMAKING_PRODUCT as PRODUCT,
   readPersonalMatchmakingCheckoutProof,
@@ -46,10 +47,17 @@ export default function ThankYouPersonalMatchmaking() {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let requestTimer: ReturnType<typeof setTimeout> | undefined;
+    let measurementTimer: ReturnType<typeof setTimeout> | undefined;
     let cancelRequest: (() => void) | undefined;
     let attempts = 0;
     const maxAttempts = checkCycle === 0 ? 30 : 5;
     checking.current = true;
+
+    const measureReceipt = (result: unknown, attempt = 0) => {
+      if (stopped || attempt >= 10) return;
+      if (trackPersonalMatchmakingPurchase(result)) return;
+      measurementTimer = setTimeout(() => measureReceipt(result, attempt + 1), 1_000);
+    };
 
     const checkReceipt = async () => {
       if (stopped) return;
@@ -71,6 +79,7 @@ export default function ThankYouPersonalMatchmaking() {
         status = personalMatchmakingReceiptStatus(result);
         setReceiptBenefits(personalMatchmakingReceiptBenefits(result));
         setReceiptLinks(personalMatchmakingReceiptLinks(result, window.location.origin));
+        if (status === "confirmed") measureReceipt(result);
       } catch {
         if (stopped) return;
         // Stop on network/timeout errors instead of stacking requests.
@@ -92,6 +101,7 @@ export default function ThankYouPersonalMatchmaking() {
       checking.current = false;
       if (timer !== undefined) clearTimeout(timer);
       if (requestTimer !== undefined) clearTimeout(requestTimer);
+      if (measurementTimer !== undefined) clearTimeout(measurementTimer);
       cancelRequest?.();
     };
   }, [proof, checkCycle, utils.client]);

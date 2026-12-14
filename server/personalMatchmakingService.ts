@@ -178,7 +178,16 @@ export async function personalMatchmakingReceiptStatus(input: CheckoutStatusInpu
     const view = personalPurchaseView(purchase);
     const progress = (await loadPersonalProposalProgress([purchase], { includeExternalDetails: false })).get(purchase.id);
     if (progress && progress.deliveredPersonalCount >= view.proposalTarget && view.status !== "requires_review") view.status = "completed";
+    // Only a strictly verified receipt may hand off its opaque measurement ID.
+    // Derive it from immutable purchase identity, never a later mutable lead.
+    const { resolvePurchaseEventId } = await import("./_core/metaCapi");
+    const purchaseEventId = /^\d{3,30}$/.test(purchase.transactionId) &&
+      payment.currency === "ILS" && Number.isSafeInteger(payment.amountAgorot) && payment.amountAgorot > 150 &&
+      Number.isSafeInteger(payment.confirmedAt) && payment.confirmedAt <= Date.now() &&
+      Date.now() - payment.confirmedAt < 24 * 60 * 60 * 1000
+      ? resolvePurchaseEventId({ product: "personal_matchmaking", transactionId: purchase.transactionId }) : undefined;
     return { ...payment, proposalTarget: view.proposalTarget, priorityMeeting: view.priorityMeeting, serviceStatus: view.status,
+      purchaseEventId,
       meetingAt: view.meetingAt, serviceEndsAt: view.serviceEndsAt, proposalTrackingStatus: view.proposalTrackingStatus,
       registrationUrl: await personalRegistrationUrl(purchase) };
   } catch { return { status: "unavailable" as const }; }

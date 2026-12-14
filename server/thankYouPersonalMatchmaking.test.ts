@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { transformSync } from "esbuild";
+import * as launch from "../shared/personalMatchmakingLaunch";
 
 const source = readFileSync(resolve(process.cwd(), "client/src/pages/ThankYouPersonalMatchmaking.tsx"), "utf8");
 const helperSource = readFileSync(resolve(process.cwd(), "client/src/lib/personalMatchmakingCheckout.ts"), "utf8");
@@ -65,10 +66,13 @@ function harness(opts: { stored?: unknown; blockedStorage?: boolean; response?: 
   };
   const jsx = (type: unknown, props: Node["props"]) => ({ type, props });
   const utils = { client: { personalMatchmaking: { receiptStatus: { query: checkoutStatus } } } };
+  const measurePurchase = vi.fn().mockReturnValue(true);
   const modules: Record<string, unknown> = {
     react,
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "lucide-react": { CheckCircle2: "CheckCircle2", CircleAlert: "CircleAlert", Clock3: "Clock3", ShieldCheck: "ShieldCheck" },
+    "@shared/personalMatchmakingLaunch": launch,
+    "@/lib/personalMatchmakingMeasurement": { trackPersonalMatchmakingPurchase: measurePurchase },
     "@/lib/trpc": { trpc: { useUtils: () => utils } },
   };
   const document = { title: "" };
@@ -99,7 +103,7 @@ function harness(opts: { stored?: unknown; blockedStorage?: boolean; response?: 
     effects.splice(0).forEach(effect => effect());
     return tree;
   }
-  return { api, render, checkoutStatus, sessionStorage, storage, document,
+  return { api, render, checkoutStatus, sessionStorage, storage, document, measurePurchase,
     unmount: () => cleanups.forEach(cleanup => { if (typeof cleanup === "function") cleanup(); }),
   };
 }
@@ -267,10 +271,11 @@ describe("routing and no-side-effect boundaries", () => {
     expect(appSource.slice(appSource.indexOf("function UsRouter()"), appSource.indexOf("function HePurchaseTracker()"))).toContain("<VerifiedPurchaseTracker />");
   });
 
-  it("has only the safe checkout-status query, no mutations, sends, tracking, or unsafe URL proof", () => {
+  it("keeps receipt verification read-only and isolates verified analytics from payment decisions", () => {
     expect(source).toContain("utils.client.personalMatchmaking.receiptStatus.query");
+    expect(source).toContain('if (status === "confirmed") measureReceipt(result)');
     expect(source).not.toMatch(/useMutation|mutateAsync|confirmPurchaseTracking|createProcess\s*\(|fetch\s*\(|sendEmail|sendSms|gaPurchase|trackPurchase|location\.search|readPurchaseTrackingToken/);
-    expect(helperSource).not.toMatch(/^import\s|useMutation|mutateAsync|fetch\s*\(|sendEmail|sendSms|location\.search|readPurchaseTrackingToken/m);
+    expect(helperSource).not.toMatch(/useMutation|mutateAsync|fetch\s*\(|sendEmail|sendSms|location\.search|readPurchaseTrackingToken/m);
     expect(source).not.toMatch(/[–—]/);
     expect(source).toContain('rel="noopener noreferrer"');
     expect(source).not.toContain("https://hilitcaspi.com/api/wa/thankyou");

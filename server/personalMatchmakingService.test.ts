@@ -102,10 +102,27 @@ describe("strict read-only service receipt", () => {
   it("returns target and private registration URL only after exact proof, read-only", async () => {
     const data = fixture(); data.purchase = { ...data.order, id: 1, transactionId: input.transactionId, status: "pending_profile", singleId: null, paidAt: now, meetingAt: null, serviceEndsAt: null }; const h = harness(data);
     mocks.paymentProof.mockResolvedValue({ status: "confirmed", product: "personal_matchmaking", amountAgorot: input.amountAgorot, currency: "ILS", confirmedAt: now });
-    expect(await personalMatchmakingReceiptStatus(proof)).toMatchObject({ status: "confirmed", proposalTarget: 6, priorityMeeting: true, registrationUrl: "https://hilitcaspi.com/join?free_token=synthetic" });
+    const result = await personalMatchmakingReceiptStatus(proof);
+    expect(result).toMatchObject({ status: "confirmed", proposalTarget: 6, priorityMeeting: true, registrationUrl: "https://hilitcaspi.com/join?free_token=synthetic", purchaseEventId: expect.stringMatching(/^grow-[a-f0-9]{64}$/) });
+    expect(result).not.toHaveProperty("transactionId");
+    const { resolvePurchaseEventId } = await import("./_core/metaCapi");
+    expect((result as any).purchaseEventId).toBe(resolvePurchaseEventId({ product: "personal_matchmaking", transactionId: input.transactionId }));
     expect(h.db.insert).not.toHaveBeenCalled(); expect(h.db.update).not.toHaveBeenCalled(); expect(mocks.registration).not.toHaveBeenCalled();
     expect(mocks.email).not.toHaveBeenCalled();
     expect(mocks.progress).toHaveBeenCalledWith([data.purchase], { includeExternalDetails: false });
+  });
+  it.each([now - 86400000, now + 1, undefined])("does not authorize browser measurement at an invalid/stale payment time %s", async confirmedAt => {
+    const data = fixture(); data.purchase = { ...data.order, id: 1, transactionId: input.transactionId, status: "pending_profile", singleId: null, paidAt: now }; const h = harness(data);
+    mocks.paymentProof.mockResolvedValue({ status: "confirmed", product: "personal_matchmaking", amountAgorot: input.amountAgorot, currency: "ILS", confirmedAt });
+    const result = await personalMatchmakingReceiptStatus(proof);
+    expect(result).toMatchObject({ status: "confirmed" });
+    expect((result as any).purchaseEventId).toBeUndefined();
+    expect(h.db.update).not.toHaveBeenCalled(); expect(h.db.insert).not.toHaveBeenCalled();
+  });
+  it("does not generate a measurement ID from an invalid transaction identity", async () => {
+    const data = fixture(); data.purchase = { ...data.order, id: 1, transactionId: "unsafe-reference", status: "pending_profile", singleId: null, paidAt: now }; data.ledger.transactionId = "unsafe-reference"; harness(data);
+    mocks.paymentProof.mockResolvedValue({ status: "confirmed", product: "personal_matchmaking", amountAgorot: input.amountAgorot, currency: "ILS", confirmedAt: now });
+    expect((await personalMatchmakingReceiptStatus(proof) as any).purchaseEventId).toBeUndefined();
   });
   it("never returns external names, phone, notes or full progress from a public receipt", async () => {
     const data = fixture(); data.purchase = { ...data.order, id: 1, transactionId: input.transactionId, status: "active", singleId: null, paidAt: now, meetingAt: now, serviceEndsAt: null }; harness(data);

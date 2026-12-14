@@ -1,5 +1,7 @@
 /** Existing production pixel verified against Israeli campaigns. */
 export const ISRAEL_META_PIXEL_ID = "1404692968091892";
+/** Shared by verified browser/CAPI purchases and the product-specific conversion. */
+export const PERSONAL_MATCHMAKING_META_CONTENT_NAME = "קליק אישי — מסלול שידוכים אישי";
 /** Local retry limit; not a claim about Meta's attribution window. */
 export const META_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const META_MAX_ATTEMPTS = 30;

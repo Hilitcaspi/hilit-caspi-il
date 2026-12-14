@@ -33,17 +33,20 @@ export function trackLead(params?: { content_name?: string; value?: number; curr
   }
 }
 
-export function trackPurchase(params: { value: number; currency?: string; content_name?: string; eventID?: string }) {
-  if (!params.eventID || !Number.isFinite(params.value) || params.value <= 0) return;
-  if (typeof window !== "undefined" && window.fbq) {
+export function trackPurchase(params: { value: number; currency?: string; content_name?: string; content_ids?: string[]; content_type?: "product"; eventID?: string }): boolean {
+  if (!params.eventID || !Number.isFinite(params.value) || params.value <= 0) return false;
+  if (typeof window !== "undefined" && typeof window.fbq === "function") {
     const eventData = {
       value: params.value,
       currency: params.currency || "ILS",
       content_name: params.content_name,
+      ...(params.content_ids ? { content_ids: params.content_ids, content_type: params.content_type || "product" } : {}),
       ...hiddenUtmFields(),
     };
     window.fbq("trackSingle", ISRAEL_META_PIXEL_ID, "Purchase", eventData, { eventID: params.eventID });
+    return true;
   }
+  return false;
 }
 
 export function trackViewContent(params?: { content_name?: string; content_category?: string }) {

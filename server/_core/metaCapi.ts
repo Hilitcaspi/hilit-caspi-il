@@ -1,12 +1,13 @@
 /** Confirmed Israeli purchases only. Payloads are encrypted in the delivery outbox. */
 import crypto from "node:crypto";
-import { ISRAEL_META_PIXEL_ID, isIsraeliProductionMeasurementRuntime } from "../../shared/metaPurchasePolicy";
+import { ISRAEL_META_PIXEL_ID, isIsraeliProductionMeasurementRuntime, PERSONAL_MATCHMAKING_META_CONTENT_NAME } from "../../shared/metaPurchasePolicy";
 
 const CAPI_URL = "https://graph.facebook.com/v21.0";
 export const CAPI_PRODUCTS: Record<string, { name: string; currency: string }> = {
   database: { name: "מאגר רווקים", currency: "ILS" },
   guide: { name: "מדריך לבחור נכון", currency: "ILS" },
   course: { name: "קורס המסע", currency: "ILS" },
+  personal_matchmaking: { name: PERSONAL_MATCHMAKING_META_CONTENT_NAME, currency: "ILS" },
   coaching: { name: "ליווי אישי 8 פגישות", currency: "ILS" },
   coaching_mas: { name: "ליווי המסע 12 פגישות", currency: "ILS" },
   session: { name: "פגישה בודדת", currency: "ILS" },
@@ -44,6 +45,9 @@ export function normalizeMetaPhone(phone: string): string | undefined {
 export function resolvePurchaseEventId(params: {
   eventId?: string; transactionId?: string; product: string;
 }, now = Date.now()): string {
+  if (params.product === "personal_matchmaking" && params.transactionId) {
+    return `grow-${sha256(`israeli-purchase:${params.product}:${params.transactionId}`)}`;
+  }
   return params.eventId || (params.transactionId
     ? `grow-${sha256(`israeli-purchase:${params.product}:${params.transactionId}`)}` : `grow-${params.product}-${now}`);
 }
@@ -51,6 +55,7 @@ export function buildCapiPurchasePayload(params: CapiPurchaseParams): MetaPurcha
   const product = CAPI_PRODUCTS[params.product];
   if (!product || !Number.isFinite(params.sum) || (params.sum ?? 0) <= 0
       || (!params.eventId && !params.transactionId)) return null;
+  if (params.product === "personal_matchmaking" && !/^\d{3,30}$/.test(params.transactionId ?? "")) return null;
   const eventId = resolvePurchaseEventId(params);
   const paidAt = params.paidAt;
   if (!Number.isFinite(paidAt) || paidAt <= 0) return null;

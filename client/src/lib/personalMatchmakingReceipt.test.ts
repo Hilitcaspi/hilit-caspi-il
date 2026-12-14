@@ -17,6 +17,7 @@ function harness(response: unknown, hasProof = true) {
   if (hasProof) storage.set("personal_matchmaking_checkout_proof", JSON.stringify(PROOF));
   const receiptStatus = vi.fn().mockResolvedValue(response);
   const legacyPaymentStatus = vi.fn(() => { throw new Error("Wrong receipt endpoint"); });
+  const measurePurchase = vi.fn().mockReturnValue(true);
   const react = {
     useState(initial: any) { const i = si++; if (!(i in states)) states[i] = typeof initial === "function" ? initial() : initial;
       return [states[i], (value: any) => { states[i] = typeof value === "function" ? value(states[i]) : value; }]; },
@@ -29,6 +30,7 @@ function harness(response: unknown, hasProof = true) {
   const modules: Record<string, any> = { react, "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "lucide-react": { CheckCircle2: "CheckCircle2", CircleAlert: "CircleAlert", Clock3: "Clock3", ShieldCheck: "ShieldCheck" },
     "@shared/personalMatchmakingLaunch": launch,
+    "@/lib/personalMatchmakingMeasurement": { trackPersonalMatchmakingPurchase: measurePurchase },
     "@/lib/trpc": { trpc: { useUtils: () => utils } } };
   const context = createContext({ window: { location: { origin: "https://synthetic.example.test", search: "?paid=1&audience=isPlus" }, sessionStorage: {
     getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key),
@@ -42,7 +44,7 @@ function harness(response: unknown, hasProof = true) {
   const Component = (context as any).module.exports.default;
   function render() { si = ei = ri = 0; const tree = Component(); effects.splice(0).forEach(fn => fn()); return tree; }
   const text = (node: any): string => node === undefined || node === null || typeof node === "boolean" ? "" : Array.isArray(node) ? node.map(text).join(" ") : typeof node === "object" ? text(node.props?.children) : String(node);
-  return { render, text, receiptStatus, legacyPaymentStatus, unmount: () => cleanups.forEach(fn => { if (typeof fn === "function") fn(); }) };
+  return { render, text, receiptStatus, legacyPaymentStatus, measurePurchase, unmount: () => cleanups.forEach(fn => { if (typeof fn === "function") fn(); }) };
 }
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(NOW); });
@@ -56,6 +58,7 @@ describe("actual thank-you page with exact original payment proof", () => {
     const text = h.text(h.render());
     expect(h.receiptStatus).toHaveBeenCalledWith({ trackingToken: PROOF.trackingToken, processToken: PROOF.processToken, expectedProduct: "personal_matchmaking" });
     expect(h.legacyPaymentStatus).not.toHaveBeenCalled();
+    expect(h.measurePurchase).toHaveBeenCalledWith(CONFIRMED);
     expect(text).toContain("התשלום אומת בהצלחה");
     expect(text).toContain("6 הצעות");
     expect(text).toContain("קדימות בקבלת תאריך לפגישה עם הילית, בהתאם לזמינות. מספר שעות הפגישה מוגבל.");
@@ -77,6 +80,7 @@ describe("actual thank-you page with exact original payment proof", () => {
   it("does not infer benefits from SDK success, URL claims or absent stored proof", async () => {
     const h = harness({ status: 1, data: { confirmation_number: "123" }, proposalTarget: 6, priorityMeeting: true });
     h.render(); await vi.advanceTimersByTimeAsync(0);
+    expect(h.measurePurchase).not.toHaveBeenCalled();
     expect(h.text(h.render())).not.toContain("6 הצעות");
     expect(h.text(h.render())).not.toContain("קדימות בקבלת תאריך");
     const noProof = harness(CONFIRMED, false);
@@ -96,8 +100,24 @@ describe("actual thank-you page with exact original payment proof", () => {
     const h = harness({ status: "pending" }); h.render();
     await vi.advanceTimersByTimeAsync(62000);
     expect(h.receiptStatus).toHaveBeenCalledTimes(30);
+    expect(h.measurePurchase).not.toHaveBeenCalled();
     expect(h.text(h.render())).toContain("בדיקת סטטוס שוב ללא חיוב");
     expect(h.text(h.render())).not.toContain("מה קורה עכשיו");
     h.unmount();
+  });
+  it("retries an unavailable pixel without querying or changing the confirmed receipt", async () => {
+    const h = harness(CONFIRMED); h.measurePurchase.mockReturnValue(false);
+    h.render(); await vi.advanceTimersByTimeAsync(12000);
+    expect(h.receiptStatus).toHaveBeenCalledOnce();
+    expect(h.measurePurchase).toHaveBeenCalledTimes(10);
+    expect(h.text(h.render())).toContain("התשלום אומת בהצלחה");
+    h.unmount();
+  });
+  it("cancels pending measurement retries when the receipt page unmounts", async () => {
+    const h = harness(CONFIRMED); h.measurePurchase.mockReturnValue(false);
+    h.render(); await vi.advanceTimersByTimeAsync(0); h.unmount();
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(h.measurePurchase).toHaveBeenCalledOnce();
+    expect(h.legacyPaymentStatus).not.toHaveBeenCalled();
   });
 });
