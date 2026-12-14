@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRoute } from "wouter";
 import {
   Copy,
+  Download,
   Eye,
   Link2,
   Plus,
@@ -16,6 +17,7 @@ import {
   CLICK_MAP_AREAS,
   CLICK_MAP_KINDS,
   CLICK_MAP_QUESTIONS,
+  CLICK_MAP_EXERCISES,
   CLICK_MAP_RESPONSE_LABELS,
   CLICK_MAP_SOURCES,
   clickMapDocumentSchema,
@@ -24,6 +26,7 @@ import {
   type ClickMapDocument,
   type ClickMapPoint,
   type ClickMapPreparation,
+  type ClickMapProfileContext,
   type ClickMapResponse,
 } from "@shared/clickMap";
 import ClickMapView, {
@@ -34,6 +37,13 @@ import ClickMapView, {
   clickMapPrimaryButton,
   clickMapSecondaryButton,
 } from "@/components/ClickMapView";
+
+import ClickMapProfile from "@/components/ClickMapProfileContext";
+import {
+  buildClickMapMessages,
+  clickMapWhatsAppUrl,
+} from "@shared/clickMapSharing";
+import { downloadClickMapWorksheet } from "@shared/clickMapWorksheet";
 
 type PointSection = "priorities" | "flexibility" | "watchFor";
 type CompassItem = ClickMapDocument["compass"][number];
@@ -309,7 +319,13 @@ function AuthorizedEditor({ singleId }: { singleId: number }) {
 
 type DateValue = string | number | Date | null;
 type TeamData = {
-  profile: { id: number; firstName: string; gender: "male" | "female" };
+  profile: {
+    id: number;
+    firstName: string;
+    gender: "male" | "female";
+    phone?: string | null;
+  };
+  profileContext?: ClickMapProfileContext;
   draft: ClickMapDocument;
   revision: number;
   published: ClickMapDocument | null;
@@ -319,7 +335,7 @@ type TeamData = {
   response:
     | (ClickMapResponse & { revision: number; updatedAt: DateValue })
     | null;
-  link: { active: boolean; expiresAt: DateValue };
+  link: { active: boolean; expiresAt: DateValue; url?: string | null };
 };
 function DraftWorkspace({
   singleId,
@@ -346,11 +362,17 @@ function DraftWorkspace({
   const [confirmAction, setConfirmAction] = useState<
     "publish" | "prep" | "revoke" | null
   >(null);
-  const [link, setLink] = useState<{
-    url: string;
-    expiresAt: string | number | Date | null;
-  } | null>(null);
+  const [link, setLink] = useState<
+    | {
+        url: string | null;
+        expiresAt: string | number | Date | null;
+      }
+    | null
+    | undefined
+  >(undefined);
   const [copyMessage, setCopyMessage] = useState("");
+  const [copyFallback, setCopyFallback] = useState("");
+  const [downloading, setDownloading] = useState(false);
   const save = trpc.clickMap.save.useMutation();
   const publish = trpc.clickMap.publish.useMutation();
   const createLink = trpc.clickMap.createLink.useMutation();
@@ -430,7 +452,6 @@ function DraftWorkspace({
     setError("");
     setMessage("");
     setCopyMessage("");
-    setLink(null);
     const action = confirmAction;
     setConfirmAction(null);
     try {
@@ -440,12 +461,13 @@ function DraftWorkspace({
           singleId,
           expectedRevision: revision,
         });
-        setLink({
-          url: clickMapShareUrl(result.token),
-          expiresAt: result.expiresAt,
-        });
+        if (result.token)
+          setLink({
+            url: clickMapShareUrl(result.token),
+            expiresAt: result.expiresAt,
+          });
         setMessage(
-          `גרסה ${result.revision} פורסמה ונוצר קישור חדש. הקישור הקודם בוטל. לא נשלחה הודעה.`
+          `גרסה ${result.revision} פורסמה באותו עמוד אישי. ${result.token ? "נוצר קישור כי לא היה קישור פעיל." : "הקישור הפעיל נשמר ולא הוחלף."} לא נשלחה הודעה.`
         );
       } else if (action === "prep") {
         const result = await createLink.mutateAsync({ singleId });
@@ -454,7 +476,7 @@ function DraftWorkspace({
           expiresAt: result.expiresAt,
         });
         setMessage(
-          "נוצר קישור אישי חדש והקישור הקודם בוטל. המפה לא פורסמה ולא נשלחה הודעה."
+          "נוצר קישור אישי חדש והקישור הקודם בוטל. כל התשובות נשמרו. המפה לא פורסמה ולא נשלחה הודעה."
         );
       } else {
         await revoke.mutateAsync({ singleId });
@@ -468,6 +490,57 @@ function DraftWorkspace({
         "הפעולה לא הושלמה. אין אישור שנוצר או בוטל קישור. יש לרענן את המצב לפני ניסיון נוסף."
       );
     }
+  };
+
+  const activeLink = link !== undefined ? link !== null : data.link.active;
+  const shareUrl = activeLink ? (link?.url ?? data.link.url ?? "") : "";
+  let messages: ReturnType<typeof buildClickMapMessages> | null = null;
+  if (shareUrl) {
+    try {
+      messages = buildClickMapMessages({
+        firstName: data.profile.firstName,
+        url: shareUrl,
+        document: data.published,
+        preparation: data.preparation?.answers ?? null,
+        profileContext: data.profileContext,
+      });
+    } catch {
+      /* A legacy or invalid URL must never be offered as a share message. */
+    }
+  }
+  const copyText = async (text: string, success: string) => {
+    setCopyMessage("");
+    setCopyFallback("");
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("unavailable");
+      await navigator.clipboard.writeText(text);
+      setCopyMessage(success);
+    } catch {
+      setCopyFallback(text);
+      setCopyMessage(
+        "ההעתקה האוטומטית אינה זמינה. אפשר לבחור ולהעתיק ידנית את הטקסט בשדה שמופיע כאן. לא נשלחה הודעה."
+      );
+    }
+  };
+  const incorporationPoints =
+    (data.preparation?.answers.additions?.trim() ?? "")
+      .match(/[\s\S]{1,850}/g)
+      ?.map((part, index) => ({
+        title: `תוספת בכתב של ${data.profile.firstName.slice(0, 80)} · ${index + 1}`,
+        detail: `המילים שלך · תוספת שנכתבה בעמוד האישי:\n${part}`,
+        source: "said" as const,
+      })) ?? [];
+  const incorporate = (section: "watchFor" | "priorities") => {
+    if (
+      busy ||
+      !incorporationPoints.length ||
+      document[section].length + incorporationPoints.length > 8
+    )
+      return;
+    change(section, [...document[section], ...incorporationPoints]);
+    setMessage(
+      "התוספת הכתובה נכנסה לטיוטה עם מקור ברור. יש לשמור ולפרסם בנפרד; הפרופיל והמפה המפורסמת לא השתנו."
+    );
   };
 
   const responseStale =
@@ -558,6 +631,338 @@ function DraftWorkspace({
         </p>
       )}
 
+      <ClickMapProfile context={data.profileContext} />
+      <section className={clickMapPanel} aria-label="שיתוף העמוד האישי ופרסום">
+        <h2 className="flex items-center gap-2 text-lg font-medium">
+          <Link2 size={19} aria-hidden="true" />
+          שיתוף העמוד האישי
+        </h2>
+        <p className="mt-2 text-sm leading-7 text-[#665a77]">
+          פתיחת WhatsApp מכינה הודעה בלבד; השליחה נעשית ידנית על ידך. אין משלוח
+          אוטומטי.
+        </p>
+        <p className="mt-2 text-xs leading-7 text-[#665a77]">
+          {data.published
+            ? `גרסה מפורסמת: ${data.publishedRevision} · ${clickMapDate(data.publishedAt)}`
+            : "עדיין אין מפה מפורסמת."}{" "}
+          {activeLink
+            ? `קישור פעיל עד ${clickMapDate(link?.expiresAt ?? data.link.expiresAt)}.`
+            : "אין קישור אישי פעיל."}
+        </p>
+        {activeLink && !shareUrl && (
+          <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs leading-7 text-amber-900">
+            זהו קישור ישן שהכתובת שלו אינה זמינה להצגה מחדש. כדי לשתף יש לבצע
+            החלפה מפורשת אחת; הקישור הישן יבוטל, וכל התשובות יישמרו.
+          </p>
+        )}
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          {messages ? (
+            <a
+              href={clickMapWhatsAppUrl(
+                data.profile.phone,
+                messages.beforeWhatsApp
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              referrerPolicy="no-referrer"
+              className={clickMapPrimaryButton}
+            >
+              WhatsApp לפני הפגישה
+            </a>
+          ) : (
+            <button disabled type="button" className={clickMapPrimaryButton}>
+              WhatsApp לפני הפגישה
+            </button>
+          )}
+          {messages && data.published ? (
+            <a
+              href={clickMapWhatsAppUrl(
+                data.profile.phone,
+                messages.afterWhatsApp
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              referrerPolicy="no-referrer"
+              className={clickMapSecondaryButton}
+            >
+              WhatsApp המפה אחרי הפגישה
+            </a>
+          ) : (
+            <button disabled type="button" className={clickMapSecondaryButton}>
+              WhatsApp המפה אחרי הפגישה
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={!messages}
+            className={clickMapSecondaryButton}
+            onClick={() =>
+              messages &&
+              void copyText(
+                messages.beforeSms,
+                "ה-SMS הועתק. יש לשלוח אותו ידנית."
+              )
+            }
+          >
+            <Copy size={16} aria-hidden="true" />
+            העתקת SMS לפני הפגישה
+          </button>
+          <button
+            type="button"
+            disabled={downloading}
+            className={clickMapSecondaryButton}
+            onClick={async () => {
+              setDownloading(true);
+              setError("");
+              try {
+                await downloadClickMapWorksheet({
+                  firstName: data.profile.firstName,
+                  profileContext: data.profileContext,
+                  answers: data.preparation?.answers,
+                });
+              } catch {
+                setError(
+                  "דף העבודה לא הורד. הנתונים נשארו ללא שינוי; אפשר לנסות שוב."
+                );
+              } finally {
+                setDownloading(false);
+              }
+            }}
+          >
+            <Download size={16} aria-hidden="true" />
+            {downloading ? "מכינה דף עבודה…" : "הורדת דף עבודה"}
+          </button>
+        </div>
+        {messages && (
+          <details className="mt-4 rounded-xl border border-[#191265]/10 px-4">
+            <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
+              נוסחי ההודעות · לבדיקה לפני שליחה
+            </summary>
+            <div className="space-y-4 pb-4">
+              {[
+                {
+                  title: "WhatsApp לפני הפגישה",
+                  text: messages.beforeWhatsApp,
+                },
+                {
+                  title: "WhatsApp המפה אחרי הפגישה",
+                  text: messages.afterWhatsApp,
+                },
+                { title: "SMS לפני הפגישה", text: messages.beforeSms },
+              ].map(item => (
+                <div key={item.title}>
+                  <h3 className="text-xs font-medium">{item.title}</h3>
+                  <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-6">
+                    {item.text}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+        {shareUrl && (
+          <div className="mt-4 min-w-0 rounded-xl bg-[#fbf8f2] p-4">
+            <label className="block text-sm font-medium">
+              הקישור האישי · לאדם המתאים בלבד
+              <input
+                type="text"
+                readOnly
+                dir="ltr"
+                value={shareUrl}
+                onFocus={event => event.currentTarget.select()}
+                className={`${clickMapField} text-left`}
+              />
+            </label>
+            <button
+              type="button"
+              className={`${clickMapSecondaryButton} mt-2`}
+              onClick={() =>
+                void copyText(shareUrl, "הקישור הועתק. לא נשלחה הודעה.")
+              }
+            >
+              <Copy size={16} aria-hidden="true" />
+              העתקת הקישור
+            </button>
+          </div>
+        )}
+        {copyFallback && (
+          <label className="mt-3 block text-xs font-medium">
+            טקסט להעתקה ידנית
+            <textarea
+              readOnly
+              rows={4}
+              value={copyFallback}
+              onFocus={event => event.currentTarget.select()}
+              className={clickMapField}
+            />
+          </label>
+        )}
+        {copyMessage && (
+          <p role="status" className="mt-3 text-xs leading-6">
+            {copyMessage}
+          </p>
+        )}
+        <div className="mt-5 border-t border-[#191265]/10 pt-4">
+          <h3 className="text-sm font-medium">פרסום וניהול הקישור</h3>
+          <p className="mt-2 text-xs leading-7 text-[#665a77]">
+            פרסום מעדכן את המפה באותו עמוד ובאותו קישור פעיל. רק החלפה מפורשת של
+            הקישור מבטלת את הקודם; התשובות נשמרות.
+          </p>
+          {!clickMapPublishable(document) && (
+            <p className="mt-2 text-xs leading-6 text-[#665a77]">
+              לפרסום נדרשים תיאור זוגיות רצויה ולפחות נקודה אחת של מה חשוב
+              בחיפוש.
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={
+                busy ||
+                dirty ||
+                conflict ||
+                data.revision > revision ||
+                !clickMapPublishable(document)
+              }
+              onClick={() => setConfirmAction("publish")}
+              className={clickMapPrimaryButton}
+            >
+              {data.published ? "פרסום עדכון למפה" : "פרסום המפה"}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirmAction("prep")}
+              className={clickMapSecondaryButton}
+            >
+              {activeLink ? "החלפת הקישור · ביטול הקודם" : "יצירת קישור אישי"}
+            </button>
+            <button
+              type="button"
+              disabled={busy || !activeLink}
+              onClick={() => setConfirmAction("revoke")}
+              className={clickMapSecondaryButton}
+            >
+              ביטול הקישור הקיים
+            </button>
+          </div>
+        </div>
+        {confirmAction && (
+          <div
+            className="mt-4 rounded-xl border border-[#191265]/20 bg-[#f3eef8] p-4"
+            aria-label="אישור פעולה בקישור"
+          >
+            <p className="text-sm leading-7">
+              {confirmAction === "publish"
+                ? `לפרסם את הטיוטה השמורה ${revision}? ${activeLink ? "המפה תתעדכן באותו עמוד ובאותו קישור פעיל; הקישור לא יוחלף." : "אם אין קישור פעיל, ייווצר קישור אישי."} לא תישלח הודעה.`
+                : confirmAction === "prep"
+                  ? `${activeLink ? "להחליף את הקישור ולבטל את הקישור הקודם?" : "ליצור קישור אישי?"} כל התשובות יישמרו. הטיוטה לא תפורסם ולא תישלח הודעה.`
+                  : "לבטל את הקישור הקיים? הוא לא יאפשר עוד גישה לעמוד. התשובות יישמרו."}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={
+                  busy || (confirmAction === "publish" && (dirty || conflict))
+                }
+                onClick={() => void manageLink()}
+                className={clickMapPrimaryButton}
+              >
+                אישור{" "}
+                {confirmAction === "revoke"
+                  ? "ביטול הקישור"
+                  : confirmAction === "prep"
+                    ? activeLink
+                      ? "החלפת הקישור"
+                      : "יצירת קישור"
+                    : "פרסום המפה"}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmAction(null)}
+                className={clickMapSecondaryButton}
+              >
+                חזרה ללא פעולה
+              </button>
+            </div>
+          </div>
+        )}
+        {busy && (
+          <p role="status" className="mt-3 text-sm">
+            הפעולה מתבצעת…
+          </p>
+        )}
+        {data.published && (
+          <details className="mt-5 rounded-xl border border-[#191265]/10 p-4">
+            <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium">
+              צפייה בגרסה שפורסמה · {data.publishedRevision}
+            </summary>
+            <div className="mt-4">
+              <ClickMapView
+                document={data.published}
+                firstName={data.profile.firstName}
+                gender={data.profile.gender}
+                additions={data.preparation?.answers.additions}
+              />
+            </div>
+          </details>
+        )}
+      </section>
+
+      {data.preparation?.answers.additions?.trim() && (
+        <section className={clickMapPanel} aria-label="המילים האישיות לצד המפה">
+          <h2 className="text-lg font-medium">
+            הנקודות שלך במפה · תוספות בכתב
+          </h2>
+          <p className="mt-2 text-xs leading-6 text-[#665a77]">
+            המילים של {data.profile.firstName}, לצד המפה ולא חלק מהסיכום של
+            הילית. שילוב בטיוטה דורש בחירה מפורשת.
+          </p>
+          <blockquote className="mt-3 whitespace-pre-wrap break-words rounded-xl bg-[#f3eef8] p-4 text-sm leading-7">
+            {data.preparation.answers.additions}
+          </blockquote>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={
+                busy ||
+                document.watchFor.length + incorporationPoints.length > 8 ||
+                incorporationPoints.every(point =>
+                  document.watchFor.some(
+                    existing => existing.detail === point.detail
+                  )
+                )
+              }
+              onClick={() => incorporate("watchFor")}
+              className={clickMapSecondaryButton}
+            >
+              שילוב בטיוטה · לשים לב בהיכרות
+            </button>
+            <button
+              type="button"
+              disabled={
+                busy ||
+                document.priorities.length + incorporationPoints.length > 8 ||
+                incorporationPoints.every(point =>
+                  document.priorities.some(
+                    existing => existing.detail === point.detail
+                  )
+                )
+              }
+              onClick={() => incorporate("priorities")}
+              className={clickMapSecondaryButton}
+            >
+              שילוב בטיוטה · מה חשוב בחיפוש
+            </button>
+          </div>
+          <p className="mt-2 text-xs leading-6 text-[#665a77]">
+            השילוב מסומן כתוספת בכתב; אין שמירה או פרסום אוטומטיים. עד 8 נקודות
+            בכל חלק.
+          </p>
+        </section>
+      )}
+
       <form
         aria-label="עריכת טיוטת מפת הקליק"
         onSubmit={async event => {
@@ -598,6 +1003,7 @@ function DraftWorkspace({
             document={document}
             firstName={data.profile.firstName}
             gender={data.profile.gender}
+            additions={data.preparation?.answers.additions}
             preview
           />
         ) : (
@@ -721,164 +1127,6 @@ function DraftWorkspace({
         </div>
       </form>
 
-      <section className={clickMapPanel} aria-label="פרסום וקישורים אישיים">
-        <h2 className="flex items-center gap-2 text-lg font-medium">
-          <Link2 size={19} aria-hidden="true" /> פרסום וקישור אישי
-        </h2>
-        <p className="mt-3 text-sm leading-7 text-[#665a77]">
-          {data.published
-            ? `גרסה מפורסמת: ${data.publishedRevision} · ${clickMapDate(data.publishedAt)}`
-            : "עדיין אין מפה מפורסמת."}
-        </p>
-        <p className="mt-2 text-xs leading-7 text-[#665a77]">
-          {data.link.active
-            ? `קישור פעיל עד ${clickMapDate(data.link.expiresAt)} לפי שעון ישראל.`
-            : "אין קישור אישי פעיל."}{" "}
-          מטעמי פרטיות, קישור קודם אינו מוצג מחדש.
-        </p>
-        <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs leading-7 text-amber-900">
-          כל יצירת קישור חדש, גם בהכנה וגם בפרסום, מבטלת את הקישור הקודם. אם כבר
-          פורסמה מפה, קישור ההכנה מאפשר גם לקרוא אותה. אין משלוח אוטומטי.
-        </p>
-        {!clickMapPublishable(document) && (
-          <p className="mt-3 text-xs leading-6 text-[#665a77]">
-            לפרסום נדרשים תיאור זוגיות רצויה ולפחות נקודה אחת של מה חשוב בחיפוש.
-          </p>
-        )}
-        <div className="mt-4 flex flex-wrap gap-3">
-          <button
-            type="button"
-            disabled={
-              busy ||
-              dirty ||
-              conflict ||
-              data.revision > revision ||
-              !clickMapPublishable(document)
-            }
-            onClick={() => setConfirmAction("publish")}
-            className={clickMapPrimaryButton}
-          >
-            פרסום מפה ויצירת קישור חדש
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => setConfirmAction("prep")}
-            className={clickMapSecondaryButton}
-          >
-            קישור הכנה חדש
-          </button>
-          <button
-            type="button"
-            disabled={busy || (!data.link.active && !link)}
-            onClick={() => setConfirmAction("revoke")}
-            className={clickMapSecondaryButton}
-          >
-            ביטול הקישור הקיים
-          </button>
-        </div>
-        {confirmAction && (
-          <div
-            className="mt-4 rounded-xl border border-[#191265]/20 bg-[#f3eef8] p-4"
-            aria-label="אישור פעולה בקישור"
-          >
-            <p className="text-sm leading-7">
-              {confirmAction === "publish"
-                ? `לפרסם את הטיוטה השמורה ${revision} ולבטל את הקישור הקודם?`
-                : confirmAction === "prep"
-                  ? "ליצור קישור הכנה חדש ולבטל את הקישור הקודם, בלי לפרסם טיוטה?"
-                  : "לבטל את הקישור הקיים? הוא לא יאפשר עוד גישה לעמוד."}
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={
-                  busy || (confirmAction === "publish" && (dirty || conflict))
-                }
-                onClick={() => void manageLink()}
-                className={clickMapPrimaryButton}
-              >
-                אישור{" "}
-                {confirmAction === "revoke"
-                  ? "ביטול הקישור"
-                  : confirmAction === "prep"
-                    ? "יצירת קישור הכנה"
-                    : "פרסום ויצירת קישור"}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setConfirmAction(null)}
-                className={clickMapSecondaryButton}
-              >
-                חזרה ללא פעולה
-              </button>
-            </div>
-          </div>
-        )}
-        {busy && (
-          <p role="status" className="mt-3 text-sm">
-            הפעולה מתבצעת…
-          </p>
-        )}
-        {link && (
-          <div className="mt-5 min-w-0 rounded-xl border border-[#191265]/15 bg-[#fbf8f2] p-4">
-            <label className="block text-sm font-medium">
-              הקישור האישי החדש · להעתקה ושליחה ידנית בלבד
-              <input
-                type="text"
-                readOnly
-                dir="ltr"
-                value={link.url}
-                onFocus={event => event.currentTarget.select()}
-                className={`${clickMapField} text-left`}
-              />
-            </label>
-            <button
-              type="button"
-              className={`${clickMapSecondaryButton} mt-3`}
-              onClick={async () => {
-                try {
-                  if (!navigator.clipboard?.writeText)
-                    throw new Error("unavailable");
-                  await navigator.clipboard.writeText(link.url);
-                  setCopyMessage("הקישור הועתק. לא נשלחה הודעה.");
-                } catch {
-                  setCopyMessage(
-                    "ההעתקה האוטומטית אינה זמינה. אפשר לבחור ולהעתיק ידנית את הקישור מהשדה שמעל."
-                  );
-                }
-              }}
-            >
-              <Copy size={16} aria-hidden="true" /> העתקת הקישור
-            </button>
-            <p className="mt-2 text-xs leading-6 text-[#665a77]">
-              תוקף עד {clickMapDate(link.expiresAt)} · שעון ישראל. הקישור מאפשר
-              גישה למידע אישי; יש לשלוח רק לאדם המתאים.
-            </p>
-            {copyMessage && (
-              <p role="status" className="mt-2 text-xs leading-6">
-                {copyMessage}
-              </p>
-            )}
-          </div>
-        )}
-        {data.published && (
-          <details className="mt-5 rounded-xl border border-[#191265]/10 p-4">
-            <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#191265]">
-              צפייה בגרסה שפורסמה · {data.publishedRevision}
-            </summary>
-            <div className="mt-4">
-              <ClickMapView
-                document={data.published}
-                firstName={data.profile.firstName}
-                gender={data.profile.gender}
-              />
-            </div>
-          </details>
-        )}
-      </section>
-
       <section className={clickMapPanel} aria-label="תשובות ותגובה לצוות">
         <h2 className="text-lg font-medium">תשובות והדיוק האישי</h2>
         {data.response ? (
@@ -910,7 +1158,7 @@ function DraftWorkspace({
         )}
         <details className="mt-5 rounded-xl border border-[#191265]/10 p-4">
           <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#191265]">
-            תשובות הכנה ושאלות לפגישה
+            התשובות האישיות ושאלות העבודה
             {data.preparation
               ? ` · נשמרו ${clickMapDate(data.preparation.updatedAt)}`
               : " · טרם נשמרו"}
@@ -925,11 +1173,49 @@ function DraftWorkspace({
                   </span>
                 </dt>
                 <dd className="mt-2 whitespace-pre-wrap break-words text-sm leading-7 text-[#534965]">
-                  {data.preparation?.answers[question.id]?.trim() ||
-                    "טרם נענתה"}
+                  {Object.prototype.hasOwnProperty.call(
+                    data.preparation?.answers ?? {},
+                    question.id
+                  )
+                    ? data.preparation?.answers[question.id]?.trim() ||
+                      "טרם נענתה"
+                    : data.profileContext?.knownAnswers[
+                        question.id as "family" | "distance" | "pace"
+                      ] || "טרם נענתה"}
                 </dd>
                 <dd className="mt-1 text-xs leading-6 text-[#665a77]">
+                  {!Object.prototype.hasOwnProperty.call(
+                    data.preparation?.answers ?? {},
+                    question.id
+                  ) &&
+                    data.profileContext?.knownAnswers[
+                      question.id as "family" | "distance" | "pace"
+                    ] && (
+                      <span className="block">
+                        נקודת פתיחה מהפרופיל · נדרשת השלמה בפגישה, לא תשובה
+                        מפורטת.
+                      </span>
+                    )}
                   {question.hint}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+        <details className="mt-3 rounded-xl border border-[#191265]/10 p-4">
+          <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium">
+            התרגולים האישיים · לבחירה, לא שאלות חובה
+          </summary>
+          <dl className="mt-3 space-y-4">
+            {CLICK_MAP_EXERCISES.map(exercise => (
+              <div key={exercise.id}>
+                <dt className="text-sm font-medium">{exercise.title}</dt>
+                <dd className="mt-2 whitespace-pre-wrap break-words text-sm leading-7">
+                  {data.preparation?.answers[exercise.id]?.trim() ||
+                    "לא מולא · לא חובה"}
+                </dd>
+                <dd className="mt-1 text-xs text-[#665a77]">
+                  מילים שנכתבו בעמוד האישי, לא סיכום של הילית.
                 </dd>
               </div>
             ))}

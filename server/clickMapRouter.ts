@@ -81,10 +81,17 @@ export const clickMapRouter = router({
       z
         .object({
           token: clickMapTokenSchema,
+          expectedUpdatedAt: z
+            .number()
+            .int()
+            .min(0)
+            .max(Number.MAX_SAFE_INTEGER)
+            .nullable()
+            .optional(),
           answers: clickMapPreparationSchema.refine(
             answers =>
-              Object.values(answers).some(answer => Boolean(answer?.trim())),
-            "יש למלא לפחות תשובה אחת"
+              Object.values(answers).some(answer => typeof answer === "string"),
+            "יש לשלוח לפחות שדה אחד לעדכון"
           ),
         })
         .strict()

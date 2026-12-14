@@ -38,8 +38,26 @@ export const CLICK_MAP_QUESTIONS = [
   { id: "communication", phase: "meeting", title: "איזו תקשורת נעימה לך, ומה עוזר אחרי אי־הבנה?", hint: "כדאי לתאר דוגמה אחת: איך נראה עניין הדדי, ומה עוזר לחזור לשיחה?" },
   { id: "flexibility", phase: "meeting", title: "כשיש חיבור אבל פער בהעדפה, מה אפשר לבחון ומה נשאר גבול ברור?", hint: "נסכם מה אפשר להציע רק לאחר בירור נקודתי איתך." },
 ] as const;
-export const clickMapPreparationSchema = z.object(Object.fromEntries(CLICK_MAP_QUESTIONS.map(q => [q.id, z.string().trim().max(1400).optional()])) as Record<typeof CLICK_MAP_QUESTIONS[number]["id"], z.ZodOptional<z.ZodString>>).strict();
+export const CLICK_MAP_EXERCISES = [
+  { id: "strength", title: "איזו חוזקה שלך חשוב לך להביא לקשר?", hint: "אפשר להיזכר ברגע של הקשבה, נדיבות, אומץ או נוכחות. מה עבד שם, ומה אפשר לקחת ממנו להיכרות הבאה?" },
+  { id: "futureVision", title: "יום רגיל בזוגיות שנעים לי בה", hint: "כמה שורות על יום בעוד שנה: איך מרגישים יחד, מה עושים, ואיך יש מקום לשניכם. זו תמונה רצויה שנברר יחד, לא הבטחה לעתיד." },
+  { id: "beliefHolding", title: "מחשבה שחוזרת ומצמצמת לי אפשרויות", hint: "למשל: אם לא היה קליק מיד, אין סיכוי. אפשר להשאיר ריק אם זה לא מתאים כרגע." },
+  { id: "beliefOpening", title: "ניסוח שמאפשר לי לבדוק אפשרות נוספת", hint: "משפט אמין בשבילך, למשל: אפשר לבדוק אם מתפתחים עניין ונינוחות, בלי לוותר על מה שחשוב לי." },
+  { id: "nextStep", title: "צעד קטן שאפשר לנסות בהיכרות הקרובה", hint: "פעולה שיש לך השפעה עליה, כמו לשאול שאלה בכנות, לתאם מפגש או לומר מה נעים לך." },
+] as const;
+export const clickMapPreparationSchema = z.object({
+  ...Object.fromEntries(CLICK_MAP_QUESTIONS.map(q => [q.id, z.string().trim().max(1400).optional()])) as Record<typeof CLICK_MAP_QUESTIONS[number]["id"], z.ZodOptional<z.ZodString>>,
+  ...Object.fromEntries(CLICK_MAP_EXERCISES.map(q => [q.id, z.string().trim().max(1400).optional()])) as Record<typeof CLICK_MAP_EXERCISES[number]["id"], z.ZodOptional<z.ZodString>>,
+  additions: z.string().trim().max(4000).optional(),
+}).strict();
 export type ClickMapPreparation = z.infer<typeof clickMapPreparationSchema>;
+/** Owner's existing information only, never staff notes, contact details,
+ * other candidates, quiz tokens or compatibility scores. */
+export type ClickMapProfileContext = {
+  facts: { key: string; label: string; value: string }[];
+  dna: { code: "leader" | "romantic" | "free_spirit" | "anchor"; label: string; subtitle: string } | null;
+  knownAnswers: Pick<ClickMapPreparation, "family" | "distance" | "pace">;
+};
 export const clickMapResponseSchema = z.object({ status: z.enum(["approved", "correction", "clarify"]), text: z.string().trim().max(4000) }).strict()
   .refine(value => value.status === "approved" || value.text.length > 0, "חשוב לכתוב מה נרצה לתקן או לברר");
 export type ClickMapResponse = z.infer<typeof clickMapResponseSchema>;

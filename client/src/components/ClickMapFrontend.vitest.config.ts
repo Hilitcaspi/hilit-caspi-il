@@ -14,6 +14,9 @@ export default defineConfig({
   esbuild: { jsx: "automatic" },
   test: {
     environment: "node",
-    include: ["client/src/components/ClickMapFrontend.test.ts"],
+    include: [
+      "client/src/components/ClickMapFrontend.test.ts",
+      "client/src/components/ClickMapInteractions.test.ts",
+    ],
   },
 });

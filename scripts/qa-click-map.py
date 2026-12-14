@@ -10,6 +10,7 @@ ROOT=Path('/tmp/click-map-ui-qa')
 ROOT.mkdir(parents=True,exist_ok=True)
 TOKEN='a'*64
 NOW=1797266400000
+PROFILE_CONTEXT={'facts':[{'key':'age','label':'גיל','value':'34'},{'key':'city','label':'מקום מגורים','value':'תל אביב'}],'dna':{'code':'anchor','label':'העוגן היציב','subtitle':'יציבות, נאמנות, ביטחון'},'knownAnswers':{'pace':'קצב הדרגתי','family':'אין ילדים; פתיחות לילדים בעתיד','distance':'העדפה לקרבת מגורים'}}
 DOC={
  'intro':'נועם, היה לי נעים להכיר אותך. ריכזתי את מה שלמדתי כדי שנוכל לדייק יחד.',
  'relationship':'קשר רציני שיש בו שיחה, זמן משותף וחום.',
@@ -28,6 +29,7 @@ with sync_playwright() as p:
  browser=p.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox'])
  for width in [320,390,1280]:
   for scenario in ['published','prep','editor','stale','invalid']:
+   print('START',width,scenario,flush=True)
    state={'doc':json.loads(json.dumps(DOC)),'revision':1,'publishedRevision':1,'published':DOC,'response':None,'preparation':None,'link':False}
    calls=[];errors=[];blocked=[]
    context=browser.new_context(viewport={'width':width,'height':900},device_scale_factor=1)
@@ -52,10 +54,10 @@ with sync_playwright() as p:
       data=body.get('json',{}) if isinstance(body,dict) else {}
       calls.append({'path':name,'method':req.method,'input':data})
       if name=='auth.me':out=payload({'id':99,'role':'admin','name':'צוות בדיקה','email':'team@example.test'})
-      elif name=='clickMap.get':out=payload({'profile':{'id':1,'firstName':'נועם','gender':'male'},'draft':state['doc'],'revision':state['revision'],'published':state['published'],'publishedRevision':state['publishedRevision'],'publishedAt':NOW,'preparation':state['preparation'],'response':state['response'],'link':{'active':state['link'],'expiresAt':NOW+7776000000}})
+      elif name=='clickMap.get':out=payload({'profile':{'id':1,'firstName':'נועם','gender':'male','phone':'0501234567'},'profileContext':PROFILE_CONTEXT,'draft':state['doc'],'revision':state['revision'],'published':state['published'],'publishedRevision':state['publishedRevision'],'publishedAt':NOW,'preparation':state['preparation'],'response':state['response'],'link':{'active':state['link'],'expiresAt':NOW+7776000000,'url':'https://hilitcaspi.com/click-map#'+TOKEN if state['link'] else None}})
       elif name=='clickMap.open':
        if scenario=='invalid':out=err('NOT_FOUND')
-       else:out=payload({'profile':{'firstName':'נועם','gender':'male'},'published':None if scenario=='prep' else state['published'],'publishedRevision':None if scenario=='prep' else state['publishedRevision'],'publishedAt':NOW,'preparation':state['preparation'],'response':state['response'],'expiresAt':NOW+7776000000})
+       else:out=payload({'profile':{'firstName':'נועם','gender':'male'},'profileContext':PROFILE_CONTEXT,'published':None if scenario=='prep' else state['published'],'publishedRevision':None if scenario=='prep' else state['publishedRevision'],'publishedAt':NOW,'preparation':state['preparation'],'response':state['response'],'expiresAt':NOW+7776000000})
       elif name=='clickMap.save':
        state['doc']=data['document'];state['revision']+=1;out=payload({'revision':state['revision']})
       elif name in ['clickMap.publish','clickMap.createLink']:
@@ -63,7 +65,7 @@ with sync_playwright() as p:
        if name=='clickMap.publish':state['published']=state['doc'];state['publishedRevision']=state['revision']
        out=payload({'token':TOKEN,'expiresAt':NOW+7776000000,'revision':state['revision']})
       elif name=='clickMap.revoke':state['link']=False;out=payload({'revoked':True})
-      elif name=='clickMap.savePreparation':state['preparation']={'answers':data['answers'],'updatedAt':NOW};out=payload({'saved':True})
+      elif name=='clickMap.savePreparation':state['preparation']={'answers':{**(state['preparation']['answers'] if state['preparation'] else {}),**data['answers']},'updatedAt':NOW+len(calls)};out=payload({'saved':True,'updatedAt':state['preparation']['updatedAt']})
       elif name=='clickMap.respond':
        if scenario=='stale':out=err()
        else:state['response']={**data['response'],'revision':data['publishedRevision'],'updatedAt':NOW};out=payload({'saved':True})
@@ -80,25 +82,25 @@ with sync_playwright() as p:
    elif scenario=='editor':
     page.get_by_role('heading',name='מפת הקליק · נועם').wait_for()
     page.get_by_label('הפתיחה מהילית').fill('טיוטה חדשה לבדיקה')
-    assert page.get_by_role('button',name='פרסום מפה ויצירת קישור חדש',exact=True).is_disabled()
+    assert page.get_by_role('button',name='פרסום עדכון למפה',exact=True).is_disabled()
     page.get_by_role('button',name='שמירת טיוטה',exact=True).click()
     page.get_by_text('טיוטה 2 נשמרה.',exact=False).wait_for()
     page.get_by_role('button',name='תצוגה מקדימה',exact=True).click()
     page.get_by_role('article',name='מפת הקליק האישית').wait_for()
-    page.get_by_role('button',name='פרסום מפה ויצירת קישור חדש',exact=True).click()
-    page.get_by_role('button',name='אישור פרסום ויצירת קישור',exact=True).click()
-    page.get_by_label('הקישור האישי החדש',exact=False).wait_for()
-    assert page.get_by_label('הקישור האישי החדש',exact=False).input_value().endswith('#'+TOKEN)
+    page.get_by_role('button',name='פרסום עדכון למפה',exact=True).click()
+    page.get_by_role('button',name='אישור פרסום המפה',exact=True).click()
+    page.get_by_label('הקישור האישי · לאדם המתאים בלבד',exact=False).wait_for()
+    assert page.get_by_label('הקישור האישי · לאדם המתאים בלבד',exact=False).input_value().endswith('#'+TOKEN)
     page.get_by_role('button',name='ביטול הקישור הקיים',exact=True).click()
     page.get_by_role('button',name='אישור ביטול הקישור',exact=True).click()
     page.get_by_text('הקישור האישי בוטל.',exact=False).wait_for()
    elif scenario=='prep':
-    page.get_by_role('heading',name='נועם, נעים להכיר קצת יותר').wait_for()
-    page.get_by_role('button',name='שמירת תשובות ההכנה',exact=True).wait_for()
-    assert page.get_by_role('button',name='שמירת תשובות ההכנה',exact=True).is_disabled()
+    page.get_by_role('heading',name='כאן נבנה יחד את מפת הקליק שלך').wait_for()
+    page.get_by_role('button',name='שמירת התשובות',exact=True).wait_for()
+    assert not any(c['path']=='clickMap.savePreparation' for c in calls) # profile prefills need explicit save
     page.get_by_label('איזו זוגיות חשוב לך לבנות עכשיו?',exact=False).fill('קשר עם זמן משותף')
-    page.get_by_role('button',name='שמירת תשובות ההכנה',exact=True).click()
-    page.get_by_text('תשובות ההכנה נשמרו.',exact=False).wait_for()
+    page.get_by_role('button',name='שמירת התשובות',exact=True).click()
+    page.get_by_text('התשובות נשמרו.',exact=False).wait_for()
     assert not any(c['path'] in ['clickMap.publish','clickMap.respond'] for c in calls)
    else:
     page.get_by_role('article',name='מפת הקליק האישית').wait_for()
@@ -111,7 +113,8 @@ with sync_playwright() as p:
      page.get_by_text('פורסמה גרסה חדשה מאז פתיחת העמוד.',exact=False).wait_for()
      assert page.locator('section[aria-label="תגובה למפה"] textarea').input_value()=='חשוב לי לדייק את זמן הנסיעה'
     else:page.get_by_text('התגובה נשמרה לגרסה 1.',exact=False).wait_for()
-   page.wait_for_timeout(100)
+   page.wait_for_load_state('networkidle')
+   page.wait_for_timeout(300)
    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'),f'overflow {width} {scenario}'
    assert not errors,errors
    assert not any(c['path'] not in ['auth.me'] and not c['path'].startswith('clickMap.') for c in calls),calls

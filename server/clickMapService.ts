@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { clickMaps, type ClickMapRow } from "../drizzle/clickMapSchema";
@@ -10,12 +10,18 @@ import {
   clickMapResponseSchema,
   clickMapRevisionSchema,
   clickMapTokenSchema,
+  clickMapShareUrl,
   emptyClickMap,
   type ClickMapDocument,
   type ClickMapPreparation,
   type ClickMapResponse,
 } from "../shared/clickMap";
 import { getDb } from "./db";
+import {
+  buildClickMapProfileContext,
+  clickMapProfileContextFields,
+  type ClickMapContextProfile,
+} from "./clickMapProfileContext";
 
 const LINK_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
@@ -26,14 +32,16 @@ const profileFields = {
   isSeed: singles.isSeed,
   market: singles.market,
   isPersonalMatchmaking: singles.isPersonalMatchmaking,
+  ...clickMapProfileContextFields,
 };
-type Profile = {
+type Profile = ClickMapContextProfile & {
   id: number;
   firstName: string;
   gender: "male" | "female";
   isSeed: boolean;
   market: "il" | "us" | null;
   isPersonalMatchmaking: boolean;
+  phone?: string | null;
 };
 
 function unavailable(): never {
@@ -90,7 +98,10 @@ async function requireProfile(
   publicAccess = false
 ): Promise<Profile> {
   const [profile] = await db
-    .select(profileFields)
+    .select({
+      ...profileFields,
+      ...(!publicAccess ? { phone: singles.phone } : {}),
+    })
     .from(singles)
     .where(eq(singles.id, singleId))
     .limit(1);
@@ -178,12 +189,44 @@ function hashToken(token: string): string {
     .update(clickMapTokenSchema.parse(token))
     .digest("hex");
 }
-function newLink() {
-  const token = randomBytes(32).toString("hex");
+function deriveToken(singleId: number, expiresAt: number, secret: string) {
+  // Versioned domain separation prevents reuse across other JWT/HMAC purposes.
+  return createHmac("sha256", secret)
+    .update(`hilit-caspi:click-map:share:v1:${singleId}:${expiresAt}`)
+    .digest("hex");
+}
+function linkSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret?.trim()) unavailable();
+  return secret;
+}
+function recoverToken(row: ClickMapRow): string | null {
+  const secret = process.env.JWT_SECRET;
+  if (
+    !secret?.trim() ||
+    row.expiresAt == null ||
+    !row.shareTokenHash ||
+    !/^[a-f0-9]{64}$/.test(row.shareTokenHash)
+  )
+    return null;
+  const token = deriveToken(row.singleId, row.expiresAt, secret);
+  return timingSafeEqual(
+    Buffer.from(hashToken(token), "hex"),
+    Buffer.from(row.shareTokenHash, "hex")
+  )
+    ? token
+    : null;
+}
+function newLink(row: ClickMapRow) {
+  const expiresAt = Math.max(
+    Date.now() + LINK_LIFETIME_MS,
+    (row.expiresAt ?? 0) + 1
+  );
+  const token = deriveToken(row.singleId, expiresAt, linkSecret());
   return {
     token,
     hash: hashToken(token),
-    expiresAt: Date.now() + LINK_LIFETIME_MS,
+    expiresAt,
   };
 }
 function changed(result: unknown): boolean {
@@ -240,20 +283,25 @@ async function getClickMapImpl(input: { singleId: number }) {
   const db = await requireDb();
   const profile = await requireProfile(db, input.singleId);
   const row = await findMap(db, input.singleId);
+  const linkActive = row ? active(row, Date.now()) : false;
+  const token = row && linkActive ? recoverToken(row) : null;
   return {
     profile: {
       id: profile.id,
       firstName: profile.firstName,
       gender: profile.gender,
+      phone: profile.phone ?? null,
     },
+    profileContext: buildClickMapProfileContext(profile),
     draft: row
       ? decoded(row.draftJson, clickMapDocumentSchema)
       : emptyClickMap(),
     revision: row?.revision ?? 0,
     ...content(row),
     link: {
-      active: row ? active(row, Date.now()) : false,
+      active: linkActive,
       expiresAt: row?.expiresAt ?? null,
+      url: token ? clickMapShareUrl(token) : null,
     },
   };
 }
@@ -307,8 +355,16 @@ async function publishClickMapImpl(input: {
       code: "PRECONDITION_FAILED",
       message: "יש למלא את הזוגיות הרצויה ודבר מרכזי לחיפוש לפני הפרסום",
     });
-  const link = newLink();
   const now = Date.now();
+  // Publishing does not replace any active bearer, including random legacy
+  // links which cannot be recovered. Only explicit createLink rotates those.
+  const link = active(row, now)
+    ? {
+        token: recoverToken(row),
+        hash: row.shareTokenHash!,
+        expiresAt: row.expiresAt!,
+      }
+    : newLink(row);
   const result = await db
     .update(clickMaps)
     .set({
@@ -342,13 +398,14 @@ async function publishClickMapImpl(input: {
 async function createClickMapLinkImpl(input: { singleId: number }) {
   const db = await requireDb();
   await requireProfile(db, input.singleId);
+  linkSecret(); // Fail before even inserting an empty map if signing is unavailable.
   let row = await findMap(db, input.singleId);
   if (!row) {
     await ensureMap(db, input.singleId);
     row = await findMap(db, input.singleId);
   }
   if (!row) conflict();
-  const link = newLink();
+  const link = newLink(row);
   const result = await db
     .update(clickMaps)
     .set({
@@ -400,6 +457,7 @@ async function openClickMapImpl(input: { token: string }) {
   if (!row || row.shareTokenHash !== hash) invalidLink();
   const result = {
     profile: { firstName: profile.firstName, gender: profile.gender },
+    profileContext: buildClickMapProfileContext(profile),
     ...content(row),
     expiresAt: row.expiresAt!,
   };
@@ -412,27 +470,71 @@ async function openClickMapImpl(input: { token: string }) {
 async function saveClickMapPreparationImpl(input: {
   token: string;
   answers: ClickMapPreparation;
+  expectedUpdatedAt?: number | null;
 }) {
   const answers = clickMapPreparationSchema.parse(input.answers);
-  if (!Object.values(answers).some(answer => Boolean(answer?.trim()))) {
+  if (!Object.values(answers).some(answer => typeof answer === "string")) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: "יש למלא לפחות תשובה אחת",
+      message: "יש לשלוח לפחות שדה אחד לעדכון",
+    });
+  }
+  if (
+    input.expectedUpdatedAt != null &&
+    (!Number.isSafeInteger(input.expectedUpdatedAt) ||
+      input.expectedUpdatedAt < 0)
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "מועד השמירה אינו תקף",
     });
   }
   const db = await requireDb();
   const { row, hash } = await requirePublic(db, input.token);
-  const now = Date.now();
+  if (
+    input.expectedUpdatedAt !== undefined &&
+    input.expectedUpdatedAt !== row.preparationAt
+  )
+    conflict();
+  const savedAnswers =
+    row.preparationJson == null
+      ? {}
+      : decoded(row.preparationJson, clickMapPreparationSchema);
+  // Optional undefined is not a contribution. An explicitly supplied empty
+  // string clears that field, without erasing any unmentioned saved answers.
+  const contributions = Object.fromEntries(
+    Object.entries(answers).filter(([, value]) => value !== undefined)
+  );
+  const merged = clickMapPreparationSchema.parse({
+    ...savedAnswers,
+    ...contributions,
+  });
+  const now = Math.max(Date.now(), (row.preparationAt ?? 0) + 1);
   const result = await db
     .update(clickMaps)
     .set({
-      preparationJson: JSON.stringify(answers),
+      preparationJson: JSON.stringify(merged),
       preparationAt: now,
       updatedAt: now,
     })
-    .where(publicWriteGuard(row, hash));
-  if (!changed(result)) invalidLink();
-  return { saved: true as const };
+    .where(
+      and(
+        publicWriteGuard(row, hash),
+        row.preparationJson == null
+          ? isNull(clickMaps.preparationJson)
+          : sql`binary ${clickMaps.preparationJson} = binary ${row.preparationJson}`,
+        row.preparationAt == null
+          ? isNull(clickMaps.preparationAt)
+          : eq(clickMaps.preparationAt, row.preparationAt)
+      )
+    );
+  if (!changed(result)) {
+    // Preserve the generic invalid-link boundary for revoke/rotation/eligibility,
+    // while an otherwise valid stale writer gets CONFLICT, never false success.
+    await requirePublic(db, input.token);
+    conflict();
+  }
+  return { saved: true as const, updatedAt: now };
 }
 
 async function respondToClickMapImpl(input: {

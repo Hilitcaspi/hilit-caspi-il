@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, LockKeyhole, RefreshCw } from "lucide-react";
+import { Check, Download, LockKeyhole, RefreshCw } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import {
   CLICK_MAP_QUESTIONS,
+  CLICK_MAP_EXERCISES,
   CLICK_MAP_RESPONSE_LABELS,
   clickMapTokenSchema,
   clickMapPreparationSchema,
   clickMapResponseSchema,
   type ClickMapDocument,
+  type ClickMapProfileContext,
   type ClickMapPreparation,
   type ClickMapResponse,
 } from "@shared/clickMap";
@@ -20,6 +22,9 @@ import ClickMapView, {
   clickMapSecondaryButton,
 } from "@/components/ClickMapView";
 
+import ClickMapProfile from "@/components/ClickMapProfileContext";
+import { downloadClickMapWorksheet } from "@shared/clickMapWorksheet";
+
 type DateValue = string | number | Date | null;
 type SavedResponse = ClickMapResponse & {
   revision: number;
@@ -27,6 +32,7 @@ type SavedResponse = ClickMapResponse & {
 };
 type PublicMap = {
   profile: { firstName: string; gender: "male" | "female" };
+  profileContext?: ClickMapProfileContext;
   published: ClickMapDocument | null;
   publishedRevision: number | null;
   publishedAt: DateValue;
@@ -35,137 +41,332 @@ type PublicMap = {
   expiresAt: DateValue;
 };
 
+export function clickMapInitialAnswers(
+  initial: PublicMap["preparation"],
+  profileContext?: ClickMapProfileContext
+): ClickMapPreparation {
+  return { ...profileContext?.knownAnswers, ...initial?.answers };
+}
+
+export function clickMapAnswerChanges(
+  answers: ClickMapPreparation,
+  saved: ClickMapPreparation
+): ClickMapPreparation {
+  return Object.fromEntries(
+    Object.entries(answers).filter(
+      ([key, value]) => value !== saved[key as keyof ClickMapPreparation]
+    )
+  );
+}
+
+function preparationTimestamp(value: DateValue | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  const number =
+    value instanceof Date ? value.getTime() : new Date(value).getTime();
+  return Number.isFinite(number) ? number : null;
+}
+
 export function ClickMapPreparationForm({
   token,
   initial,
   onSaved,
+  profileContext,
+  firstName,
+  mode = "before",
+  onReload,
 }: {
   token: string;
   initial: PublicMap["preparation"];
-  onSaved: () => void;
+  onSaved: (answers?: ClickMapPreparation, updatedAt?: number) => void;
+  profileContext?: ClickMapProfileContext;
+  firstName?: string;
+  mode?: "before" | "after";
+  onReload?: () => void;
 }) {
-  const [answers, setAnswers] = useState<ClickMapPreparation>(() => ({
-    ...initial?.answers,
-  }));
+  const [answers, setAnswers] = useState<ClickMapPreparation>(() =>
+    mode === "before"
+      ? clickMapInitialAnswers(initial, profileContext)
+      : { ...initial?.answers }
+  );
   const [saved, setSaved] = useState<ClickMapPreparation>(() => ({
     ...initial?.answers,
   }));
+  const [updatedAt, setUpdatedAt] = useState(() =>
+    preparationTimestamp(initial?.updatedAt)
+  );
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const save = trpc.clickMap.savePreparation.useMutation();
-  const hasAnswer = Object.values(answers).some(value => value?.trim());
-  const dirty = JSON.stringify(answers) !== JSON.stringify(saved);
-  const questionField = (question: (typeof CLICK_MAP_QUESTIONS)[number]) => (
-    <label key={question.id} className="block min-w-0">
-      <span className="text-sm font-medium leading-7">{question.title}</span>
-      <span
-        id={`hint-${question.id}`}
-        className="mt-1 block text-xs leading-6 text-[#665a77]"
-      >
-        {question.hint}
-      </span>
-      <textarea
-        rows={3}
-        maxLength={1400}
-        value={answers[question.id] ?? ""}
-        aria-describedby={`hint-${question.id}`}
-        autoComplete="off"
-        onChange={event => {
-          setAnswers(current => ({
-            ...current,
-            [question.id]: event.target.value,
-          }));
-          setMessage("");
-        }}
-        className={`${clickMapField} resize-y`}
-      />
-    </label>
+  const changes = clickMapAnswerChanges(answers, saved);
+  const dirty = Object.keys(changes).length > 0;
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (dirtyRef.current) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
+  const update = (key: keyof ClickMapPreparation, value: string) => {
+    setAnswers(current => ({ ...current, [key]: value }));
+    setMessage("");
+  };
+  const questionField = (
+    question:
+      | (typeof CLICK_MAP_QUESTIONS)[number]
+      | (typeof CLICK_MAP_EXERCISES)[number]
+  ) => {
+    const fromProfile =
+      mode === "before" &&
+      !Object.prototype.hasOwnProperty.call(saved, question.id) &&
+      Boolean(
+        profileContext?.knownAnswers[
+          question.id as "family" | "distance" | "pace"
+        ]
+      );
+    return (
+      <label key={question.id} className="block min-w-0">
+        <span className="text-sm font-medium leading-7">{question.title}</span>
+        <span
+          id={`hint-${question.id}`}
+          className="mt-1 block text-xs leading-6 text-[#665a77]"
+        >
+          {question.hint}
+        </span>
+        {fromProfile && (
+          <span className="mt-2 block rounded-lg bg-[#ffe27c]/40 p-2 text-xs leading-6">
+            נקודת פתיחה מתוך הפרופיל שלך · אפשר לערוך. זו אינה תשובה מלאה: כדאי
+            להוסיף כאן דוגמה, פניות מעשית או משמעות אישית.
+          </span>
+        )}
+        {mode === "after" && saved[question.id]?.trim() && (
+          <span className="mt-2 block rounded-lg bg-[#f3eef8] p-3 text-sm leading-7">
+            <span className="block text-xs text-[#665a77]">
+              המילים שלך · תרגול שמור
+            </span>
+            <span className="whitespace-pre-wrap break-words">
+              {saved[question.id]}
+            </span>
+          </span>
+        )}
+        <textarea
+          rows={3}
+          maxLength={1400}
+          value={answers[question.id] ?? ""}
+          aria-describedby={`hint-${question.id}`}
+          autoComplete="off"
+          onChange={event => update(question.id, event.target.value)}
+          className={`${clickMapField} resize-y`}
+        />
+      </label>
+    );
+  };
+  const beforeQuestions = CLICK_MAP_QUESTIONS.filter(
+    question => question.phase === "before"
+  );
+  const unanswered = beforeQuestions.filter(
+    question => !saved[question.id]?.trim()
+  );
+  const answered = beforeQuestions.filter(question =>
+    Boolean(saved[question.id]?.trim())
   );
   return (
     <form
       className={clickMapPanel}
-      aria-label="שאלות הכנה אישיות"
+      aria-label={
+        mode === "before" ? "שאלות הכנה אישיות" : "הוספת נקודות אישיות למפה"
+      }
       onSubmit={async event => {
         event.preventDefault();
-        if (save.isPending || !hasAnswer) return;
+        if (save.isPending || !dirty || conflict) return;
         setError("");
         setMessage("");
-        const parsed = clickMapPreparationSchema.safeParse(answers);
+        const parsed = clickMapPreparationSchema.safeParse(changes);
         if (!parsed.success) {
           setError(
-            "אחת התשובות ארוכה מדי. אפשר לכתוב עד 1,400 תווים בכל שאלה."
+            "אפשר לכתוב עד 1,400 תווים בכל תשובה או תרגול, ועד 4,000 בתוספות למפה."
           );
           return;
         }
         try {
-          await save.mutateAsync({ token, answers: parsed.data });
-          setSaved({ ...answers });
+          const result = await save.mutateAsync({
+            token,
+            answers: parsed.data,
+            expectedUpdatedAt: updatedAt,
+          });
+          const merged = { ...saved, ...parsed.data };
+          setAnswers(merged);
+          setSaved(merged);
+          setUpdatedAt(result.updatedAt);
           setMessage(
-            "תשובות ההכנה נשמרו. אפשר לחזור ולהוסיף בהמשך. לא פורסמה מפה ולא נשלחה הודעה."
+            mode === "before"
+              ? "התשובות נשמרו. אפשר לחזור ולהוסיף; לא פורסמה מפה ולא נשלחה הודעה."
+              : "הנקודות שלך נשמרו לצד המפה במילים שלך. המפה של הילית והפרופיל לא השתנו, ולא נשלחה הודעה."
           );
-          onSaved();
-        } catch {
-          setError(
-            "התשובות לא נשמרו. הטקסט נשאר כאן; אפשר לנסות שוב. אם הקישור פג תוקף או הוחלף, יש לבקש מהילית קישור חדש."
-          );
+          onSaved(merged, result.updatedAt);
+        } catch (failure) {
+          if (clickMapErrorCode(failure) === "CONFLICT") {
+            setConflict(true);
+            setError(
+              "התשובות עודכנו ממקום אחר. הטקסט שלך נשאר כאן ולא נשמר. כדאי להעתיק אותו, ואז לטעון במפורש את העמוד העדכני."
+            );
+          } else
+            setError(
+              "השמירה לא הושלמה. הטקסט נשאר כאן; אפשר לנסות שוב. אם הקישור הוחלף או פג תוקף, יש לבקש מהילית קישור חדש."
+            );
         }
       }}
     >
-      <h2 className="text-xl font-medium">לפני שניפגש</h2>
+      <h2 className="text-xl font-medium">
+        {mode === "before" ? "כמה מילים לפני הפגישה" : "להוסיף את הנקודות שלך"}
+      </h2>
       <p className="mt-2 text-sm leading-7 text-[#665a77]">
-        ארבע שאלות קצרות שיעזרו לי להכיר אותך. אין צורך לענות על הכול עכשיו.
+        {mode === "before"
+          ? "אפשר לענות רק על מה שחשוב עכשיו. את ההמשך נשלים יחד בפגישה."
+          : "מה עוד חשוב לך שיהיה במפה? אפשר להוסיף התייחסות לשאלה פתוחה, דוגמה או נקודה שלא קיבלה מקום."}
       </p>
-      {initial?.updatedAt && (
+      {updatedAt && (
         <p className="mt-2 text-xs text-[#665a77]">
-          שמירה קודמת: {clickMapDate(initial.updatedAt)} · שעון ישראל
+          שמירה אחרונה: {clickMapDate(updatedAt)} · שעון ישראל
         </p>
       )}
-      <fieldset disabled={save.isPending} className="mt-6 min-w-0 space-y-6">
-        {CLICK_MAP_QUESTIONS.filter(
-          question => question.phase === "before"
-        ).map(questionField)}
-        <details className="rounded-xl border border-[#191265]/10 bg-[#f3eef8]/60 px-4">
-          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#191265]">
-            עוד שש שאלות לפגישה · לבחירתך
+      <fieldset disabled={save.isPending} className="mt-5 min-w-0 space-y-5">
+        {mode === "before" ? (
+          <>
+            {unanswered.map(questionField)}
+            {answered.length > 0 && (
+              <details className="rounded-xl border border-[#191265]/10 bg-[#f3eef8]/60 px-4">
+                <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
+                  התשובות שכבר נתת · {answered.length} · פתיחה לעדכון
+                </summary>
+                <div className="space-y-5 pb-5 pt-2">
+                  {answered.map(questionField)}
+                </div>
+              </details>
+            )}
+            <details className="rounded-xl border border-[#191265]/10 bg-[#f3eef8]/60 px-4">
+              <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
+                שש שאלות שנשלים יחד בפגישה · אפשר להתחיל כאן
+              </summary>
+              <div className="space-y-5 pb-5 pt-2">
+                {CLICK_MAP_QUESTIONS.filter(
+                  question => question.phase === "meeting"
+                ).map(questionField)}
+              </div>
+            </details>
+          </>
+        ) : (
+          <label className="block text-sm font-medium">
+            הנקודות שלך במפה · במילים שלך
+            <textarea
+              rows={4}
+              maxLength={4000}
+              value={answers.additions ?? ""}
+              autoComplete="off"
+              onChange={event => update("additions", event.target.value)}
+              className={`${clickMapField} resize-y`}
+            />
+          </label>
+        )}
+        <details className="rounded-xl border border-[#191265]/10 px-4">
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
+            תרגולים קטנים לבחירה · לא חובה
           </summary>
-          <div className="space-y-6 pb-5 pt-2">
-            {CLICK_MAP_QUESTIONS.filter(
-              question => question.phase === "meeting"
-            ).map(questionField)}
+          <p className="pb-3 text-xs leading-6 text-[#665a77]">
+            אפשר לבחור תרגול אחד שמתאים לך, או להשאיר הכול ריק. זו הזמנה
+            להתבוננות, לא עוד שאלון.
+          </p>
+          <div className="space-y-5 pb-5">
+            {CLICK_MAP_EXERCISES.map(questionField)}
           </div>
         </details>
         {dirty && (
           <p className="text-xs text-[#665a77]">
-            יש תשובות שטרם נשמרו. יציאה מהעמוד עלולה למחוק אותן.
+            יש שינויים שטרם נשמרו. יציאה מהעמוד עלולה למחוק אותם.
           </p>
         )}
-        {error && (
-          <p
-            role="alert"
-            className="rounded-xl bg-rose-50 p-3 text-sm leading-7 text-rose-900"
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="submit"
+            disabled={!dirty || conflict}
+            className={clickMapPrimaryButton}
           >
-            {error}
-          </p>
-        )}
-        {message && (
-          <p
-            role="status"
-            className="rounded-xl bg-[#f3eef8] p-3 text-sm leading-7"
-          >
-            {message}
-          </p>
-        )}
-        <button
-          type="submit"
-          disabled={!hasAnswer || !dirty}
-          className={clickMapPrimaryButton}
-        >
-          {save.isPending ? "שומרת את התשובות…" : "שמירת תשובות ההכנה"}
-        </button>
+            {save.isPending
+              ? "שומרת…"
+              : mode === "before"
+                ? "שמירת התשובות"
+                : "שמירת הנקודות והתרגולים"}
+          </button>
+          {mode === "before" && (
+            <button
+              type="button"
+              disabled={downloading}
+              className={clickMapSecondaryButton}
+              onClick={async () => {
+                setDownloading(true);
+                setError("");
+                try {
+                  await downloadClickMapWorksheet({
+                    firstName,
+                    profileContext,
+                    answers,
+                  });
+                } catch {
+                  setError(
+                    "דף העבודה לא הורד. התשובות נשארו כאן; אפשר לנסות שוב."
+                  );
+                } finally {
+                  setDownloading(false);
+                }
+              }}
+            >
+              <Download size={16} aria-hidden="true" />
+              {downloading ? "מכינה דף עבודה…" : "הורדת דף עבודה"}
+            </button>
+          )}
+        </div>
         <p className="text-xs leading-6 text-[#665a77]">
-          התשובות נשמרות בנפרד מהמפה ואינן משנות את פרופיל המאגר.
+          השמירה נפרדת מסיכום המפה ואינה משנה את פרופיל המאגר.
         </p>
       </fieldset>
+      {error && (
+        <p
+          role="alert"
+          className="mt-4 rounded-xl bg-rose-50 p-3 text-sm leading-7 text-rose-900"
+        >
+          {error}
+        </p>
+      )}
+      {conflict && onReload && (
+        <button
+          type="button"
+          className={`${clickMapSecondaryButton} mt-3`}
+          onClick={() => {
+            if (
+              window.confirm(
+                "טעינה מחדש תסגור את הטקסט שלא נשמר. כדאי להעתיק אותו לפני ההמשך. להמשיך?"
+              )
+            )
+              onReload();
+          }}
+        >
+          טעינת העמוד העדכני
+        </button>
+      )}
+      {message && (
+        <p
+          role="status"
+          className="mt-4 rounded-xl bg-[#f3eef8] p-3 text-sm leading-7"
+        >
+          {message}
+        </p>
+      )}
     </form>
   );
 }
@@ -385,7 +586,6 @@ function ClickMapPublicDocument() {
   const [loading, setLoading] = useState(Boolean(token));
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
-  const [preparationSaved, setPreparationSaved] = useState(false);
   const open = trpc.clickMap.open.useMutation();
   const openRef = useRef(open.mutateAsync);
   openRef.current = open.mutateAsync;
@@ -451,7 +651,18 @@ function ClickMapPublicDocument() {
         key={`prep-${attempt}`}
         token={token}
         initial={data.preparation}
-        onSaved={() => setPreparationSaved(true)}
+        firstName={data.profile.firstName}
+        profileContext={data.profileContext}
+        mode={data.published ? "after" : "before"}
+        onReload={reload}
+        onSaved={(answers, updatedAt) => {
+          if (answers && updatedAt !== undefined)
+            setData(current =>
+              current
+                ? { ...current, preparation: { answers, updatedAt } }
+                : current
+            );
+        }}
       />
     ) : null;
   return (
@@ -510,6 +721,7 @@ function ClickMapPublicDocument() {
                     document={data.published}
                     firstName={data.profile.firstName}
                     gender={data.profile.gender}
+                    additions={data.preparation?.answers.additions}
                   />
                   <p className="text-xs leading-6 text-[#665a77]">
                     גרסה {data.publishedRevision ?? "—"} · פורסמה{" "}
@@ -524,30 +736,41 @@ function ClickMapPublicDocument() {
                       onReload={reload}
                     />
                   )}
+                  {preparation}
                   <details className="rounded-2xl border border-[#191265]/10 bg-white/50 p-4 sm:p-5">
-                    <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#191265]">
-                      תשובות ההכנה והשאלות לפגישה
-                      {preparationSaved ? " · נשמרו בעמוד הזה" : ""}
+                    <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium">
+                      הבסיס מהפרופיל שלך
                     </summary>
-                    <div className="pt-4">{preparation}</div>
+                    <div className="pt-3">
+                      <ClickMapProfile context={data.profileContext} />
+                    </div>
                   </details>
                 </>
               ) : (
                 <>
-                  <header className="rounded-3xl bg-[#f3eef8] p-6 sm:p-9">
-                    <p className="text-xs font-medium">לקראת הפגישה שלנו</p>
-                    <h1 className="mt-4 break-words text-3xl font-medium">
-                      {data.profile.firstName
-                        ? `${data.profile.firstName}, `
-                        : ""}
-                      נעים להכיר קצת יותר
-                    </h1>
-                    <p className="mt-4 max-w-2xl text-sm leading-7">
-                      כאן אפשר לשתף במה שחשוב לך לפני הפגישה. אחריה אכין את המפה
-                      האישית שלך, ואז תהיה לך אפשרות לקרוא ולדייק אותה יחד איתי.
+                  <header className="rounded-3xl bg-[#f3eef8] p-5 sm:p-8">
+                    <p className="text-xs font-medium">
+                      קליק אישי · {data.profile.firstName}
                     </p>
-                    <p className="mt-4 text-sm">בחום, הילית</p>
+                    <h1 className="mt-3 break-words text-2xl font-medium sm:text-3xl">
+                      כאן נבנה יחד את מפת הקליק שלך
+                    </h1>
+                    <p className="mt-3 max-w-2xl text-sm leading-7">
+                      {data.profileContext?.dna
+                        ? "כבר יש כאן את המידע שסיפרת בפרופיל ואת ה-DNA שלך. "
+                        : data.profileContext?.facts.length
+                          ? "כבר יש כאן את המידע שסיפרת בפרופיל. "
+                          : "נתחיל ממה שכבר סיפרת, ונוסיף את מה שחשוב לך עכשיו. "}
+                      כמה שאלות קצרות יעזרו לנו להכיר את מה שלא רואים בפרופיל;
+                      את השאר נשלים יחד בפגישה.
+                    </p>
+                    <p className="mt-3 max-w-2xl text-sm leading-7">
+                      אחריה תופיע כאן המפה האישית שלך, עם מקום לנקודות שלך
+                      ולדיוק משותף. אותו עמוד, לאורך הדרך.
+                    </p>
+                    <p className="mt-3 text-sm">בחום, הילית</p>
                   </header>
+                  <ClickMapProfile context={data.profileContext} />
                   {preparation}
                   <p className="text-xs leading-7 text-[#665a77]">
                     המפה עדיין לא פורסמה. שמירת תשובות אינה מפרסמת מפה ואינה

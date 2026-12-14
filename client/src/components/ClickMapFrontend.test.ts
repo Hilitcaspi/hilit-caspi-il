@@ -6,9 +6,16 @@ import ClickMapView, { clickMapDate, clickMapErrorCode } from "./ClickMapView";
 import ClickMapEditor, { clickMapSingleId } from "../pages/ClickMapEditor";
 import ClickMapPublic, {
   ClickMapPreparationForm,
+  clickMapInitialAnswers,
+  clickMapAnswerChanges,
   ClickMapResponseForm,
 } from "../pages/ClickMapPublic";
-import { emptyClickMap, type ClickMapDocument } from "@shared/clickMap";
+import ClickMapProfile from "./ClickMapProfileContext";
+import {
+  emptyClickMap,
+  type ClickMapDocument,
+  type ClickMapProfileContext,
+} from "@shared/clickMap";
 
 const mocks = vi.hoisted(() => ({
   auth: {
@@ -206,11 +213,12 @@ describe("public preparation and explicit response rendering", () => {
         onSaved: vi.fn(),
       })
     );
-    expect(html.match(/<textarea/g)).toHaveLength(10);
+    expect(html.match(/<textarea/g)).toHaveLength(15);
     expect(
       html.slice(0, html.indexOf("<details")).match(/<textarea/g)
     ).toHaveLength(4);
-    expect(html).toContain("עוד שש שאלות לפגישה");
+    expect(html).toContain("שש שאלות שנשלים יחד בפגישה");
+    expect(html).toContain("תרגולים קטנים לבחירה · לא חובה");
     expect(html).toContain('disabled=""');
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
@@ -295,8 +303,12 @@ describe("staff authorization and render contract", () => {
       for (const text of [
         "עריכת טיוטת מפת הקליק",
         "שמירת טיוטה",
-        "פרסום מפה ויצירת קישור חדש",
-        "קישור הכנה חדש",
+        "פרסום עדכון למפה",
+        "החלפת הקישור · ביטול הקודם",
+        "WhatsApp לפני הפגישה",
+        "WhatsApp המפה אחרי הפגישה",
+        "העתקת SMS לפני הפגישה",
+        "הורדת דף עבודה",
         "ביטול הקישור הקיים",
         "תגובה לגרסה קודמת",
         "SYNTHETIC_PREPARATION",
@@ -339,5 +351,197 @@ describe("frontend helpers", () => {
     expect(clickMapDate("2026-12-14T21:00:00Z")).toContain("23:00");
     expect(clickMapErrorCode({ data: { code: "CONFLICT" } })).toBe("CONFLICT");
     expect(clickMapErrorCode(new Error("private details"))).toBeUndefined();
+  });
+});
+const context: ClickMapProfileContext = {
+  facts: [{ key: "city", label: "מקום מגורים", value: "SYNTHETIC_CITY" }],
+  dna: {
+    code: "anchor",
+    label: "SYNTHETIC_DNA",
+    subtitle: "SYNTHETIC_DNA_SUBTITLE",
+  },
+  knownAnswers: {
+    family: "SYNTHETIC_FAMILY",
+    distance: "SYNTHETIC_DISTANCE",
+    pace: "SYNTHETIC_PACE",
+  },
+};
+
+describe("personal page profile and contribution hierarchy", () => {
+  it("shows only supplied profile facts and DNA with a source and no invented claims", () => {
+    const html = render(createElement(ClickMapProfile, { context }));
+    expect(html).toContain("SYNTHETIC_CITY");
+    expect(html).toContain("SYNTHETIC_DNA");
+    expect(html).toContain("מתוך הפרופיל ושאלון ה-DNA");
+    expect(html).not.toMatch(/MBTI|\d+%/);
+    expect(render(createElement(ClickMapProfile, {}))).toBe("");
+  });
+  it("prefills simple profile facts as editable starting points rather than detailed answers", () => {
+    const html = render(
+      createElement(ClickMapPreparationForm, {
+        token,
+        initial: null,
+        profileContext: context,
+        onSaved: vi.fn(),
+      })
+    );
+    expect(html).toContain("SYNTHETIC_FAMILY");
+    expect(html).toContain("זו אינה תשובה מלאה");
+    expect(html).toContain("נקודת פתיחה מתוך הפרופיל שלך");
+    expect(html).toContain("שש שאלות שנשלים יחד");
+    expect(mocks.mutate).not.toHaveBeenCalled();
+  });
+  it("keeps explicitly saved empty strings and saved nuance instead of replacing them with profile enums", () => {
+    expect(
+      clickMapInitialAnswers(
+        {
+          answers: { family: "", distance: "SYNTHETIC_NUANCE" },
+          updatedAt: 100,
+        },
+        context
+      )
+    ).toEqual({
+      family: "",
+      distance: "SYNTHETIC_NUANCE",
+      pace: "SYNTHETIC_PACE",
+    });
+    expect(
+      clickMapAnswerChanges(
+        { family: "existing", additions: "new words" },
+        { family: "existing" }
+      )
+    ).toEqual({ additions: "new words" });
+    expect(clickMapAnswerChanges({ family: "" }, { family: "old" })).toEqual({
+      family: "",
+    });
+  });
+  it("collapses saved before answers while exposing unanswered questions first", () => {
+    const html = render(
+      createElement(ClickMapPreparationForm, {
+        token,
+        initial: {
+          answers: { relationship: "SYNTHETIC_SAVED" },
+          updatedAt: 100,
+        },
+        onSaved: vi.fn(),
+      })
+    );
+    const firstDetails = html.indexOf("<details");
+    expect(html.slice(0, firstDetails)).not.toContain("SYNTHETIC_SAVED");
+    expect(html.slice(firstDetails)).toContain("SYNTHETIC_SAVED");
+    expect(html).toContain("התשובות שכבר נתת");
+    expect(html.slice(0, firstDetails).match(/<textarea/g)).toHaveLength(3);
+  });
+  it("after publishing exposes contributions and optional exercises, never a before-meeting form", () => {
+    const html = render(
+      createElement(ClickMapPreparationForm, {
+        token,
+        mode: "after",
+        initial: {
+          answers: {
+            relationship: "SYNTHETIC_KEEP",
+            additions: "SYNTHETIC_WORDS",
+            strength: "SYNTHETIC_STRENGTH",
+          },
+          updatedAt: 100,
+        },
+        onSaved: vi.fn(),
+      })
+    );
+    expect(html).toContain("SYNTHETIC_WORDS");
+    expect(html).toContain("SYNTHETIC_STRENGTH");
+    expect(html).not.toContain("SYNTHETIC_KEEP");
+    expect(html).not.toContain("לפני שניפגש");
+    expect(html).not.toContain("לקראת הפגישה");
+    expect(html.match(/<textarea/g)).toHaveLength(6);
+    expect(html).toContain("המילים שלך · תרגול שמור");
+    expect(mocks.mutate).not.toHaveBeenCalled();
+  });
+  it("shows saved written additions alongside the published map without altering the document", () => {
+    const before = JSON.stringify(synthetic);
+    const html = render(
+      createElement(ClickMapView, {
+        document: synthetic,
+        firstName: "SYNTHETIC",
+        gender: "female",
+        additions: "SYNTHETIC_OWNER_WORDS <script>x</script>",
+      })
+    );
+    expect(html).toContain("הנקודות שלך במפה");
+    expect(html).toContain("ולא סיכום של הילית");
+    expect(html).toContain("SYNTHETIC_OWNER_WORDS");
+    expect(html).toContain("&lt;script&gt;");
+    expect(JSON.stringify(synthetic)).toBe(before);
+  });
+});
+
+describe("staff sharing one active page and explicit incorporation", () => {
+  it("uses the supplied existing URL in manual WhatsApp with recipient and privacy attributes, without mutations", () => {
+    mocks.teamData = {
+      ...team(),
+      profile: { ...team().profile, phone: "0501234567" },
+      profileContext: context,
+      link: {
+        active: true,
+        url: `https://hilitcaspi.com/click-map#${token}`,
+        expiresAt: 1800000000000,
+      },
+    };
+    const html = render(createElement(ClickMapEditor));
+    expect(html).toContain('aria-label="שיתוף העמוד האישי ופרסום"');
+    expect(
+      html.match(/href="https:\/\/wa.me\/972501234567\?text=/g)
+    ).toHaveLength(2);
+    expect(html.match(/target="_blank"/g)).toHaveLength(2);
+    expect(html.match(/rel="noopener noreferrer"/g)).toHaveLength(2);
+    expect(html.match(/referrerPolicy="no-referrer"/g)).toHaveLength(2);
+    expect(html).toContain("נוסחי ההודעות");
+    expect(html).toContain(`https://hilitcaspi.com/click-map#${token}`);
+    expect(html).toContain("באותו עמוד ובאותו קישור פעיל");
+    expect(mocks.mutate).not.toHaveBeenCalled();
+  });
+  it("does not offer after-meeting WhatsApp until a map is published, and offers explicit creation if absent", () => {
+    mocks.teamData = {
+      ...team(),
+      published: null,
+      publishedRevision: null,
+      link: { active: false, url: null, expiresAt: null },
+    };
+    const html = render(createElement(ClickMapEditor));
+    expect(html).toContain("יצירת קישור אישי");
+    expect(html).not.toContain('href="https://wa.me/');
+    expect(mocks.mutate).not.toHaveBeenCalled();
+  });
+  it("explains legacy active URL null without automatically replacing it", () => {
+    mocks.teamData = {
+      ...team(),
+      link: { active: true, url: null, expiresAt: 1800000000000 },
+    };
+    const html = render(createElement(ClickMapEditor));
+    expect(html).toContain("החלפה מפורשת אחת");
+    expect(html).toContain("כל התשובות יישמרו");
+    expect(html).not.toContain('href="https://wa.me/');
+    expect(mocks.mutate).not.toHaveBeenCalled();
+  });
+  it("shows written additions and explicit draft incorporation with no automatic change or publish", () => {
+    const data = {
+      ...team(),
+      preparation: {
+        answers: {
+          additions: "SYNTHETIC_ADDITION",
+          nextStep: "SYNTHETIC_STEP",
+        },
+        updatedAt: 100,
+      },
+    };
+    const before = JSON.stringify(data.draft);
+    mocks.teamData = data;
+    const html = render(createElement(ClickMapEditor));
+    expect(html).toContain("SYNTHETIC_ADDITION");
+    expect(html).toContain("SYNTHETIC_STEP");
+    expect(html).toContain("שילוב בטיוטה · מה חשוב בחיפוש");
+    expect(html).toContain("שילוב בטיוטה · לשים לב בהיכרות");
+    expect(JSON.stringify(data.draft)).toBe(before);
+    expect(mocks.mutate).not.toHaveBeenCalled();
   });
 });

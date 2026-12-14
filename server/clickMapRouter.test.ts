@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { getTableColumns, getTableName } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
@@ -47,8 +47,20 @@ const profile = {
   questionnaireToken: "PRIVATE_QUESTIONNAIRE_TOKEN",
   questionnaireCompletedAt: null,
   dnaScores: "PRIVATE_DNA",
-  about: "PRIVATE_ABOUT",
-  partnerDescription: "PRIVATE_PARTNER_DESCRIPTION",
+  about: "Synthetic owner description",
+  partnerDescription: "Synthetic owner preference",
+};
+const profileContext = {
+  facts: [
+    { key: "about", label: "עליי", value: "Synthetic owner description" },
+    {
+      key: "partnerDescription",
+      label: "מה חשוב לי בזוגיות",
+      value: "Synthetic owner preference",
+    },
+  ],
+  dna: null,
+  knownAnswers: {},
 };
 const staffContext = () => ({
   req: {},
@@ -149,7 +161,7 @@ function harness(options: { profile?: any; row?: ClickMapRow | null } = {}) {
               );
         }
         const comparison = normalized.match(
-          /^(?:`\w+`\.)?`(\w+)`\s*(=|>)\s*\?$/
+          /^(?:binary )?(?:`\w+`\.)?`(\w+)`\s*(=|>)\s*(?:binary )?\?$/
         );
         if (comparison) {
           const [, column, op] = comparison;
@@ -293,11 +305,13 @@ function harness(options: { profile?: any; row?: ClickMapRow | null } = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(Date, "now").mockReturnValue(now);
+  vi.stubEnv("JWT_SECRET", "synthetic-click-map-test-secret-only");
   vi.stubGlobal("fetch", mocks.forbidden);
 });
 afterEach(() => {
   expect(mocks.forbidden).not.toHaveBeenCalled();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -469,7 +483,13 @@ describe("staff documents, saved snapshot, links and compare-and-swap", () => {
   it("getter returns exact empty draft revision zero and never inserts", async () => {
     const h = harness();
     expect(await h.caller.get({ singleId: 7 })).toEqual({
-      profile: { id: 7, firstName: "Synthetic", gender: "female" },
+      profile: {
+        id: 7,
+        firstName: "Synthetic",
+        gender: "female",
+        phone: "PRIVATE_PHONE",
+      },
+      profileContext,
       draft: emptyClickMap(),
       revision: 0,
       published: null,
@@ -477,7 +497,7 @@ describe("staff documents, saved snapshot, links and compare-and-swap", () => {
       publishedAt: null,
       preparation: null,
       response: null,
-      link: { active: false, expiresAt: null },
+      link: { active: false, expiresAt: null, url: null },
     });
     expect(h.writes).toHaveLength(0);
     expect(h.queries.every(query => query.sql.startsWith("select"))).toBe(true);
@@ -551,8 +571,8 @@ describe("staff documents, saved snapshot, links and compare-and-swap", () => {
     });
     const result = await h.caller.publish({ singleId: 7, expectedRevision: 2 });
     expect(result).toEqual({
-      token: expect.stringMatching(/^[a-f0-9]{64}$/),
-      expiresAt: now + 90 * 24 * 60 * 60 * 1000,
+      token: null,
+      expiresAt: now + 100000,
       revision: 2,
     });
     expect(h.row()).toMatchObject({
@@ -560,17 +580,17 @@ describe("staff documents, saved snapshot, links and compare-and-swap", () => {
       published_revision: 2,
       revision: 2,
       response_revision: 1,
-      share_token_hash: hash(result.token),
+      share_token_hash: hash(token),
       revoked_at: null,
     });
     expect(h.writes[0].values).not.toHaveProperty("draft_json");
-    expect(JSON.stringify(h.row())).not.toContain(result.token);
+    expect(JSON.stringify(h.row())).not.toContain(token);
     expect((await h.caller.get({ singleId: 7 })).response).toMatchObject({
       revision: 1,
       ...response,
     });
-    await expect(h.publicCaller.open({ token })).rejects.toMatchObject({
-      code: "NOT_FOUND",
+    expect(await h.publicCaller.open({ token })).toMatchObject({
+      publishedRevision: 2,
     });
   });
   it.each([
@@ -700,6 +720,7 @@ describe("public projection, token security and independent preparation/feedback
     const result = await h.publicCaller.open({ token });
     expect(result).toEqual({
       profile: { firstName: "Synthetic", gender: "female" },
+      profileContext,
       published: document,
       publishedRevision: 1,
       publishedAt: now - 1000,
@@ -773,7 +794,7 @@ describe("public projection, token security and independent preparation/feedback
           distance: "Thirty minutes",
         },
       })
-    ).toEqual({ saved: true });
+    ).toEqual({ saved: true, updatedAt: now });
     expect(h.row()).toMatchObject({
       preparation_json:
         '{"relationship":"Synthetic answer","distance":"Thirty minutes"}',
@@ -788,7 +809,7 @@ describe("public projection, token security and independent preparation/feedback
       updatedAt: now,
     });
   });
-  it.each([{}, { relationship: "   " }, { relationship: "", knowMe: "\n" }])(
+  it.each([{}, { relationship: undefined }])(
     "completely empty preparation is rejected without a DB call",
     async answers => {
       harness({ row: mapRow() });
@@ -962,6 +983,7 @@ describe("public open revalidates after the profile lookup yields", () => {
       const result = await open(h);
       expect(result).toEqual({
         profile: { firstName: "Synthetic", gender: "female" },
+        profileContext,
         published: latestDocument,
         publishedRevision: 3,
         publishedAt: now,
@@ -1244,7 +1266,7 @@ describe("strict bounded schema and source isolation", () => {
       expectedRevision: 1,
     });
     await h.publicCaller.respond({
-      token: published.token,
+      token: published.token!,
       publishedRevision: 1,
       response: { status: "correction", text: "Independent feedback" },
     });
@@ -1263,7 +1285,7 @@ describe("strict bounded schema and source isolation", () => {
             query.sql.includes("from `singles`")
         )
         .every(
-          query => !/email|phone|dna|questionnaire|adminNotes/.test(query.sql)
+          query => !/email|dnaScores|questionnaire|adminNotes/.test(query.sql)
         )
     ).toBe(true);
   });
@@ -1281,5 +1303,466 @@ describe("strict bounded schema and source isolation", () => {
       "UNIQUE KEY `click_maps_token_hash_uq` (`share_token_hash`)"
     );
     expect(migration).not.toMatch(/\b(?:ALTER|UPDATE|DELETE|INSERT|DROP)\b/i);
+  });
+});
+
+describe("recoverable stable HMAC links", () => {
+  const lifetime = 90 * 24 * 60 * 60 * 1000;
+  const derive = (singleId: number, expiry: number) =>
+    createHmac("sha256", "synthetic-click-map-test-secret-only")
+      .update(`hilit-caspi:click-map:share:v1:${singleId}:${expiry}`)
+      .digest("hex");
+  it("creates a deterministic link stored only as hash, recoverable across editor visits and publication", async () => {
+    const h = harness();
+    const link = await h.caller.createLink({ singleId: 7 });
+    expect(link.token).toBe(derive(7, now + lifetime));
+    expect(JSON.stringify(h.row())).not.toContain(link.token);
+    const getter = await h.caller.get({ singleId: 7 });
+    expect(getter.link).toEqual({
+      active: true,
+      expiresAt: link.expiresAt,
+      url: `https://hilitcaspi.com/click-map#${link.token}`,
+    });
+    await h.publicCaller.savePreparation({
+      token: link.token,
+      answers: {
+        strength: "Synthetic strength",
+        additions: "Synthetic additions",
+      },
+    });
+    await h.caller.save({ singleId: 7, expectedRevision: 0, document });
+    const published = await h.caller.publish({
+      singleId: 7,
+      expectedRevision: 1,
+    });
+    expect(published).toEqual({ ...link, revision: 1 });
+    expect(await h.publicCaller.open({ token: link.token })).toMatchObject({
+      publishedRevision: 1,
+      preparation: {
+        answers: {
+          strength: "Synthetic strength",
+          additions: "Synthetic additions",
+        },
+      },
+    });
+    expect((await h.caller.get({ singleId: 7 })).link.url).toBe(
+      getter.link.url
+    );
+    await h.caller.save({
+      singleId: 7,
+      expectedRevision: 1,
+      document: { ...document, intro: "Updated saved map" },
+    });
+    expect(
+      await h.caller.publish({ singleId: 7, expectedRevision: 2 })
+    ).toEqual({ ...link, revision: 2 });
+    expect(
+      (await h.publicCaller.open({ token: link.token })).published?.intro
+    ).toBe("Updated saved map");
+  });
+  it("publishes an absent link as recoverable and later preserves it", async () => {
+    const h = harness({
+      row: mapRow({ shareTokenHash: null, expiresAt: null }),
+    });
+    const link = await h.caller.publish({ singleId: 7, expectedRevision: 2 });
+    expect(link.token).toBe(derive(7, now + lifetime));
+    expect((await h.caller.get({ singleId: 7 })).link.url).toBe(
+      `https://hilitcaspi.com/click-map#${link.token}`
+    );
+    expect(
+      await h.caller.publish({ singleId: 7, expectedRevision: 2 })
+    ).toEqual(link);
+  });
+  it("same-clock explicit replacement increments expiry, isolates ids and does not reuse a revoked token", async () => {
+    const a = harness();
+    const first = await a.caller.createLink({ singleId: 7 });
+    const second = await a.caller.createLink({ singleId: 7 });
+    expect(second.expiresAt).toBe(first.expiresAt + 1);
+    expect(second.token).toBe(derive(7, second.expiresAt));
+    expect(second.token).not.toBe(first.token);
+    await a.caller.revoke({ singleId: 7 });
+    expect((await a.caller.get({ singleId: 7 })).link).toMatchObject({
+      active: false,
+      url: null,
+    });
+    const third = await a.caller.createLink({ singleId: 7 });
+    expect(third.expiresAt).toBe(second.expiresAt + 1);
+    expect(third.token).not.toBe(second.token);
+    const b = harness({ profile: { ...profile, id: 8 } });
+    const other = await b.caller.createLink({ singleId: 8 });
+    expect(other.expiresAt).toBe(first.expiresAt);
+    expect(other.token).toBe(derive(8, other.expiresAt));
+    expect(other.token).not.toBe(first.token);
+    await expect(
+      b.publicCaller.open({ token: first.token })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      b.publicCaller.savePreparation({
+        token: first.token,
+        answers: { additions: "Other owner" },
+      })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+  it("preserves a legacy active bearer and exposes no recovery URL until explicit rotation", async () => {
+    const h = harness({ row: mapRow() });
+    expect((await h.caller.get({ singleId: 7 })).link).toEqual({
+      active: true,
+      expiresAt: now + 100000,
+      url: null,
+    });
+    expect(
+      await h.caller.publish({ singleId: 7, expectedRevision: 2 })
+    ).toEqual({ token: null, expiresAt: now + 100000, revision: 2 });
+    expect(h.row().share_token_hash).toBe(hash(token));
+    expect((await h.publicCaller.open({ token })).publishedRevision).toBe(2);
+    const replacement = await h.caller.createLink({ singleId: 7 });
+    expect((await h.caller.get({ singleId: 7 })).link.url).toBe(
+      `https://hilitcaspi.com/click-map#${replacement.token}`
+    );
+    await expect(h.publicCaller.open({ token })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  });
+  it.each(["", "   "])(
+    "missing signing secret fails closed without insertion or random fallback (%s)",
+    async secret => {
+      vi.stubEnv("JWT_SECRET", secret);
+      const h = harness();
+      await expect(h.caller.createLink({ singleId: 7 })).rejects.toMatchObject({
+        code: "INTERNAL_SERVER_ERROR",
+      });
+      expect(h.writes).toHaveLength(0);
+      const published = harness({
+        row: mapRow({ shareTokenHash: null, expiresAt: null }),
+      });
+      await expect(
+        published.caller.publish({ singleId: 7, expectedRevision: 2 })
+      ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+      expect(published.writes).toHaveLength(0);
+    }
+  );
+  it("secret changes cannot falsely recover stored tokens, but do not invalidate legacy bearer lookup", async () => {
+    const h = harness();
+    const link = await h.caller.createLink({ singleId: 7 });
+    vi.stubEnv("JWT_SECRET", "different-synthetic-secret");
+    expect((await h.caller.get({ singleId: 7 })).link).toMatchObject({
+      active: true,
+      url: null,
+    });
+    expect(
+      (await h.publicCaller.open({ token: link.token })).published
+    ).toBeNull();
+    await h.caller.save({ singleId: 7, expectedRevision: 0, document });
+    expect(
+      await h.caller.publish({ singleId: 7, expectedRevision: 1 })
+    ).toEqual({ token: null, expiresAt: link.expiresAt, revision: 1 });
+  });
+  it("expired links expose no URL and publication rotates with a new expiry", async () => {
+    const expiry = now - 1;
+    const h = harness({
+      row: mapRow({
+        expiresAt: expiry,
+        shareTokenHash: hash(derive(7, expiry)),
+      }),
+    });
+    expect((await h.caller.get({ singleId: 7 })).link).toEqual({
+      active: false,
+      expiresAt: expiry,
+      url: null,
+    });
+    const result = await h.caller.publish({ singleId: 7, expectedRevision: 2 });
+    expect(result.token).toBe(derive(7, now + lifetime));
+    expect(result.expiresAt).toBe(now + lifetime);
+  });
+});
+
+describe("partial preparation contributions and exact observed-state CAS", () => {
+  const initial = {
+    relationship: "Existing relationship",
+    family: "Existing family",
+    strength: "Existing strength",
+    futureVision: "Existing vision",
+    beliefHolding: "Existing thought",
+    beliefOpening: "Existing opening",
+    nextStep: "Existing next step",
+    additions: "Existing additions",
+  };
+  it.each(["additions", "futureVision", "relationship"] as const)(
+    "explicitly clears only %s while preserving every other answer",
+    async key => {
+      const h = harness({
+        row: mapRow({ preparationJson: JSON.stringify(initial), preparationAt: now - 5 }),
+      });
+      expect(await h.publicCaller.savePreparation({
+        token,
+        expectedUpdatedAt: now - 5,
+        answers: { [key]: "   " },
+      })).toEqual({ saved: true, updatedAt: now });
+      expect(JSON.parse(h.row().preparation_json)).toEqual({ ...initial, [key]: "" });
+      expect((await h.caller.get({ singleId: 7 })).preparation?.answers[key]).toBe("");
+    }
+  );
+  it("merges partial answers preserving every unmentioned exercise/addition and keeps sources unchanged", async () => {
+    const h = harness({
+      row: mapRow({
+        preparationJson: JSON.stringify(initial),
+        preparationAt: now - 5,
+      }),
+    });
+    const sources = structuredClone(h.data.get("singles"));
+    const before = structuredClone(h.row());
+    expect(
+      await h.publicCaller.savePreparation({
+        token,
+        expectedUpdatedAt: now - 5,
+        answers: { distance: "New distance" },
+      })
+    ).toEqual({ saved: true, updatedAt: now });
+    expect(JSON.parse(h.row().preparation_json)).toEqual({
+      ...initial,
+      distance: "New distance",
+    });
+    expect(
+      await h.publicCaller.savePreparation({
+        token,
+        expectedUpdatedAt: now,
+        answers: { strength: "New strength", additions: "New additions" },
+      })
+    ).toEqual({ saved: true, updatedAt: now + 1 });
+    expect(JSON.parse(h.row().preparation_json)).toEqual({
+      ...initial,
+      distance: "New distance",
+      strength: "New strength",
+      additions: "New additions",
+    });
+    expect(h.row().draft_json).toBe(before.draft_json);
+    expect(h.row().response_json).toBe(before.response_json);
+    expect(h.row().revision).toBe(before.revision);
+    expect(h.data.get("singles")).toEqual(sources);
+    const update = h.writes[0].sql;
+    expect(update).toContain(
+      "binary `click_maps`.`preparation_json` = binary ?"
+    );
+    expect(update).toContain("`click_maps`.`preparation_at` = ?");
+    expect(update).toContain("`click_maps`.`share_token_hash` = ?");
+  });
+  it("null expectedUpdatedAt accepts only a never-saved row; a stale client cannot overwrite newer text", async () => {
+    const h = harness({ row: mapRow() });
+    expect(
+      await h.publicCaller.savePreparation({
+        token,
+        expectedUpdatedAt: null,
+        answers: { additions: "First text" },
+      })
+    ).toEqual({ saved: true, updatedAt: now });
+    const before = structuredClone(h.row());
+    await expect(
+      h.publicCaller.savePreparation({
+        token,
+        expectedUpdatedAt: null,
+        answers: { additions: "Stale text" },
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(
+      h.publicCaller.savePreparation({
+        token,
+        expectedUpdatedAt: now - 1,
+        answers: { additions: "Other stale text" },
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(h.row()).toEqual(before);
+  });
+  it.each([false, true])(
+    "same-clock concurrent saves yield one winner and no lost update, expected version supplied=%s",
+    async withExpected => {
+      const h = harness({
+        row: mapRow({
+          preparationJson: JSON.stringify(initial),
+          preparationAt: now,
+        }),
+      });
+      const version = withExpected ? { expectedUpdatedAt: now } : {};
+      const results = await Promise.allSettled([
+        h.publicCaller.savePreparation({
+          token,
+          ...version,
+          answers: { additions: "Writer A" },
+        }),
+        h.publicCaller.savePreparation({
+          token,
+          ...version,
+          answers: { additions: "Writer B" },
+        }),
+      ]);
+      expect(
+        results.filter(result => result.status === "fulfilled")
+      ).toHaveLength(1);
+      const failed = results.find(
+        result => result.status === "rejected"
+      ) as PromiseRejectedResult;
+      expect(failed.reason).toMatchObject({ code: "CONFLICT" });
+      expect(h.row().preparation_at).toBe(now + 1);
+      expect(JSON.parse(h.row().preparation_json)).toEqual({
+        ...initial,
+        additions: expect.stringMatching(/^Writer [AB]$/),
+      });
+      expect(h.writes).toHaveLength(1);
+      await expect(
+        h.publicCaller.savePreparation({
+          token,
+          expectedUpdatedAt: now,
+          answers: { additions: "Still stale" },
+        })
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+    }
+  );
+  it("exact JSON guard rejects a concurrent edit even if timestamp did not change", async () => {
+    const h = harness({
+      row: mapRow({
+        preparationJson: '{"additions":"Case sensitive"}',
+        preparationAt: now,
+      }),
+    });
+    h.beforeUpdate(() => {
+      h.row().preparation_json = '{"additions":"case sensitive"}';
+    });
+    await expect(
+      h.publicCaller.savePreparation({
+        token,
+        answers: { strength: "Contribution" },
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(h.row().preparation_json).toBe('{"additions":"case sensitive"}');
+    expect(h.writes).toHaveLength(0);
+  });
+  it("timestamp guard rejects a concurrent timestamp-only change", async () => {
+    const h = harness({
+      row: mapRow({
+        preparationJson: JSON.stringify(initial),
+        preparationAt: now,
+      }),
+    });
+    h.beforeUpdate(() => {
+      h.row().preparation_at = now + 1;
+    });
+    await expect(
+      h.publicCaller.savePreparation({
+        token,
+        answers: { strength: "Contribution" },
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(JSON.parse(h.row().preparation_json)).toEqual(initial);
+    expect(h.writes).toHaveLength(0);
+  });
+  it("explicit blank clears only a mentioned field and undefined direct-service fields preserve stored values", async () => {
+    const h = harness({
+      row: mapRow({
+        preparationJson: JSON.stringify(initial),
+        preparationAt: now - 1,
+      }),
+    });
+    await saveClickMapPreparation({
+      token,
+      answers: {
+        strength: undefined,
+        family: "",
+        additions: "New contribution",
+      },
+    });
+    expect(JSON.parse(h.row().preparation_json)).toEqual({
+      ...initial,
+      family: "",
+      additions: "New contribution",
+    });
+  });
+  it.each([-1, 0.5, Number.MAX_SAFE_INTEGER + 1, "wrong"])(
+    "invalid expected timestamp %s rejected before DB",
+    async expectedUpdatedAt => {
+      harness();
+      await expect(
+        clickMapRouter
+          .createCaller(publicContext() as any)
+          .savePreparation({
+            token,
+            answers: { additions: "Text" },
+            expectedUpdatedAt,
+          } as any)
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(mocks.getDb).not.toHaveBeenCalled();
+    }
+  );
+  it("stable publication during preparation does not rotate bearer or discard contribution", async () => {
+    const h = harness({ row: mapRow() });
+    h.beforeUpdate(() => {
+      h.row().published_revision = 2;
+    });
+    expect(
+      await h.publicCaller.savePreparation({
+        token,
+        answers: { additions: "Independent contribution" },
+      })
+    ).toEqual({ saved: true, updatedAt: now });
+    expect(JSON.parse(h.row().preparation_json)).toEqual({
+      additions: "Independent contribution",
+    });
+  });
+});
+
+describe("profile context public/team boundary", () => {
+  it("both getters share facts and canonical DNA; only staff profile includes phone", async () => {
+    const h = harness({
+      profile: {
+        ...profile,
+        age: 42,
+        city: "עיר בדיקה",
+        dnaType: "romantic",
+        hasKids: false,
+        numKids: 0,
+        shomerShabbat: false,
+        wantsKids: "open",
+        relationshipPace: "slow",
+        locationPreference: "close",
+      },
+      row: mapRow(),
+    });
+    const staff = await h.caller.get({ singleId: 7 });
+    const publicResult = await h.publicCaller.open({ token });
+    expect(publicResult.profileContext).toEqual(staff.profileContext);
+    expect(staff.profile).toEqual({
+      id: 7,
+      firstName: "Synthetic",
+      gender: "female",
+      phone: "PRIVATE_PHONE",
+    });
+    expect(publicResult.profile).toEqual({
+      firstName: "Synthetic",
+      gender: "female",
+    });
+    expect(publicResult.profileContext).toMatchObject({
+      dna: {
+        code: "romantic",
+        label: "הרומנטיקנית העמוקה",
+        subtitle: "עומק, רגש, חיבור נשמתי",
+      },
+    });
+    expect(JSON.stringify(publicResult)).not.toContain("PRIVATE_");
+    const selects = h.queries.filter(
+      query =>
+        query.sql.startsWith("select") && query.sql.includes("from `singles`")
+    );
+    expect(selects[0].sql).toContain("`phone`");
+    expect(selects[1].sql).not.toContain("`phone`");
+    for (const query of selects)
+      expect(query.sql).not.toMatch(
+        /lastName|email|adminNotes|dnaScores|questionnaireToken|matchingDifficultyNote/
+      );
+    expect(h.writes).toHaveLength(0);
+  });
+  it("missing phone remains explicit null on staff only", async () => {
+    const h = harness({ profile: { ...profile, phone: null }, row: mapRow() });
+    expect((await h.caller.get({ singleId: 7 })).profile.phone).toBeNull();
+    expect((await h.publicCaller.open({ token })).profile).not.toHaveProperty(
+      "phone"
+    );
   });
 });

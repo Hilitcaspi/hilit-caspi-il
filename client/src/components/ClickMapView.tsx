@@ -130,6 +130,7 @@ export type ClickMapViewProps = {
   firstName: string;
   gender: "male" | "female";
   preview?: boolean;
+  additions?: string;
 };
 
 export default function ClickMapView({
@@ -137,6 +138,7 @@ export default function ClickMapView({
   firstName,
   gender,
   preview = false,
+  additions,
 }: ClickMapViewProps) {
   return (
     <article
@@ -303,6 +305,21 @@ export default function ClickMapView({
           points={document.watchFor}
           tone="white"
         />
+
+        {additions?.trim() && (
+          <section
+            className="rounded-2xl border-r-4 border-[#ffe27c] bg-white/80 p-5 sm:p-7"
+            aria-label="הנקודות שלך במפה"
+          >
+            <h2 className="text-xl font-medium">הנקודות שלך במפה</h2>
+            <p className="mt-2 text-xs leading-6 text-[#665a77]">
+              המילים שלך · תוספות שנשמרו לצד המפה, ולא סיכום של הילית.
+            </p>
+            <blockquote className="mt-3 whitespace-pre-wrap break-words text-sm leading-7">
+              {additions}
+            </blockquote>
+          </section>
+        )}
 
         {document.openQuestions.length > 0 && (
           <section
