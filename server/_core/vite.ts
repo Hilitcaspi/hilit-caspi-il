@@ -5,6 +5,7 @@ import { nanoid } from "nanoid";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import viteConfig from "../../vite.config";
+import { isClickMapPath, stripClickMapAnalyticsHtml } from "../../shared/clickMapPrivacy";
 import {
   applySeoPageHeaders,
   isPageRequest,
@@ -136,6 +137,7 @@ export async function setupVite(app: Express, server: Server) {
       }
       const seoPage = await prepareSeoPage(template, url);
       let page = await vite.transformIndexHtml(url, seoPage.html);
+      if (isClickMapPath(url)) page = stripClickMapAnalyticsHtml(page);
       // Vite's normal CSS is JS-injected. Block first paint of blog pre-render
       // until the same app stylesheet is available; keep runtime/HMR injection.
       if (seoPage.html.includes('data-seo-prerender="true"')) {

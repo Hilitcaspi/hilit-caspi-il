@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import { CLICK_MAP_QUESTIONS, clickMapDocumentSchema, clickMapPreparationSchema, clickMapPublishable, clickMapResponseSchema, clickMapShareUrl, emptyClickMap } from "../shared/clickMap";
+
+describe("click map document contract", () => {
+  it("allows an empty draft but requires relationship and at least one priority to publish", () => {
+    const doc=clickMapDocumentSchema.parse(emptyClickMap());expect(clickMapPublishable(doc)).toBe(false);
+    expect(clickMapPublishable({...doc,relationship:"קשר רציני",priorities:[{title:"שיחה",detail:"שיחה פתוחה",source:"said"}]})).toBe(true);
+  });
+  it("rejects unknown diagnosis or score fields",()=>expect(clickMapDocumentSchema.safeParse({...emptyClickMap(),mbti:"INFJ",score:97}).success).toBe(false));
+  it("rejects duplicate compass areas",()=>expect(clickMapDocumentSchema.safeParse({...emptyClickMap(),compass:Array(2).fill({area:"direction",summary:"קשר",kind:"anchor",source:"said"})}).success).toBe(false));
+  it("bounds text and point arrays",()=>{
+    expect(clickMapDocumentSchema.safeParse({...emptyClickMap(),intro:"x".repeat(1801)}).success).toBe(false);
+    expect(clickMapDocumentSchema.safeParse({...emptyClickMap(),priorities:Array(9).fill({title:"כיוון",detail:"קשר",source:"said"})}).success).toBe(false);
+  });
+  it("has four preparation and six meeting questions",()=>{
+    expect(CLICK_MAP_QUESTIONS.filter(q=>q.phase==="before")).toHaveLength(4);expect(CLICK_MAP_QUESTIONS.filter(q=>q.phase==="meeting")).toHaveLength(6);
+    expect(new Set(CLICK_MAP_QUESTIONS.map(q=>q.id)).size).toBe(10);
+  });
+  it("allows partial preparation without unknown questions",()=>{
+    expect(clickMapPreparationSchema.parse({relationship:"קשר יציב"})).toEqual({relationship:"קשר יציב"});
+    expect(clickMapPreparationSchema.safeParse({privateDiagnoses:"x"}).success).toBe(false);
+  });
+  it.each(["correction","clarify"])("requires content for %s",status=>expect(clickMapResponseSchema.safeParse({status,text:" "}).success).toBe(false));
+  it("accepts explicit approval without imposing a correction",()=>expect(clickMapResponseSchema.parse({status:"approved",text:""}).status).toBe("approved"));
+  it("uses a fixed origin and fragment only for the bearer",()=>{
+    const token="a".repeat(64);const url=new URL(clickMapShareUrl(token));expect(url.origin).toBe("https://hilitcaspi.com");expect(url.pathname).toBe("/click-map");expect(url.search).toBe("");expect(url.hash).toBe("#"+token);
+    expect(()=>clickMapShareUrl("javascript:alert(1)")).toThrow();
+  });
+});

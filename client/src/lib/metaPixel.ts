@@ -2,6 +2,7 @@
 // Purchases are isolated to the verified Israeli campaign pixel.
 import { getUtmParams } from "./utils";
 import { ISRAEL_META_PIXEL_ID } from "@shared/metaPurchasePolicy";
+import { isClickMapPath } from "@shared/clickMapPrivacy";
 
 declare global {
   interface Window {
@@ -9,13 +10,12 @@ declare global {
   }
 }
 
-/**
- * Hidden UTM fields attached to every tracked event.
- * These are NEVER rendered in the UI — they are read from the URL / stored
- * campaign data and sent only inside the pixel event payload, so leads and
- * purchases can be attributed to their traffic source (utm_source /
- * utm_medium / utm_campaign).
- */
+/** Private conversation maps never enter a marketing pixel, including SPA navigation. */
+function canTrackPixel(): boolean {
+  return typeof window !== "undefined" && !isClickMapPath(window.location.pathname) && typeof window.fbq === "function";
+}
+
+/** Campaign fields are hidden, sanitized by the existing UTM helper, and never UI content. */
 function hiddenUtmFields(): Record<string, string> {
   const u = getUtmParams();
   const out: Record<string, string> = {};
@@ -28,14 +28,12 @@ function hiddenUtmFields(): Record<string, string> {
 }
 
 export function trackLead(params?: { content_name?: string; value?: number; currency?: string }) {
-  if (typeof window !== "undefined" && window.fbq) {
-    window.fbq("track", "Lead", { ...(params || {}), currency: params?.currency || "ILS", ...hiddenUtmFields() });
-  }
+  if (canTrackPixel()) window.fbq("track", "Lead", { ...(params || {}), currency: params?.currency || "ILS", ...hiddenUtmFields() });
 }
 
 export function trackPurchase(params: { value: number; currency?: string; content_name?: string; content_ids?: string[]; content_type?: "product"; eventID?: string }): boolean {
   if (!params.eventID || !Number.isFinite(params.value) || params.value <= 0) return false;
-  if (typeof window !== "undefined" && typeof window.fbq === "function") {
+  if (canTrackPixel()) {
     const eventData = {
       value: params.value,
       currency: params.currency || "ILS",
@@ -50,19 +48,13 @@ export function trackPurchase(params: { value: number; currency?: string; conten
 }
 
 export function trackViewContent(params?: { content_name?: string; content_category?: string }) {
-  if (typeof window !== "undefined" && window.fbq) {
-    window.fbq("track", "ViewContent", { ...(params || {}), ...hiddenUtmFields() });
-  }
+  if (canTrackPixel()) window.fbq("track", "ViewContent", { ...(params || {}), ...hiddenUtmFields() });
 }
 
 export function trackCompleteRegistration(params?: { content_name?: string }) {
-  if (typeof window !== "undefined" && window.fbq) {
-    window.fbq("track", "CompleteRegistration", { ...(params || {}), ...hiddenUtmFields() });
-  }
+  if (canTrackPixel()) window.fbq("track", "CompleteRegistration", { ...(params || {}), ...hiddenUtmFields() });
 }
 
 export function trackInitiateCheckout(params?: { value?: number; currency?: string; content_name?: string }) {
-  if (typeof window !== "undefined" && window.fbq) {
-    window.fbq("track", "InitiateCheckout", { ...(params || {}), ...hiddenUtmFields() });
-  }
+  if (canTrackPixel()) window.fbq("track", "InitiateCheckout", { ...(params || {}), ...hiddenUtmFields() });
 }

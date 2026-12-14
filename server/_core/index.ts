@@ -66,6 +66,14 @@ async function startServer() {
   app.use(express.json({ limit: "10mb" }));
   app.use(express.urlencoded({ limit: "10mb", extended: true }));
   app.use(cookieParser());
+  app.use((req, res, next) => {
+    if (req.path.startsWith("/api/trpc/") && req.path.includes("clickMap.")) {
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      res.setHeader("Referrer-Policy", "no-referrer");
+    }
+    next();
+  });
 
   // Rate limiting — protect against abuse and DoS
   // General API: 200 requests per minute per IP
@@ -1128,6 +1136,8 @@ async function startServer() {
           const { resetDb } = await import('../db');
           resetDb();
         }
+        // Personal map errors stay in their private API; never forward summary data in email alerts.
+        if (path?.startsWith("clickMap.")) return;
         // Email an alert on real server errors. Skip expected client-side errors
         // (bad input, unauthorized, forbidden, not-found) to avoid inbox noise.
         const code = error?.code;

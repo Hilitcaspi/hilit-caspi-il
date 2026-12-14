@@ -14,6 +14,7 @@ import {
   transientQueryRetryDelay,
 } from "@/lib/queryRetry";
 import { disableNativeScrollRestoration, resetViewportScroll } from "@/lib/scrollNavigation";
+import { isClickMapPath } from "@shared/clickMapPrivacy";
 
 // Do this before React and lazy pages render, not after browser restoration.
 if (!["matchbyhilit.com", "www.matchbyhilit.com"].includes(window.location.hostname)) {
@@ -22,7 +23,7 @@ if (!["matchbyhilit.com", "www.matchbyhilit.com"].includes(window.location.hostn
 }
 
 // Initialize behavior tracking (Hotjar-style)
-initBehaviorTracker();
+if (!isClickMapPath(window.location.pathname)) initBehaviorTracker();
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -53,7 +54,7 @@ queryClient.getQueryCache().subscribe(event => {
   if (event.type === "updated" && event.action.type === "error") {
     const error = event.query.state.error;
     redirectToLoginIfUnauthorized(error);
-    console.error("[API Query Error]", error);
+    if (!isClickMapPath(window.location.pathname)) console.error("[API Query Error]", error);
   }
 });
 
@@ -61,7 +62,7 @@ queryClient.getMutationCache().subscribe(event => {
   if (event.type === "updated" && event.action.type === "error") {
     const error = event.mutation.state.error;
     redirectToLoginIfUnauthorized(error);
-    console.error("[API Mutation Error]", error);
+    if (!isClickMapPath(window.location.pathname)) console.error("[API Mutation Error]", error);
   }
 });
 

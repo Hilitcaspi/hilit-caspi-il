@@ -332,6 +332,14 @@
     },
     {
       "path": "/en"
+    },
+    {
+      "path": "/click-map",
+      "title": "מפת הקליק האישית שלך"
+    },
+    {
+      "path": "/crm/click-map/:singleId",
+      "title": "מפת קליק — עורך צוות"
     }
   ]
 }

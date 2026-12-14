@@ -8,6 +8,7 @@
  */
 
 import { getMarketingUtmParams } from "./acquisitionTracking";
+import { isClickMapPath } from "@shared/clickMapPrivacy";
 
 declare global {
   interface Window {
@@ -36,6 +37,7 @@ function hiddenUtmFields(): Record<string, string | null> {
 
 function push(event: Record<string, unknown>) {
   if (typeof window === "undefined") return;
+  if (isClickMapPath(window.location.pathname)) return;
   try {
     window.dataLayer = window.dataLayer || [];
     window.dataLayer.push({ ...event, ...hiddenUtmFields() });

@@ -1,4 +1,5 @@
 /** Fire-and-forget tracking. Public behavior is anonymous v2; legacy callers remain supported. */
+import { isClickMapPath } from "@shared/clickMapPrivacy";
 import { CHECKOUT_FUNNEL_ACTION, sanitizeLandingPath, type CheckoutReason, type CheckoutStage } from "@shared/checkoutFunnel";
 import { marketingUtmParams, sanitizeMarketingPagePath } from "@shared/marketingAttributionStorage";
 import {
@@ -64,6 +65,7 @@ export function getBehaviorContext(page?: string): BehaviorMetadata | undefined 
 
 export function track(payload: TrackPayload): void {
   try {
+    if (isClickMapPath(payload.page || "") || (typeof window !== "undefined" && isClickMapPath(window.location.pathname))) return;
     const { utmSource, utmMedium, utmCampaign, utmContent, page, ...event } = payload;
     const explicitBundle = ["utmSource", "utmMedium", "utmCampaign", "utmContent"].some(field => Object.prototype.hasOwnProperty.call(payload, field));
     const utm = explicitBundle ? marketingUtmParams({ utmSource, utmMedium, utmCampaign, utmContent }) : getMarketingUtmParams();

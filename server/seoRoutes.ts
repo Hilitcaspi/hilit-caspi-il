@@ -12,6 +12,7 @@ import {
   parseEditorialTags,
 } from "../shared/editorialPaths";
 import { isNovemberBundleOfferActive } from "../shared/novemberBundleOffer";
+import { isClickMapPath, stripClickMapAnalyticsHtml } from "../shared/clickMapPrivacy";
 import {
   BLOG_MATCHMAKING_CLASSES as matchmakingStyles,
   BLOG_MATCHMAKING_COPY as matchmakingCopy,
@@ -344,6 +345,7 @@ export type SeoPage = {
   status: number;
   noindex: boolean;
   transientError?: boolean;
+  sensitive?: boolean;
 };
 export async function prepareSeoPage(
   template: string,
@@ -355,6 +357,12 @@ export async function prepareSeoPage(
   // Keep the existing English injection and US site behavior unchanged.
   if (path === "/en" || path.startsWith("/en/"))
     return { html: template, status: 200, noindex: isPrivatePage(path) };
+  if (isClickMapPath(path)) return {
+    html: composeSeoHtml(stripClickMapAnalyticsHtml(template), {
+      title: "מפת הקליק האישית שלך | הילית כספי", description: "עמוד אישי לשאלות הכנה ולדיוק סיכום הפגישה עם הילית.", noindex: true,
+    }, null),
+    status: 200, noindex: true, sensitive: true,
+  };
   if (isPrivatePage(path))
     return {
       html: composeSeoHtml(
@@ -450,9 +458,10 @@ export async function prepareSeoPage(
 export function applySeoPageHeaders(res: Response, page: SeoPage): void {
   res.setHeader(
     "Cache-Control",
-    page.noindex || page.transientError ? "no-store" : "no-cache"
+    page.sensitive ? "private, no-store" : page.noindex || page.transientError ? "no-store" : "no-cache"
   );
   if (page.noindex) res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  if (page.sensitive) res.setHeader("Referrer-Policy", "no-referrer");
 }
 export function buildSitemap(posts: SitemapPost[]): string {
   const urls = PUBLIC_SITEMAP_PATHS.map(

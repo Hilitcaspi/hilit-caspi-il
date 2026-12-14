@@ -77,6 +77,7 @@ export const PRIVATE_ROUTE_PREFIXES = Object.freeze([
   "/profile",
   "/my-profile",
   "/join",
+  "/click-map",
   "/matches",
   "/upload-photo",
   "/thank-you",

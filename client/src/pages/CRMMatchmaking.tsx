@@ -2090,6 +2090,7 @@ export default function CRMMatchmaking() {
                     >
                       <HeartHandshake size={14} aria-hidden="true" />{single.isPersonalMatchmaking ? "הסרה מקליק אישי" : "העברה לקליק אישי"}
                     </button>
+                    {single.isPersonalMatchmaking && <a href={`/crm/click-map/${single.id}`} onClick={e => e.stopPropagation()} className="inline-flex min-h-11 items-center rounded-full border border-violet-300 bg-[#f3eef8] px-3 py-1.5 text-xs font-bold text-[#191265] hover:bg-violet-100" title="שאלות הכנה, מפה אישית ואישור הסיכום">מפת קליק</a>}
                     <button type="button" onClick={(e) => { e.stopPropagation(); setVipWeekly.mutate({ id: single.id, enabled: !(single as any).isVipWeekly }); }} disabled={setVipWeekly.isPending} className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold transition-all ${(single as any).isVipWeekly ? "bg-yellow-200 text-yellow-900" : "bg-gray-100 text-gray-500 hover:bg-yellow-100 hover:text-yellow-800"}`} title={(single as any).isVipWeekly ? "הסר מהתאמות VIP" : "העבר להתאמות VIP"}>
                       <Sun size={12} fill="currentColor" />{(single as any).isVipWeekly ? "VIP" : "VIP"}
                     </button>

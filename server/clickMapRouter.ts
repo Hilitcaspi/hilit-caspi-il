@@ -1,0 +1,104 @@
+import { TRPCError } from "@trpc/server";
+import { z } from "zod";
+import {
+  clickMapDocumentSchema,
+  clickMapPreparationSchema,
+  clickMapResponseSchema,
+  clickMapRevisionSchema,
+  clickMapTokenSchema,
+} from "../shared/clickMap";
+import { publicProcedure, router, teamProcedure } from "./_core/trpc";
+import {
+  createClickMapLink,
+  getClickMap,
+  openClickMap,
+  publishClickMap,
+  respondToClickMap,
+  revokeClickMapLink,
+  saveClickMap,
+  saveClickMapPreparation,
+} from "./clickMapService";
+
+// Privacy middleware runs before authentication and input parsing, including on
+// failures. concat reuses the existing teamProcedure unchanged.
+const privateProcedure = publicProcedure.use(async ({ ctx, next }) => {
+  ctx.res.setHeader("Cache-Control", "private, no-store");
+  ctx.res.setHeader("Pragma", "no-cache");
+  ctx.res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
+  ctx.res.setHeader("Referrer-Policy", "no-referrer");
+  const result = await next();
+  if (!result.ok && result.error.code === "INTERNAL_SERVER_ERROR") {
+    // Never forward SQL/provider details or personal data as error causes.
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "לא ניתן לטעון את המפה כרגע",
+    });
+  }
+  return result;
+});
+const staffProcedure = privateProcedure.concat(teamProcedure);
+const singleIdSchema = z.number().int().positive().max(2147483647);
+const singleInput = z.object({ singleId: singleIdSchema }).strict();
+const tokenInput = z.object({ token: clickMapTokenSchema }).strict();
+
+export const clickMapRouter = router({
+  get: staffProcedure
+    .input(singleInput)
+    .query(({ input }) => getClickMap(input)),
+  save: staffProcedure
+    .input(
+      z
+        .object({
+          singleId: singleIdSchema,
+          expectedRevision: clickMapRevisionSchema,
+          document: clickMapDocumentSchema,
+        })
+        .strict()
+    )
+    .mutation(({ input }) => saveClickMap(input)),
+  publish: staffProcedure
+    .input(
+      z
+        .object({
+          singleId: singleIdSchema,
+          expectedRevision: clickMapRevisionSchema,
+        })
+        .strict()
+    )
+    .mutation(({ input }) => publishClickMap(input)),
+  createLink: staffProcedure
+    .input(singleInput)
+    .mutation(({ input }) => createClickMapLink(input)),
+  revoke: staffProcedure
+    .input(singleInput)
+    .mutation(({ input }) => revokeClickMapLink(input)),
+  // All bearer operations use POST bodies, never GET query strings.
+  open: privateProcedure
+    .input(tokenInput)
+    .mutation(({ input }) => openClickMap(input)),
+  savePreparation: privateProcedure
+    .input(
+      z
+        .object({
+          token: clickMapTokenSchema,
+          answers: clickMapPreparationSchema.refine(
+            answers =>
+              Object.values(answers).some(answer => Boolean(answer?.trim())),
+            "יש למלא לפחות תשובה אחת"
+          ),
+        })
+        .strict()
+    )
+    .mutation(({ input }) => saveClickMapPreparation(input)),
+  respond: privateProcedure
+    .input(
+      z
+        .object({
+          token: clickMapTokenSchema,
+          publishedRevision: clickMapRevisionSchema,
+          response: clickMapResponseSchema,
+        })
+        .strict()
+    )
+    .mutation(({ input }) => respondToClickMap(input)),
+});

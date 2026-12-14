@@ -5,6 +5,7 @@ import GrowWallet from "@/components/GrowWallet";
 import PersonalMatchmakingStories from "@/components/PersonalMatchmakingStories";
 import PersonalMatchmakingJourney from "@/components/PersonalMatchmakingJourney";
 import PersonalMatchmakingMedia from "@/components/PersonalMatchmakingMedia";
+import PersonalMatchmakingMapBenefit from "@/components/PersonalMatchmakingMapBenefit";
 import { track } from "@/lib/track";
 import { trackLead, trackViewContent } from "@/lib/metaPixel";
 import { PERSONAL_MATCHMAKING_FAQ, PERSONAL_MATCHMAKING_OFFER } from "@shared/personalMatchmakingOffer";
@@ -15,7 +16,7 @@ const HERO_IMG = "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosH
 const ABOUT_IMG = "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-about_1da3754a.jpg";
 const CAMPAIGN = "personal_matchmaking_3m5matches";
 const WHATSAPP_URL = "https://wa.me/972552442334?text=" + encodeURIComponent("היי הילית, אשמח לפרטים על קליק אישי, הפגישה איתך והחיפוש האישי אחריה.");
-const includes = ["60 דקות איתי, הילית כספי, באופן אישי", "חיפוש ובחירה אישית של לפחות 5 הצעות", "הסבר למה אני מאמינה בכל חיבור", "תקשורת אישית בוואטסאפ לדיוק ההצעות", "כניסה למאגר והמשך חברות גם לאחר המסלול", "המשך חיפוש עד השלמת 5 הצעות, ללא תוספת תשלום"];
+const includes = ["60 דקות איתי, הילית כספי, באופן אישי", "מפת קליק אישית אחרי הפגישה, לדיוק ואישור שלך", "חיפוש ובחירה אישית של לפחות 5 הצעות", "הסבר למה אני מאמינה בכל חיבור", "תקשורת אישית בוואטסאפ לדיוק ההצעות", "כניסה למאגר והמשך חברות גם לאחר המסלול", "המשך חיפוש עד השלמת 5 הצעות, ללא תוספת תשלום"];
 
 export default function PersonalMatchmakingSales() {
   const [showSticky, setShowSticky] = useState(false);
@@ -131,6 +132,8 @@ export default function PersonalMatchmakingSales() {
           <p className="mt-4 text-xs leading-6 text-[#746c7c]">שלושת החודשים מתחילים בפגישה שלנו. אם לא הושלמו 5 הצעות בתקופה הזו, אני ממשיכה לחפש עד השלמתן ללא תשלום נוסף.</p>
         </div>
       </section>
+
+      <PersonalMatchmakingMapBenefit />
 
       <section id="why" className="border-y border-[#191265]/8 bg-[#f1eadf] px-5 py-9 md:px-8 md:py-14">
         <div className="mx-auto grid max-w-5xl items-start gap-6 md:grid-cols-[.8fr_1.2fr] md:gap-14">

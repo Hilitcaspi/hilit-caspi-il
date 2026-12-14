@@ -14,6 +14,7 @@ import ClientSeoHead from "@/components/ClientSeoHead";
 import PrivacyFooter from "@/components/PrivacyFooter";
 import PageScrollReset from "@/components/PageScrollReset";
 import BackToTop from "@/components/BackToTop";
+import { isClickMapPath, clickMapNavigationRequiresReload } from "@shared/clickMapPrivacy";
 
 // Eagerly loaded (critical path)
 import DnaQuiz from "@/pages/DnaQuiz";
@@ -62,6 +63,8 @@ const PersonalMatchmakingSales = lazy(() => import("@/pages/PersonalMatchmakingS
 const PersonalMatchmakingResume = lazy(() => import("@/pages/PersonalMatchmakingResume"));
 const TermsPersonalMatchmaking = lazy(() => import("@/pages/TermsPersonalMatchmaking"));
 const PersonalMatchmakingLaunchRedirect = lazy(() => import("@/pages/PersonalMatchmakingLaunchRedirect"));
+const ClickMapEditor = lazy(() => import("@/pages/ClickMapEditor"));
+const ClickMapPublic = lazy(() => import("@/pages/ClickMapPublic"));
 const MatchRespond = lazy(() => import("@/pages/MatchRespond"));
 const MatchOutcomeFeedback = lazy(() => import("@/pages/MatchOutcomeFeedback"));
 const TestimonialFeedback = lazy(() => import("@/pages/TestimonialFeedback"));
@@ -447,14 +450,36 @@ function HeRouter() {
   );
 }
 
+function ClickMapRouter() {
+  return <>
+    <ClientSeoHead />
+    <Suspense fallback={<div dir="rtl" className="min-h-screen bg-[#fbf8f2] p-8 text-center text-[#191265]">מפת הקליק נטענת...</div>}>
+      <Switch>
+        <Route path="/click-map" component={ClickMapPublic} />
+        <Route path="/crm/click-map/:singleId" component={ClickMapEditor} />
+        <Route component={NotFound} />
+      </Switch>
+    </Suspense>
+  </>;
+}
+
 function App() {
+  const [location] = useLocation();
+  const documentPath = useRef(window.location.pathname);
   const usMode = isUsDomain();
+  const clickMapMode = !usMode && isClickMapPath(location);
+  const requiresNewDocument = !usMode && clickMapNavigationRequiresReload(documentPath.current, location);
+  useEffect(() => {
+    if (requiresNewDocument) window.location.reload();
+  }, [requiresNewDocument, location]);
+  // Never mount personal content inside a document whose marketing runtime is alive.
+  if (requiresNewDocument) return <div dir="rtl" role="status" className="min-h-screen bg-[#fbf8f2] p-8 text-center text-[#191265]">פותחת את העמוד...</div>;
   return (
     <ErrorBoundary>
       <ThemeProvider defaultTheme="light">
         <TooltipProvider>
           <Toaster />
-          {usMode ? <UsRouter /> : <HeRouter />}
+          {clickMapMode ? <ClickMapRouter /> : usMode ? <UsRouter /> : <HeRouter />}
         </TooltipProvider>
       </ThemeProvider>
     </ErrorBoundary>

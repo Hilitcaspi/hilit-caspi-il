@@ -117,6 +117,7 @@ import { isSafeBlogCoverImage, sanitizeBlogContent } from "./blogContent";
 import { mergePersonalMatchmakingArticles, personalMatchmakingArticle } from "../shared/personalMatchmakingArticles";
 import { hanukkah80Price, isHanukkah80Code, isHanukkah80Product } from "../shared/hanukkah80Offer";
 import { personalMatchmakingRouter } from "./personalMatchmakingRouter";
+import { clickMapRouter } from "./clickMapRouter";
 import { databaseDemographicsFiltersSchema } from "../shared/databaseDemographics";
 import { getDatabaseDemographics } from "./databaseDemographics";
 
@@ -700,6 +701,7 @@ export async function generateMatchesForSingle(singleId: number, gender: "female
 // ─── App Router ───────────────────────────────────────────────────────────────
 export const appRouter = router({
   personalMatchmaking: personalMatchmakingRouter,
+  clickMap: clickMapRouter,
   system: systemRouter,
   serviceHealth: router({
     check: publicProcedure.query(() => getServiceHealth()),
