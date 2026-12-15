@@ -13,7 +13,13 @@ const buttonClass =
 const shareClass = `${buttonClass} border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100`;
 
 /** Staff-only convenience control. No mutations, token creation or sending. */
-export default function ClickMapQuickShare({ singleId }: { singleId: number }) {
+export default function ClickMapQuickShare({
+  singleId,
+  direct = false,
+}: {
+  singleId: number;
+  direct?: boolean;
+}) {
   const { user, loading, error } = useAuth();
   const authorized =
     !loading &&
@@ -38,6 +44,7 @@ export default function ClickMapQuickShare({ singleId }: { singleId: number }) {
       key={`${singleId}:${user?.id ?? "staff"}`}
       singleId={singleId}
       authorized={authorized}
+      direct={direct}
     />
   );
 }
@@ -45,16 +52,18 @@ export default function ClickMapQuickShare({ singleId }: { singleId: number }) {
 function QuickShareControls({
   singleId,
   authorized,
+  direct,
 }: {
   singleId: number;
   authorized: boolean;
+  direct: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
   const query = trpc.clickMap.get.useQuery(
     { singleId },
     {
-      enabled: authorized && expanded,
+      enabled: authorized && (direct || expanded),
       retry: false,
       staleTime: 0,
       refetchOnMount: "always",
@@ -69,7 +78,7 @@ function QuickShareControls({
   let messages: ReturnType<typeof buildClickMapMessages> | null = null;
   let unavailable = "";
 
-  if (expanded && !loading) {
+  if ((direct || expanded) && !loading) {
     if (query.isError)
       unavailable =
         "לא ניתן לטעון מצב שיתוף עדכני. ייתכן שהפרופיל אינו זמין לקליק אישי. לא נוצרה מפה ולא הוחלף קישור.";
@@ -109,12 +118,113 @@ function QuickShareControls({
   // helper's after -> before fallback, or send preparation for an after map.
   const publishedBefore = data?.published?.phase === "before";
   const canBefore = Boolean(messages && publishedBefore);
-  const canAfter = Boolean(messages && data?.published && !publishedBefore);
+  const publishedAfter =
+    data?.published?.phase === "after" || data?.published?.phase === undefined;
+  const canAfter = Boolean(messages && data?.published && publishedAfter);
   const readyText = canBefore
     ? messages!.beforeWhatsApp
     : canAfter
       ? messages!.afterWhatsApp
       : null;
+
+  if (direct) {
+    const reason = loading
+      ? "טוענת את מצב השיתוף… השיתוף מושבת עד לסיום הטעינה."
+      : unavailable
+        ? unavailable.split(". ")[0]
+        : messages && !canBefore && !canAfter
+          ? "שלב המפה המפורסמת אינו נתמך; יש לבדוק בעורך."
+          : "";
+    const actions = [
+      {
+        phase: "before",
+        label: "מפה לפני",
+        ariaLabel: "שליחת מפת קליק ב־WhatsApp לפני הפגישה",
+        available: canBefore,
+        text: messages?.beforeWhatsApp,
+        disabledReason:
+          "מפת הכנה לפני הפגישה אינה מפורסמת; יש לפרסם אותה בעורך.",
+      },
+      {
+        phase: "after",
+        label: "מפה אחרי",
+        ariaLabel: "שליחת מפת קליק ב־WhatsApp אחרי הפגישה",
+        available: canAfter,
+        text: messages?.afterWhatsApp,
+        disabledReason: "סיכום אחרי הפגישה אינו מפורסם; יש לפרסם אותו בעורך.",
+      },
+    ];
+    return (
+      <div
+        dir="rtl"
+        data-testid={`click-map-direct-share-${singleId}`}
+        aria-label="שיתוף מפת קליק ב־WhatsApp"
+        aria-busy={loading}
+        className="min-w-0 max-w-full text-[#191265] [overflow-wrap:anywhere]"
+        onClick={event => event.stopPropagation()}
+      >
+        <div className="flex min-w-0 max-w-full flex-wrap gap-1.5">
+          {actions.map(action => {
+            const title = action.available
+              ? `${action.ariaLabel} — טיוטת הודעה בלבד; יש לבדוק נמען ונוסח ולשלוח ידנית.`
+              : `${action.ariaLabel} — ${reason || action.disabledReason}`;
+            return action.available ? (
+              <a
+                key={action.phase}
+                data-testid={`click-map-quick-share-${action.phase}-${singleId}`}
+                aria-label={action.ariaLabel}
+                title={title}
+                href={clickMapWhatsAppUrl(data?.profile.phone, action.text!)}
+                target="_blank"
+                rel="noopener noreferrer"
+                referrerPolicy="no-referrer"
+                onClick={event => event.stopPropagation()}
+                className={shareClass}
+              >
+                <MessageCircle size={14} aria-hidden="true" />
+                {action.label}
+              </a>
+            ) : (
+              <button
+                key={action.phase}
+                type="button"
+                data-testid={`click-map-quick-share-${action.phase}-${singleId}`}
+                aria-label={action.ariaLabel}
+                title={title}
+                disabled
+                onClick={event => event.stopPropagation()}
+                className={shareClass}
+              >
+                <MessageCircle size={14} aria-hidden="true" />
+                {action.label}
+              </button>
+            );
+          })}
+        </div>
+        {reason && (
+          <p
+            role={query.isError ? "alert" : "status"}
+            title={unavailable || reason}
+            className="mt-1 text-xs leading-4 text-[#665a77]"
+          >
+            {reason}{" "}
+            <a
+              href={`/crm/click-map/${singleId}`}
+              onClick={event => event.stopPropagation()}
+              className="inline-flex min-h-9 items-center font-medium underline underline-offset-4"
+            >
+              פתיחת עורך מפת הקליק
+            </a>
+          </p>
+        )}
+        {readyText && !clickMapWhatsAppPhone(data?.profile.phone) && (
+          <p role="status" className="mt-1 text-xs leading-4 text-[#665a77]">
+            אין מספר טלפון יחיד ותקין; יש לבחור את האדם המתאים ידנית ב־WhatsApp.
+          </p>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -186,7 +296,12 @@ function QuickShareControls({
                 WhatsApp לפני הפגישה
               </a>
             ) : (
-              <button type="button" disabled className={shareClass}>
+              <button
+                type="button"
+                data-testid={`click-map-quick-share-before-${singleId}`}
+                disabled
+                className={shareClass}
+              >
                 WhatsApp לפני הפגישה
               </button>
             )}
@@ -205,7 +320,12 @@ function QuickShareControls({
                 WhatsApp אחרי הפגישה
               </a>
             ) : (
-              <button type="button" disabled className={shareClass}>
+              <button
+                type="button"
+                data-testid={`click-map-quick-share-after-${singleId}`}
+                disabled
+                className={shareClass}
+              >
                 WhatsApp אחרי הפגישה
               </button>
             )}

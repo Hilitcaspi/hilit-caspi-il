@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import sync_playwright, expect
 
 PROJECT = Path(__file__).resolve().parents[1]
-ROOT = Path('/home/ubuntu/click-compact-ops/browser'); ROOT.mkdir(parents=True, exist_ok=True)
+ROOT = Path(os.getenv('QA_OUTPUT_DIR', '/home/ubuntu/click-compact-ops/browser')); ROOT.mkdir(parents=True, exist_ok=True)
 HARNESS = PROJECT / 'client/src/ClickCompact.qa.tsx'
 BASE = 'http://localhost:3000'
 NOW = 1797330000000
@@ -37,7 +37,7 @@ const q=new QueryClient({defaultOptions:{queries:{retry:false}}});
 const c=trpc.createClient({links:[httpBatchLink({url:"/api/trpc",transformer:superjson})]});
 const mode=new URLSearchParams(location.search).get("mode");
 const view=(id:number)=>{document.body.dataset.viewed=String(id)};
-createRoot(document.getElementById("root")!).render(<trpc.Provider client={c} queryClient={q}><QueryClientProvider client={q}><main dir="rtl" className="mx-auto max-w-3xl p-3">{mode==="collapse"?<><Purchases onFindMatch={view} onViewProfile={view}/><h2 data-testid="below-click-list">אנשי קליק נגישים מיד</h2></>:mode?.startsWith("share")||mode==="unauthorized"?<Share singleId={1}/>:<Candidates singleId={1} firstName="נועם" onViewProfile={view}/>}</main><Toaster/></QueryClientProvider></trpc.Provider>);
+createRoot(document.getElementById("root")!).render(<trpc.Provider client={c} queryClient={q}><QueryClientProvider client={q}><main dir="rtl" className="mx-auto max-w-3xl p-3">{mode==="collapse"?<><Purchases onFindMatch={view} onViewProfile={view}/><h2 data-testid="below-click-list">אנשי קליק נגישים מיד</h2></>:mode?.startsWith("direct")||mode==="unauthorized-direct"?<Share singleId={1} direct/>:mode?.startsWith("share")||mode==="unauthorized"?<Share singleId={1}/>:<Candidates singleId={1} firstName="נועם" onViewProfile={view}/>}</main><Toaster/></QueryClientProvider></trpc.Provider>);
 '''
 HTML = '''<!doctype html><html lang="he"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script type="module">import RefreshRuntime from '/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>(type)=>type;window.__vite_plugin_react_preamble_installed__=true;</script></head><body><div id="root"></div><script type="module" src="/src/ClickCompact.qa.tsx"></script></body></html>'''
 def ok(data): return {'result': {'data': {'json': data}}}
@@ -75,7 +75,7 @@ class Case:
                 data = (inputs.get(str(index), {}) if batch else inputs).get('json', {})
                 self.calls.append({'name': name, 'data': data, 'method': request.method})
                 purchases = [self.purchase()] + ([self.purchase(11)] if self.scenario == 'multi-cycle' else [])
-                if name == 'auth.me': out = ok({'id': 99, 'role': 'user' if self.scenario == 'unauthorized' else 'admin', 'name': 'צוות בדיקה', 'email': 'team@example.test'})
+                if name == 'auth.me': out = ok({'id': 99, 'role': 'user' if self.scenario in ['unauthorized', 'unauthorized-direct'] else 'admin', 'name': 'צוות בדיקה', 'email': 'team@example.test'})
                 elif name == 'personalMatchmaking.listPurchases': out = ok({'items': purchases, 'nextCursor': None})
                 elif name == 'personalMatchmaking.candidates': out = ok({'items': self.state['items'], 'hasMore': False, 'purchases': purchases})
                 elif name == 'personalMatchmaking.searchCandidates': out = ok({'items': [PERSON], 'hasMore': False})
@@ -89,8 +89,9 @@ class Case:
                         self.state['items'] = [item for item in self.state['items'] if item['id'] != row['id']] + [row]; out = ok({'saved': True, 'revision': row['revision']})
                 elif name == 'clickMap.get':
                     doc = copy.deepcopy(DOC)
-                    if self.scenario in ['share-before', 'crm']: doc['phase'] = 'before'
-                    out = fail() if self.scenario == 'share-error' else ok({'profile': {**SINGLE}, 'profileContext': {'photoUrl': PHOTO, 'facts': [], 'dna': {'code': 'anchor', 'label': 'העוגן היציב', 'subtitle': 'סינתטי'}, 'knownAnswers': {}}, 'published': None if self.scenario == 'share-missing' else doc, 'publishedRevision': 1, 'publishedAt': NOW, 'draft': doc, 'revision': 1, 'preparation': {'answers': {}, 'updatedAt': NOW}, 'refinement': None, 'completion': None, 'response': None, 'link': {'active': self.scenario != 'share-missing', 'url': 'https://hilitcaspi.com/click-map#' + TOKEN, 'expiresAt': NOW + 7776000000}})
+                    if self.scenario in ['share-before', 'direct-before', 'crm']: doc['phase'] = 'before'
+                    missing = self.scenario in ['share-missing', 'direct-missing']
+                    out = fail() if self.scenario in ['share-error', 'direct-error'] else ok({'profile': {**SINGLE}, 'profileContext': {'photoUrl': PHOTO, 'facts': [], 'dna': {'code': 'anchor', 'label': 'העוגן היציב', 'subtitle': 'סינתטי'}, 'knownAnswers': {}}, 'published': None if missing else doc, 'publishedRevision': 1, 'publishedAt': NOW, 'draft': doc, 'revision': 1, 'preparation': {'answers': {}, 'updatedAt': NOW}, 'refinement': None, 'completion': None, 'response': None, 'link': {'active': not missing, 'url': 'https://hilitcaspi.com/click-map#' + TOKEN, 'expiresAt': NOW + 7776000000}})
                 elif name in ['matchmaking.listSingles', 'admin.getAllSingles']: out = ok([SINGLE])
                 elif name == 'matchmaking.getCrmMatchIndex': out = ok([])
                 elif name == 'matchmaking.getResponseSummaries': out = ok({})
@@ -114,6 +115,30 @@ class Case:
         self.page.get_by_test_id(f'click-map-quick-share-trigger-{id}').click()
         panel = self.page.get_by_test_id(f'click-map-quick-share-panel-{id}')
         expect(panel).to_be_visible(); expect(panel).to_have_attribute('aria-busy', 'false'); return panel
+    def direct(self, phase=None):
+        controls = self.page.get_by_test_id('click-map-direct-share-1')
+        expect(controls).to_be_visible()
+        before = controls.get_by_test_id('click-map-quick-share-before-1')
+        after = controls.get_by_test_id('click-map-quick-share-after-1')
+        expect(before).to_be_visible(); expect(after).to_be_visible()
+        expect(self.page.get_by_test_id('click-map-quick-share-trigger-1')).to_have_count(0)
+        self.check(any(call['name'] == 'clickMap.get' and call['method'] == 'GET' for call in self.calls), 'direct controls load read-only map without opening a menu')
+        if phase is None:
+            expect(before).to_be_disabled(); expect(after).to_be_disabled()
+            expect(controls.locator('a[href^="https://wa.me/"]')).to_have_count(0)
+            expect(controls.locator('a[href="/crm/click-map/1"]')).to_be_visible()
+        else:
+            link, disabled = (before, after) if phase == 'before' else (after, before)
+            expect(link).to_have_attribute('target', '_blank'); expect(disabled).to_be_disabled()
+            href = link.get_attribute('href'); decoded = parse_qs(urlsplit(href).query)['text'][0]
+            self.check(urlsplit(href).path == '/972500000000', 'direct exact normalized recipient')
+            self.check('https://hilitcaspi.com/click-map#' + TOKEN in decoded, 'direct original map link')
+            self.check(('לקראת הפגישה' if phase == 'before' else 'זה הסיכום מהפגישה') in decoded, 'direct correct phase message')
+            self.check('noopener' in link.get_attribute('rel') and 'noreferrer' in link.get_attribute('rel'), 'direct private native WhatsApp link')
+            self.page.evaluate('''() => {document.addEventListener('click', event => {const a=event.target.closest('a[href^="https://wa.me/"]');if(a){document.body.dataset.qaShare=a.href;event.preventDefault();}}, {capture:true});}''')
+            link.click()
+            self.check(self.page.locator('body').get_attribute('data-qa-share') == href, 'one direct click selects the exact prepared WhatsApp link; external navigation intercepted')
+        self.overflow('two visible direct controls')
     def run(self):
         self.page.goto(BASE + ('/crm/matchmaking?tab=unmatched' if self.scenario == 'crm' else '/__qa_click_compact?mode=' + self.scenario), wait_until='networkidle')
         if self.scenario == 'crm':
@@ -121,8 +146,8 @@ class Case:
             top = self.page.get_by_role('button', name='רכישות קליק אישי', exact=True); expect(top).to_have_attribute('aria-expanded', 'false')
             member = self.page.locator('[data-waiting-member="1"]'); expect(member).to_be_visible()
             self.check(not any(call['name'] == 'personalMatchmaking.listPurchases' for call in self.calls), 'actual CRM never fetched collapsed purchases')
-            self.open_share(); self.overflow('actual CRM with share expanded')
-            self.page.get_by_test_id('click-map-quick-share-trigger-1').click()
+            self.direct('before'); self.overflow('actual CRM with direct sharing')
+            expect(member.get_by_role('heading', name='היסטוריית התאמות', exact=True)).to_have_count(0)
             notebook = member.get_by_test_id('click-candidates-disclosure-1'); expect(notebook).to_have_attribute('aria-expanded', 'false')
             notebook.click(); member.get_by_role('button', name='הוספת פוטנציאל מהמאגר', exact=True).click()
             note = member.get_by_role('textbox', name='הערות לצוות', exact=True); note.fill('טיוטת קליק ישירה')
@@ -158,9 +183,13 @@ class Case:
             self.check(self.state['items'][0]['purchaseId'] == (11 if self.scenario == 'multi-cycle' else 10), 'same exact internal purchase ID')
             self.check(self.count() == 1, 'only explicit actual offered counts')
             self.overflow('compact saved candidate')
-        elif self.scenario == 'unauthorized':
+        elif self.scenario in ['unauthorized', 'unauthorized-direct']:
             expect(self.page.get_by_test_id('click-map-quick-share-trigger-1')).to_have_count(0)
+            expect(self.page.get_by_test_id('click-map-direct-share-1')).to_have_count(0)
             self.check([call['name'] for call in self.calls] == ['auth.me'], 'unauthorized no private query')
+        elif self.scenario.startswith('direct'):
+            self.direct('before' if self.scenario == 'direct-before' else 'after' if self.scenario == 'direct-after' else None)
+            self.check(not any(call['method'] == 'POST' for call in self.calls), 'direct sharing never mutates or creates a map or link')
         else:
             self.check(not any(call['name'] == 'clickMap.get' for call in self.calls), 'lazy map query')
             panel = self.open_share()
@@ -183,7 +212,7 @@ class Case:
         self.check(not self.unknown, 'all API calls explicitly synthetic and known')
         self.check(not any(path.startswith('/api') for path in self.forwarded), 'no API was forwarded to live server')
         self.check(not any(call['name'].startswith(('clickMap.save', 'clickMap.publish', 'clickMap.create', 'clickMap.rotate')) for call in self.calls), 'sharing read-only')
-        if self.width == 390 and self.scenario in ['crm', 'collapse', 'share-before', 'share-after']:
+        if self.width == 390 and self.scenario in ['crm', 'collapse', 'share-before', 'share-after', 'direct-before', 'direct-after', 'direct-missing', 'direct-error']:
             self.page.screenshot(path=str(ROOT / f'{self.scenario}-390.png'), full_page=True)
         return {'width': self.width, 'scenario': self.scenario, 'passed': True, 'checks': self.checks, 'calls': self.calls, 'allAPIsSynthetic': True}
 

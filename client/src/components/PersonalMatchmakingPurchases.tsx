@@ -104,7 +104,7 @@ export default function PersonalMatchmakingPurchases({ onFindMatch, onViewProfil
               <button type="button" disabled={!row.singleId || row.status === "pending_profile" || row.status === "requires_review"} onClick={() => row.singleId && onFindMatch(row.singleId)} className="min-h-10 rounded-lg border border-violet-200 px-3 py-2 text-xs font-bold text-[#191265] disabled:opacity-40">חיפוש התאמה לפרופיל</button>
               {row.singleId && <a href={`/crm/click-map/${row.singleId}`} className="inline-flex min-h-10 items-center rounded-lg bg-[#f3eef8] px-3 py-2 text-xs font-bold text-[#191265] hover:bg-violet-100">מפת קליק אישית</a>}
             </div>
-            {row.singleId && <div className="mt-2"><ClickMapQuickShare singleId={row.singleId} /></div>}
+            {row.singleId && <div className="mt-2"><ClickMapQuickShare singleId={row.singleId} direct /></div>}
             <details className="mt-2 text-xs text-[#655774]">
               <summary className="min-h-9 cursor-pointer font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300">התאמות ומעקב</summary>
               {row.singleId && <PersonalMatchmakingCandidates singleId={row.singleId} preferredPurchaseId={row.id} firstName={row.fullName || undefined} onSaved={refresh} onViewProfile={onViewProfile} />}

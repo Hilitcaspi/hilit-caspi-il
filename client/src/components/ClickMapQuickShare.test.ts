@@ -482,3 +482,258 @@ describe("identity, authorization, and pending-request boundaries", () => {
     expect(queryOptions().enabled).toBe(false);
   });
 });
+
+const renderDirect = (singleId = 7) =>
+  render(
+    singleId,
+    createElement(ClickMapQuickShare, { singleId, direct: true })
+  );
+const directControl = (phase: "before" | "after", singleId = 7) =>
+  host.querySelector<HTMLButtonElement | HTMLAnchorElement>(
+    `[data-testid="click-map-quick-share-${phase}-${singleId}"]`
+  )!;
+
+describe("always-visible direct map share", () => {
+  it("shows both compact controls immediately and enables a read-only staff GET without expansion", async () => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(320);
+    await renderDirect();
+    const wrapper = host.querySelector<HTMLElement>(
+      '[data-testid="click-map-direct-share-7"]'
+    )!;
+    expect(wrapper).not.toBeNull();
+    expect(wrapper.className).toContain("min-w-0");
+    expect(wrapper.className).toContain("max-w-full");
+    expect(wrapper.querySelector(".flex-wrap")).not.toBeNull();
+    expect(
+      wrapper.querySelectorAll('[data-testid^="click-map-quick-share-"]')
+    ).toHaveLength(2);
+    expect(directControl("before").textContent?.trim()).toBe("מפה לפני");
+    expect(directControl("after").textContent?.trim()).toBe("מפה אחרי");
+    for (const phase of ["before", "after"] as const) {
+      expect(directControl(phase).className).toContain("min-h-9");
+      expect(directControl(phase).getAttribute("aria-label")).toContain(
+        "שליחת מפת קליק"
+      );
+      expect(directControl(phase).title).toContain("הפגישה");
+    }
+    expect(button("שיתוף מפת קליק")).toBeUndefined();
+    expect(mocks.query.mock.calls.at(-1)![0]).toEqual({ singleId: 7 });
+    expect(queryOptions()).toMatchObject({
+      enabled: true,
+      retry: false,
+      staleTime: 0,
+      refetchOnMount: "always",
+      refetchOnWindowFocus: false,
+    });
+    expect(mocks.refetch).not.toHaveBeenCalled();
+    // jsdom checks the responsive structure; actual narrow-screen layout is browser QA.
+  });
+
+  it.each(["loading", "auth error", "anonymous", "ordinary user"])(
+    "does not auto-query or expose direct controls for %s",
+    async mode => {
+      mocks.auth.loading = mode === "loading";
+      mocks.auth.error = mode === "auth error" ? new Error("synthetic") : null;
+      mocks.auth.user =
+        mode === "anonymous"
+          ? null
+          : { role: mode === "ordinary user" ? "user" : "admin" };
+      await renderDirect();
+      expect(host.textContent).toBe("");
+      expect(mocks.query).not.toHaveBeenCalled();
+    }
+  );
+
+  it("auto-loads for an explicit team member only", async () => {
+    mocks.auth.user = { id: 102, role: "user", isTeamMember: true };
+    await renderDirect();
+    expect(queryOptions().enabled).toBe(true);
+    expect(shareLinks()).toHaveLength(1);
+    mocks.query.mockClear();
+    mocks.auth.user = { id: 102, role: "user", isTeamMember: "true" as any };
+    await renderDirect();
+    expect(host.textContent).toBe("");
+    expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  it.each(["before", "after", undefined] as const)(
+    "enables only the published %s phase (legacy means after) and opens a native manual draft",
+    async phase => {
+      mocks.data.published.phase = phase;
+      mocks.data.draft.phase = phase === "before" ? "after" : "before";
+      await renderDirect();
+      const enabledPhase = phase === "before" ? "before" : "after";
+      const disabledPhase = phase === "before" ? "after" : "before";
+      const link = directControl(enabledPhase) as HTMLAnchorElement;
+      const disabled = directControl(disabledPhase) as HTMLButtonElement;
+      expect(shareLinks()).toHaveLength(1);
+      expect(link.tagName).toBe("A");
+      expect(disabled.tagName).toBe("BUTTON");
+      expect(disabled.disabled).toBe(true);
+      expect(disabled.title).toContain(
+        disabledPhase === "before" ? "אינה מפורסמת" : "אינו מפורסם"
+      );
+      expect(link.target).toBe("_blank");
+      expect(link.rel).toBe("noopener noreferrer");
+      expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
+      expect(link.title).toContain("לשלוח ידנית");
+      const expected = buildClickMapMessages({
+        firstName: mocks.data.profile.firstName,
+        url,
+        document: mocks.data.published,
+        preparation: mocks.data.preparation.answers,
+        profileContext: mocks.data.profileContext,
+      })[enabledPhase === "before" ? "beforeWhatsApp" : "afterWhatsApp"];
+      expect(new URL(link.href).pathname).toBe("/972501234567");
+      expect(new URL(link.href).searchParams.get("text")).toBe(expected);
+      expect(expected).not.toContain("UNSAVED_DRAFT_QUESTION");
+      expect(expected).not.toContain("REFINEMENT_NOT_PUBLICATION");
+      expect(mocks.refetch).not.toHaveBeenCalled();
+    }
+  );
+
+  it("keeps both controls disabled with an editor recovery for an unsupported published stage", async () => {
+    mocks.data.published.phase = "unsupported";
+    await renderDirect();
+    expect(shareLinks()).toHaveLength(0);
+    for (const phase of ["before", "after"] as const) {
+      expect((directControl(phase) as HTMLButtonElement).disabled).toBe(true);
+      expect(directControl(phase).title).toContain(
+        "שלב המפה המפורסמת אינו נתמך"
+      );
+    }
+    expect(host.querySelector('a[href="/crm/click-map/7"]')).not.toBeNull();
+    expect(host.textContent).not.toContain(url);
+  });
+
+  it.each(["pending", "background fetching"])(
+    "keeps initial controls visible but disabled during %s, then enables the correct link",
+    async state => {
+      mocks.pending = state === "pending";
+      mocks.fetching = state === "background fetching";
+      await renderDirect();
+      for (const phase of ["before", "after"] as const) {
+        expect((directControl(phase) as HTMLButtonElement).disabled).toBe(true);
+        expect(directControl(phase).title).toContain("השיתוף מושבת");
+      }
+      expect(shareLinks()).toHaveLength(0);
+      expect(host.textContent).not.toContain(url);
+      expect(
+        host
+          .querySelector('[data-testid="click-map-direct-share-7"]')
+          ?.getAttribute("aria-busy")
+      ).toBe("true");
+      mocks.pending = false;
+      mocks.fetching = false;
+      await renderDirect();
+      expect(directControl("before").tagName).toBe("A");
+      expect((directControl("after") as HTMLButtonElement).disabled).toBe(true);
+    }
+  );
+
+  it.each([
+    ["missing", "לא נמצאה מפת קליק"],
+    ["unpublished", "טרם פורסמה מפה"],
+    ["error", "לא ניתן לטעון מצב שיתוף עדכני"],
+  ])(
+    "shows a compact %s reason and editor recovery without automatic repair",
+    async (state, message) => {
+      if (state === "missing") mocks.data = undefined;
+      if (state === "unpublished") mocks.data.published = null;
+      if (state === "error") mocks.error = true;
+      await renderDirect();
+      expect(shareLinks()).toHaveLength(0);
+      for (const phase of ["before", "after"] as const) {
+        expect((directControl(phase) as HTMLButtonElement).disabled).toBe(true);
+        expect(directControl(phase).title).toContain(message);
+      }
+      expect(host.textContent).toContain(message);
+      expect(host.querySelector('a[href="/crm/click-map/7"]')).not.toBeNull();
+      if (state === "error")
+        expect(host.querySelector('[role="alert"]')).not.toBeNull();
+      expect(host.textContent).not.toContain(url);
+      expect(host.textContent).not.toContain("UNSAVED_DRAFT_QUESTION");
+      expect(mocks.refetch).not.toHaveBeenCalled();
+    }
+  );
+
+  it("rejects the previous identity's result and placeholder data during automatic reload", async () => {
+    await renderDirect();
+    expect(shareLinks()).toHaveLength(1);
+    mocks.fetching = true;
+    await renderDirect(8);
+    expect(queryOptions().enabled).toBe(true);
+    expect(mocks.query.mock.calls.at(-1)![0]).toEqual({ singleId: 8 });
+    expect(shareLinks()).toHaveLength(0);
+    expect(directControl("before", 8)).not.toBeNull();
+    mocks.fetching = false;
+    await renderDirect(8);
+    expect(shareLinks()).toHaveLength(0);
+    expect(host.textContent).not.toContain("SYNTHETIC_NAME_7");
+    expect(host.textContent).not.toContain(url);
+    mocks.data = fixture(8);
+    mocks.placeholder = true;
+    await renderDirect(8);
+    expect(shareLinks()).toHaveLength(0);
+    mocks.placeholder = false;
+    await renderDirect(8);
+    expect(new URL(shareLinks()[0].href).searchParams.get("text")).toContain(
+      "SYNTHETIC_NAME_8"
+    );
+  });
+
+  it("clears direct links on authorization loss and withholds them during a staff identity reload", async () => {
+    await renderDirect();
+    mocks.auth.error = new Error("synthetic session failure");
+    mocks.query.mockClear();
+    await renderDirect();
+    expect(host.textContent).toBe("");
+    expect(mocks.query).not.toHaveBeenCalled();
+    mocks.auth.error = null;
+    mocks.auth.user = { id: 102, role: "admin" };
+    mocks.fetching = true;
+    await renderDirect();
+    expect(queryOptions().enabled).toBe(true);
+    expect(shareLinks()).toHaveLength(0);
+    expect((directControl("before") as HTMLButtonElement).disabled).toBe(true);
+    mocks.fetching = false;
+    await renderDirect();
+    expect(shareLinks()).toHaveLength(1);
+  });
+
+  it("stops all direct control and recovery clicks without a popup or async refetch", async () => {
+    const rowClick = vi.fn();
+    const popup = vi.spyOn(window, "open");
+    const row = () =>
+      createElement(
+        "div",
+        { onClick: rowClick },
+        createElement(ClickMapQuickShare, { singleId: 7, direct: true })
+      );
+    await render(7, row());
+    for (const control of host.querySelectorAll("a, button")) {
+      control.addEventListener("click", event => event.preventDefault(), {
+        once: true,
+      });
+      await act(async () => {
+        control.dispatchEvent(
+          new MouseEvent("click", { bubbles: true, cancelable: true })
+        );
+      });
+    }
+    mocks.data = undefined;
+    await render(7, row());
+    const editor = host.querySelector('a[href="/crm/click-map/7"]')!;
+    editor.addEventListener("click", event => event.preventDefault(), {
+      once: true,
+    });
+    await act(async () => {
+      editor.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true })
+      );
+    });
+    expect(rowClick).not.toHaveBeenCalled();
+    expect(popup).not.toHaveBeenCalled();
+    expect(mocks.refetch).not.toHaveBeenCalled();
+  });
+});
