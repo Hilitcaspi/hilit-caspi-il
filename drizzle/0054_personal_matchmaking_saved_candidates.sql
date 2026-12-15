@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS `personal_matchmaking_saved_candidates` (
+  `id` varchar(36) NOT NULL,
+  `owner_single_id` int NOT NULL,
+  `candidate_single_id` int NOT NULL,
+  `status` enum('potential','offered','archived') NOT NULL,
+  `purchase_id` int DEFAULT NULL,
+  `match_date` varchar(10) DEFAULT NULL,
+  `notes` varchar(2000) NOT NULL,
+  `revision` int NOT NULL,
+  `created_at` bigint NOT NULL,
+  `updated_at` bigint NOT NULL,
+  `created_by_actor_type` enum('admin','team') DEFAULT NULL,
+  `created_by_actor_id` int DEFAULT NULL,
+  `updated_by_actor_type` enum('admin','team') DEFAULT NULL,
+  `updated_by_actor_id` int DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `personal_saved_owner_candidate_uq` (`owner_single_id`,`candidate_single_id`),
+  KEY `personal_saved_owner_updated_idx` (`owner_single_id`,`updated_at`),
+  KEY `personal_saved_purchase_idx` (`purchase_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

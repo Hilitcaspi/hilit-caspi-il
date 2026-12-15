@@ -94,3 +94,26 @@ export const personalMatchmakingExternalProposals = mysqlTable("personal_matchma
   candidateIdx: uniqueIndex("personal_external_purchase_candidate_uq").on(t.purchaseId, t.candidateKey),
 }));
 export type PersonalMatchmakingExternalProposal = typeof personalMatchmakingExternalProposals.$inferSelect;
+
+/** Staff shortlist/manual declarations only; never dispatches or changes a match. */
+export const personalMatchmakingSavedCandidates = mysqlTable("personal_matchmaking_saved_candidates", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  ownerSingleId: int("owner_single_id").notNull(),
+  candidateSingleId: int("candidate_single_id").notNull(),
+  status: mysqlEnum("status", ["potential", "offered", "archived"]).notNull(),
+  purchaseId: int("purchase_id"),
+  matchDate: varchar("match_date", { length: 10 }),
+  notes: varchar("notes", { length: 2000 }).notNull(),
+  revision: int("revision").notNull(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  createdByActorType: mysqlEnum("created_by_actor_type", ["admin", "team"]),
+  createdByActorId: int("created_by_actor_id"),
+  updatedByActorType: mysqlEnum("updated_by_actor_type", ["admin", "team"]),
+  updatedByActorId: int("updated_by_actor_id"),
+}, t => ({
+  ownerCandidateIdx: uniqueIndex("personal_saved_owner_candidate_uq").on(t.ownerSingleId, t.candidateSingleId),
+  ownerUpdatedIdx: index("personal_saved_owner_updated_idx").on(t.ownerSingleId, t.updatedAt),
+  purchaseIdx: index("personal_saved_purchase_idx").on(t.purchaseId),
+}));
+export type PersonalMatchmakingSavedCandidate = typeof personalMatchmakingSavedCandidates.$inferSelect;

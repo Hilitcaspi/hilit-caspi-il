@@ -3,7 +3,7 @@ import { getTableColumns, getTableName } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 const mocks = vi.hoisted(() => ({ getDb: vi.fn(), forbidden: vi.fn(() => { throw new Error("Live external effect forbidden"); }) }));
 vi.mock("./db", () => ({ getDb: mocks.getDb }));
-import { matchBoostRequests, matchDeliveryEvents, matches, personalMatchmakingAssignments, personalMatchmakingExternalProposals, personalMatchmakingPurchases, singles, type PersonalMatchmakingExternalProposal, type PersonalMatchmakingPurchase } from "../drizzle/schema";
+import { matchBoostRequests, matchDeliveryEvents, matches, personalMatchmakingAssignments, personalMatchmakingExternalProposals, personalMatchmakingPurchases, personalMatchmakingSavedCandidates, singles, type PersonalMatchmakingExternalProposal, type PersonalMatchmakingPurchase } from "../drizzle/schema";
 import type { ExternalPersonalProposalInput } from "../shared/personalMatchmakingExternal";
 import { externalPersonalProposalInputSchema, externalProposalCandidateKey, israelCalendarDate } from "./personalMatchmakingExternal";
 import { personalMatchmakingRouter } from "./personalMatchmakingRouter";
@@ -22,7 +22,7 @@ const admin = { user: { id: 9, role: "admin" }, teamMember: null };
  * transactions, Drizzle SQL generation and result mapping are all exercised.
  * Unrecognized SQL fails instead of returning permissive canned rows. */
 function harness(purchaseChange: Partial<PersonalMatchmakingPurchase> = {}, externalRows: PersonalMatchmakingExternalProposal[] = []) {
-  const tables = [personalMatchmakingPurchases, personalMatchmakingExternalProposals, personalMatchmakingAssignments, matches, matchDeliveryEvents, matchBoostRequests, singles];
+  const tables = [personalMatchmakingPurchases, personalMatchmakingExternalProposals, personalMatchmakingAssignments, matches, matchDeliveryEvents, matchBoostRequests, singles, personalMatchmakingSavedCandidates];
   const definitions = new Map<string, unknown>(tables.map(table => [getTableName(table), getTableColumns(table)]));
   const raw = (table: any, row: any) => Object.fromEntries(Object.entries(getTableColumns(table)).map(([key, column]: any) => [column.name, row[key] ?? null]));
   const data = new Map<string, any[]>(tables.map(table => [getTableName(table), []]));

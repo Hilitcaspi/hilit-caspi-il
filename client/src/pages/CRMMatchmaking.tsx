@@ -3,6 +3,8 @@ import WaitingTreatmentTabs, { waitingTreatmentTitle, type WaitingTreatmentView 
 import ProfileMatchingDifficultyControl from "@/components/ProfileMatchingDifficultyControl";
 import PersonalMatchmakingPurchases from "@/components/PersonalMatchmakingPurchases";
 import PersonalMatchmakingBadge from "@/components/PersonalMatchmakingBadge";
+import PersonalMatchmakingCandidates from "@/components/PersonalMatchmakingCandidates";
+import ClickPotentialQuickSave from "@/components/ClickPotentialQuickSave";
 import InactiveProfilesSearch from "@/components/InactiveProfilesSearch";
 import ClickMapActivity from "@/components/ClickMapActivity";
 import type { WaitingQueueSortOrder } from "@shared/unmatchedQueuePresentation";
@@ -451,6 +453,7 @@ export default function CRMMatchmaking() {
   const [outcomeNotes, setOutcomeNotes] = useState<Record<number, string>>({});
   const [expandedMatch, setExpandedMatch] = useState<number | null>(null);
   const [singlesSearch, setSinglesSearch] = useState("");
+  const [savedInactiveProfileId, setSavedInactiveProfileId] = useState<number | null>(null);
   // Compatibility check state
   const [compatPersonA, setCompatPersonA] = useState<number | null>(null);
   const [compatPersonB, setCompatPersonB] = useState<number | null>(null);
@@ -1661,6 +1664,9 @@ export default function CRMMatchmaking() {
                         </div>
                         <div className="flex flex-wrap items-center gap-2 shrink-0 sm:max-w-xs">
                           <ProfileMatchingDifficultyControl profile={single} compact />
+                          {filterCompatTarget && filterCompatTarget !== single.id && profileById.get(filterCompatTarget)?.isPersonalMatchmaking && (
+                            <ClickPotentialQuickSave key={`${filterCompatTarget}:${single.id}`} singleId={filterCompatTarget} firstName={profileById.get(filterCompatTarget)?.firstName || "פרופיל הקליק"} candidateSingleId={single.id} candidateName={[single.firstName, single.lastName].filter(Boolean).join(" ")} />
+                          )}
                           {filterCompatTarget && filterCompatTarget !== single.id && (
                             <button
                               onClick={() => void checkOneVisible(single.id)}
@@ -2338,6 +2344,7 @@ export default function CRMMatchmaking() {
 
                     {/* Admin Notes - internal only */}
                     <AdminNotesField singleId={single.id} />
+                    {single.isPersonalMatchmaking && <PersonalMatchmakingCandidates key={`click-candidates-${single.id}`} singleId={single.id} firstName={single.firstName} onViewProfile={id => { setSinglesSearch(""); setHideProposed(false); setShowOnlyUpdatedThisMonth(false); setSelectedSingle(id); if (profileById.has(id)) { setActiveTab("singles"); } else { setSavedInactiveProfileId(id); setActiveTab("inactive"); } }} />}
 
                     {/* Edit button */}
                     <div className="mt-3 pt-3 border-t border-[#e9e8e8]">
@@ -3319,7 +3326,7 @@ export default function CRMMatchmaking() {
             </div>
             <WaitingTreatmentTabs value={unmatchedView} onChange={changeUnmatchedView} summary={unmatchedResult.summary}
               nonresponseCount={responsesLoading || responsesError ? undefined : typedSingles.filter(profile => profile.isActive !== false && !profile.isSeed && responseSummaries[profile.id]?.needsFollowup && filterProfilesByName([profile], debouncedUnmatchedNameSearch).length > 0).length} />
-            {unmatchedView === "personalMatchmaking" && <><PersonalMatchmakingPurchases onFindMatch={singleId => {
+            {unmatchedView === "personalMatchmaking" && <><PersonalMatchmakingPurchases onViewProfile={id => { setSinglesSearch(""); setHideProposed(false); setShowOnlyUpdatedThisMonth(false); setSelectedSingle(id); if (profileById.has(id)) { setActiveTab("singles"); } else { setSavedInactiveProfileId(id); setActiveTab("inactive"); } }} onFindMatch={singleId => {
               const profile = profileById.get(singleId);
               if (!profile) { toast.error("הפרופיל עדיין לא נטען. רענני את הדאשבורד כדי לחפש עבורו התאמה."); return; }
               openAdvancedForUnmatched({ ...profile, ...asMatchProfile(profile) });
@@ -3408,6 +3415,7 @@ export default function CRMMatchmaking() {
                       <WaitingMemberProfile profile={profile} history={sentHistory} databasePurchasedAt={s.databasePurchasedAt} onPhoto={setLightboxUrl} onEdit={() => setEditingSingleId(s.id)} onDeactivate={() => { if (window.confirm(`להעביר את ${s.firstName} ללא פעילים? הפרופיל לא יקבל התאמות חדשות.`)) toggleActive.mutate({ singleId: s.id, isActive: false }); }} deactivatePending={toggleActive.isPending} onClosed={refreshAfterProfileClosure}>
                         <AdminNotesField singleId={s.id} />
                       </WaitingMemberProfile>
+                      {(isPersonalQueue || profile.isPersonalMatchmaking) && <PersonalMatchmakingCandidates key={`waiting-click-candidates-${s.id}`} singleId={s.id} firstName={s.firstName} onViewProfile={id => { setSinglesSearch(""); setHideProposed(false); setShowOnlyUpdatedThisMonth(false); setSelectedSingle(id); if (profileById.has(id)) { setActiveTab("singles"); } else { setSavedInactiveProfileId(id); setActiveTab("inactive"); } }} />}
                     </div>}
                   </div>
                 </section>;
@@ -3744,7 +3752,8 @@ export default function CRMMatchmaking() {
               <p className="text-sm text-[#191265] font-semibold">🚫 חברי מאגר לא פעילים — אפשר להפעיל אותם חזרה</p>
               <p className="text-xs text-[#727272] mt-1">{(allInactiveSingles as any[]).length} חברי מאגר לא פעילים</p>
             </div>
-            <InactiveProfilesSearch profiles={allInactiveSingles as any[]}>
+            {savedInactiveProfileId !== null && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50 p-3 text-xs text-[#191265]"><p>מוצג הפרופיל שנפתח מהתאמות קליק.</p><button type="button" onClick={() => setSavedInactiveProfileId(null)} className="min-h-11 rounded-lg border border-violet-200 bg-white px-3 font-bold">הצגת כל הלא פעילים</button></div>}
+            <InactiveProfilesSearch key={savedInactiveProfileId ?? "all-inactive"} profiles={savedInactiveProfileId === null ? allInactiveSingles as any[] : (allInactiveSingles as any[]).filter(profile => profile.id === savedInactiveProfileId)}>
                 {(s: any) => (
                   <div key={s.id} data-crm-profile-row={s.id} className={`rounded-xl p-4 shadow-sm border-r-4 border-red-300 ${profileStaffSurface(s)}`}>
                     <div className="flex items-center justify-between gap-3">

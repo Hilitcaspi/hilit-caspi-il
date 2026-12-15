@@ -7,8 +7,19 @@ import { assignPersonalProposal } from "./personalMatchmakingProposals";
 import { resumePersonalMatchmakingCheckout } from "./personalMatchmakingResume";
 import { requestMemberCheckoutLink } from "./personalMatchmakingMemberAccess";
 import { externalPersonalProposalInputSchema, saveExternalPersonalProposal } from "./personalMatchmakingExternal";
+import { listPersonalCandidates, personalCandidateInputSchema, personalCandidateOwnerInputSchema, personalCandidateSearchInputSchema, savePersonalCandidate, searchPersonalCandidates } from "./personalMatchmakingCandidates";
+
+const privateTeamProcedure = teamProcedure.use(({ ctx, next }) => {
+  ctx.res.setHeader("Cache-Control", "private, no-store");
+  ctx.res.setHeader("Pragma", "no-cache");
+  return next({ ctx });
+});
 
 export const personalMatchmakingRouter = router({
+  candidates: privateTeamProcedure.input(personalCandidateOwnerInputSchema).query(({ input }) => listPersonalCandidates(input)),
+  searchCandidates: privateTeamProcedure.input(personalCandidateSearchInputSchema).query(({ input }) => searchPersonalCandidates(input)),
+  saveCandidate: privateTeamProcedure.input(personalCandidateInputSchema).mutation(({ input, ctx }) => savePersonalCandidate(input, ctx.user
+    ? { type: "admin", id: ctx.user.id } : { type: "team", id: ctx.teamMember!.id })),
   requestMemberCheckoutLink: publicProcedure.input(z.object({
     email: z.string().trim().email().max(320),
     couponCode: z.enum(["DATABASE10", "DATABASE299"]),

@@ -1,10 +1,22 @@
 import { TRPCError } from "@trpc/server";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import { matchBoostRequests, matchDeliveryEvents, matches, personalMatchmakingAssignments, personalMatchmakingExternalProposals, personalMatchmakingPurchases, singles, type Match, type MatchDeliveryEvent, type PersonalMatchmakingAssignment, type PersonalMatchmakingExternalProposal, type PersonalMatchmakingPurchase } from "../drizzle/schema";
+import { matchBoostRequests, matchDeliveryEvents, matches, personalMatchmakingAssignments, personalMatchmakingExternalProposals, personalMatchmakingPurchases, personalMatchmakingSavedCandidates, singles, type Match, type MatchDeliveryEvent, type PersonalMatchmakingAssignment, type PersonalMatchmakingExternalProposal, type PersonalMatchmakingPurchase, type PersonalMatchmakingSavedCandidate } from "../drizzle/schema";
 import { getDb } from "./db";
 import { wasMatchProposalSent } from "../shared/matchDelivery";
 import type { PersonalMatchmakingPurchaseView } from "../shared/personalMatchmakingLaunch";
-import { externalProposalCountsTowardTarget, externalProposalView } from "./personalMatchmakingExternal";
+import { externalProposalCandidateKey, externalProposalCountsTowardTarget, externalProposalView, normalizeExternalProposalPhone } from "./personalMatchmakingExternal";
+import { savedCandidateCountsTowardTarget } from "./personalMatchmakingCandidates";
+
+export type PersonalCandidateIdentity = { id: number; candidateName: string; phone: string | null };
+type ProgressOptions = { includeExternalDetails?: boolean; now?: number; savedCandidates?: PersonalMatchmakingSavedCandidate[]; candidateIdentities?: PersonalCandidateIdentity[] };
+
+/** Same-name fallback is permitted only if at least one phone is unknown. */
+function samePerson(a: { candidateName: string; phone: string | null }, b: { candidateName: string; phone: string | null }) {
+  const phoneA = normalizeExternalProposalPhone(a.phone || ""), phoneB = normalizeExternalProposalPhone(b.phone || "");
+  return phoneA && phoneB
+    ? externalProposalCandidateKey({ candidateName: a.candidateName, phone: phoneA }) === externalProposalCandidateKey({ candidateName: b.candidateName, phone: phoneB })
+    : externalProposalCandidateKey({ candidateName: a.candidateName, phone: "" }) === externalProposalCandidateKey({ candidateName: b.candidateName, phone: "" });
+}
 
 export function canAssignPersonalProposal(purchase: PersonalMatchmakingPurchase, match: Match, hasBoost: boolean, hasPriorDelivery: boolean, now = Date.now()) {
   if (!purchase.singleId || !purchase.meetingAt || purchase.meetingAt > now || !["active", "continuing"].includes(purchase.status)) return false;
@@ -13,9 +25,9 @@ export function canAssignPersonalProposal(purchase: PersonalMatchmakingPurchase,
     !String(match.autoExplanation || "").includes("[BOOST]") && !String(match.notes || "").includes("[BOOST") && !wasMatchProposalSent(match);
 }
 
-/** Counts distinct candidates with first accepted recipient delivery, only
- * after assignment, actual meeting and owner approval. Never uses all matches. */
-export function personalProposalProgress(purchase: PersonalMatchmakingPurchase, assignments: PersonalMatchmakingAssignment[], matchRows: Match[], events: MatchDeliveryEvent[], boostIds: Set<number> = new Set(), names: Map<number, string> = new Map(), externalRows: PersonalMatchmakingExternalProposal[] = [], options: { includeExternalDetails?: boolean; now?: number } = {}) {
+/** Union of proved recipient deliveries and explicit staff manual declarations.
+ * Saving potential/archived candidates is never delivery or target progress. */
+export function personalProposalProgress(purchase: PersonalMatchmakingPurchase, assignments: PersonalMatchmakingAssignment[], matchRows: Match[], events: MatchDeliveryEvent[], boostIds: Set<number> = new Set(), names: Map<number, string> = new Map(), externalRows: PersonalMatchmakingExternalProposal[] = [], options: ProgressOptions = {}) {
   const byMatch = new Map(matchRows.map(m => [m.id, m]));
   const deliveredCandidates = new Set<number>();
   const assignedProposals: PersonalMatchmakingPurchaseView["assignedProposals"] = assignments.map(assignment => {
@@ -35,7 +47,14 @@ export function personalProposalProgress(purchase: PersonalMatchmakingPurchase, 
   });
   const now = options.now ?? Date.now();
   const purchaseExternalRows = externalRows.filter(row => row.purchaseId === purchase.id);
-  const externalCandidates = new Set(purchaseExternalRows.filter(row => externalProposalCountsTowardTarget(purchase, row, now)).map(row => row.candidateKey));
+  for (const row of options.savedCandidates || []) if (savedCandidateCountsTowardTarget(purchase, row, now)) deliveredCandidates.add(row.candidateSingleId);
+  const identities = new Map((options.candidateIdentities || []).map(person => [person.id, person]));
+  const knownPeople = Array.from(deliveredCandidates).flatMap(id => {
+    const identity = identities.get(id);
+    return identity ? [identity] : names.get(id) ? [{ id, candidateName: names.get(id)!, phone: null }] : [];
+  });
+  const externalCandidates = new Set(purchaseExternalRows.filter(row => externalProposalCountsTowardTarget(purchase, row, now) &&
+    !knownPeople.some(person => samePerson(person, row))).map(row => row.candidateKey));
   const deliveredPersonalCount = deliveredCandidates.size + externalCandidates.size;
   return { assignedProposals, externalProposals: options.includeExternalDetails === false ? [] : purchaseExternalRows.map(row => externalProposalView(purchase, row, now)),
     deliveredPersonalCount, remainingPersonalCount: Math.max(0, purchase.proposalTarget - deliveredPersonalCount), proposalTrackingStatus: "explicit_assignment" as const };
@@ -47,15 +66,18 @@ export async function loadPersonalProposalProgress(purchases: PersonalMatchmakin
   const db = await getDb(); if (!db) throw new Error("personal_proposals_database_unavailable");
   const assignments = await db.select().from(personalMatchmakingAssignments).where(inArray(personalMatchmakingAssignments.purchaseId, purchases.map(p => p.id)));
   const externalRows = await db.select().from(personalMatchmakingExternalProposals).where(inArray(personalMatchmakingExternalProposals.purchaseId, purchases.map(p => p.id)));
+  const savedCandidates = await db.select().from(personalMatchmakingSavedCandidates).where(inArray(personalMatchmakingSavedCandidates.purchaseId, purchases.map(p => p.id)));
   const matchIds = Array.from(new Set(assignments.map(a => a.matchId)));
-  const candidateIds = Array.from(new Set(assignments.map(a => a.candidateSingleId)));
+  const candidateIds = Array.from(new Set([...assignments.map(a => a.candidateSingleId), ...savedCandidates.map(row => row.candidateSingleId)]));
   const matchRows = matchIds.length ? await db.select().from(matches).where(inArray(matches.id, matchIds)) : [];
   const events = matchIds.length ? await db.select().from(matchDeliveryEvents).where(and(inArray(matchDeliveryEvents.matchId, matchIds), eq(matchDeliveryEvents.status, "accepted"))) : [];
   const boostRows = matchIds.length ? await db.select({ matchId: matchBoostRequests.matchId }).from(matchBoostRequests).where(inArray(matchBoostRequests.matchId, matchIds)) : [];
-  const candidates = candidateIds.length ? await db.select({ id: singles.id, firstName: singles.firstName, lastName: singles.lastName }).from(singles).where(inArray(singles.id, candidateIds)) : [];
+  const candidates = candidateIds.length ? await db.select({ id: singles.id, firstName: singles.firstName, lastName: singles.lastName, phone: singles.phone }).from(singles).where(inArray(singles.id, candidateIds)) : [];
   const names = new Map(candidates.map(p => [p.id, [p.firstName, p.lastName].filter(Boolean).join(" ")]));
+  const candidateIdentities = candidates.map(p => ({ id: p.id, candidateName: names.get(p.id) || "", phone: p.phone }));
   const boostIds = new Set(boostRows.map(row => row.matchId).filter((id): id is number => id != null));
-  for (const purchase of purchases) result.set(purchase.id, personalProposalProgress(purchase, assignments.filter(a => a.purchaseId === purchase.id), matchRows, events, boostIds, names, externalRows, options));
+  for (const purchase of purchases) result.set(purchase.id, personalProposalProgress(purchase, assignments.filter(a => a.purchaseId === purchase.id), matchRows, events, boostIds, names, externalRows,
+    { ...options, savedCandidates, candidateIdentities }));
   return result;
 }
 

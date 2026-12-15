@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Plus, Pencil, UserRound, CalendarClock } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -25,12 +25,15 @@ export default function PersonalMatchmakingExternalProposals({ purchaseId, propo
 }) {
   const [draft, setDraft] = useState<ExternalPersonalProposalInput | null>(null);
   const [saveError, setSaveError] = useState("");
+  const saving = useRef(false);
   const save = trpc.personalMatchmaking.saveExternalProposal.useMutation({
     onSuccess: () => {
+      saving.current = false;
       setDraft(null); setSaveError(""); onSaved();
       toast.success("תיעוד ההתאמה נשמר והמעקב עודכן. לא נשלחה הודעה.");
     },
     onError: error => {
+      saving.current = false;
       const message = error.message || "התיעוד לא נשמר. אפשר לנסות שוב.";
       setSaveError(message); toast.error(message);
     },
@@ -51,6 +54,9 @@ export default function PersonalMatchmakingExternalProposals({ purchaseId, propo
   };
   const prefix = `external-${purchaseId}`;
   const counted = draft && draft.status !== "draft" && draft.status !== "void";
+  const meetingHasOccurred = meetingAt !== null && meetingAt <= Date.now();
+  const minimumDate = meetingAt ? new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(meetingAt)) : undefined;
+  const validCount = !counted || Boolean(meetingHasOccurred && draft?.matchDate && draft.matchDate >= (minimumDate ?? "") && draft.matchDate <= todayInIsrael());
   const sorted = [...proposals].sort((a, b) => b.matchDate.localeCompare(a.matchDate) || b.createdAt - a.createdAt);
 
   return <div className="mt-4 border-t border-violet-100 pt-3" aria-label={`התאמות מחוץ למאגר לרכישה ${purchaseId}`}>
@@ -58,16 +64,20 @@ export default function PersonalMatchmakingExternalProposals({ purchaseId, propo
       <h4 className="flex items-center gap-1.5 text-sm font-bold text-[#191265]"><UserRound size={16} /> התאמות מחוץ למאגר</h4>
       <button type="button" onClick={startNew} disabled={Boolean(draft) || save.isPending || requiresReview}
         className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-violet-100 px-3 py-2 text-xs font-bold text-violet-900 disabled:opacity-40">
-        <Plus size={15} /> הוספת התאמה מחוץ למאגר
+        <Plus size={15} /> תיעוד התאמת קליק מחוץ למאגר
       </button>
     </div>
     <p className="mt-2 text-xs leading-6 text-[#766a82]">תיעוד פנימי בלבד, ללא שליחת הודעות. התאמה שהוצעה בפועל לאחר הפגישה נספרת במסלול, גם אם לא נוצר קשר. טיוטה אינה נספרת.</p>
     {requiresReview && <p className="mt-2 text-xs text-amber-800">אפשר לתעד לאחר השלמת בדיקת הרכישה.</p>}
     {draft && <form aria-label={draft.expectedRevision ? "עריכת התאמה חיצונית" : "תיעוד התאמה חיצונית"}
       className="mt-3 rounded-xl border border-violet-200 bg-[#fbf8ff] p-3 sm:p-4"
-      onSubmit={event => { event.preventDefault(); if (!save.isPending) { setSaveError(""); save.mutate(draft); } }}>
+      onSubmit={event => { event.preventDefault(); if (!save.isPending && !saving.current && validCount) { saving.current = true; setSaveError(""); save.mutate(draft); } }}>
       <h5 className="mb-3 text-sm font-bold text-[#191265]">{draft.expectedRevision ? "עדכון התיעוד" : "תיעוד התאמה חדשה"}</h5>
       <fieldset disabled={save.isPending} className="min-w-0 space-y-3">
+        <label className="flex min-h-11 items-center gap-2 text-xs font-bold leading-6 text-[#191265]">
+          <input type="checkbox" checked={Boolean(counted)} onChange={event => change("status", event.target.checked ? "proposed" : "draft")} className="h-4 w-4 accent-[#191265]" />
+          ההתאמה כבר הוצעה בפועל — לספור בקליק
+        </label>
         <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
           <label className={labelClass} htmlFor={`${prefix}-name`}>שם האדם מחוץ למאגר · חובה
             <input id={`${prefix}-name`} required maxLength={200} autoComplete="off" value={draft.candidateName} onChange={e => change("candidateName", e.target.value)} className={fieldClass} />
@@ -76,17 +86,21 @@ export default function PersonalMatchmakingExternalProposals({ purchaseId, propo
             <input id={`${prefix}-phone`} type="tel" dir="ltr" maxLength={30} autoComplete="off" value={draft.phone} onChange={e => change("phone", e.target.value)} className={`${fieldClass} text-right`} />
           </label>
           <label className={labelClass} htmlFor={`${prefix}-date`}>תאריך ההתאמה · חובה
-            <input id={`${prefix}-date`} required type="date" value={draft.matchDate} max={counted ? todayInIsrael() : undefined} onChange={e => change("matchDate", e.target.value)} className={fieldClass} />
+            <input id={`${prefix}-date`} required type="date" value={draft.matchDate} min={counted ? minimumDate : undefined} max={counted ? todayInIsrael() : undefined} onChange={e => change("matchDate", e.target.value)} className={fieldClass} />
           </label>
+        </div>
+        <details className="rounded-lg border border-violet-100 p-3 text-xs text-[#655774]">
+          <summary className="min-h-8 cursor-pointer font-bold">אפשרויות מעקב מתקדמות</summary>
           <label className={labelClass} htmlFor={`${prefix}-status`}>סטטוס ההתאמה
             <select id={`${prefix}-status`} value={draft.status} onChange={e => change("status", e.target.value as ExternalPersonalProposalInput["status"])} className={fieldClass}>
               {Object.entries(externalProposalStatusLabels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
             </select>
           </label>
-        </div>
-        {counted && !meetingAt && <p className="rounded-lg bg-amber-50 p-2 text-xs leading-6 text-amber-900">כדי לספור התאמה יש לתעד קודם את הפגישה שהתקיימה. אפשר לשמור בינתיים כטיוטה.</p>}
+          <p className="mt-2 leading-6">הוצעה בפועל, נוצר קשר וסיום מעקב נספרים בקליק. טיוטה ותיעוד מבוטל אינם נספרים. שינוי הסטטוס מעדכן גם את סימון הספירה.</p>
+        </details>
+        {counted && !meetingHasOccurred && <p className="rounded-lg bg-amber-50 p-2 text-xs leading-6 text-amber-900">כדי לספור התאמה יש לתעד קודם את הפגישה שהתקיימה. אפשר לשמור בינתיים כטיוטה.</p>}
         {draft.status === "void" && <p className="rounded-lg bg-amber-50 p-2 text-xs leading-6 text-amber-900">ביטול מיועד לתיעוד שנרשם בטעות ומוציא אותו מהמונה. אם ההתאמה הוצעה אך לא הצליחה, בוחרים סיום מעקב ותוצאה: לא הצליחה.</p>}
-        <label className={labelClass} htmlFor={`${prefix}-compatibility`}>טיב ההתאמה · למה חשבת שיתאים?
+        <label className={labelClass} htmlFor={`${prefix}-compatibility`}>טיב ההתאמה · הסיבה לבחירה
           <textarea id={`${prefix}-compatibility`} rows={3} maxLength={2000} value={draft.compatibilityNotes} onChange={e => change("compatibilityNotes", e.target.value)} className={`${fieldClass} resize-y`} />
         </label>
         <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
@@ -105,7 +119,7 @@ export default function PersonalMatchmakingExternalProposals({ purchaseId, propo
         <p className="text-xs leading-6 text-[#766a82]">{draft.status === "draft" ? "נשמרת טיוטה בלבד, ללא שינוי במונה." : draft.status === "void" ? "התיעוד נשמר בהיסטוריה אך לא ייספר במסלול." : "השמירה מאשרת לצורכי המעקב שההתאמה כבר הוצעה בתאריך שנבחר. אין צורך בהצלחת הקשר כדי שתיספר."}</p>
         {saveError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-xs leading-6 text-rose-800">{saveError}</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="submit" disabled={Boolean(counted && !meetingAt)} className="min-h-11 rounded-lg bg-[#191265] px-4 py-2 text-xs font-bold text-white disabled:opacity-40">{save.isPending ? "שומר..." : "שמירת תיעוד ההתאמה"}</button>
+          <button type="submit" disabled={!validCount} className="min-h-11 rounded-lg bg-[#191265] px-4 py-2 text-xs font-bold text-white disabled:opacity-40">{save.isPending ? "השמירה מתבצעת..." : counted ? "סימון כהתאמת קליק" : "שמירת תיעוד ההתאמה"}</button>
           <button type="button" onClick={() => { setDraft(null); setSaveError(""); }} className="min-h-11 rounded-lg border border-violet-200 bg-white px-4 py-2 text-xs font-bold text-[#191265]">סגירה ללא שמירה</button>
         </div>
       </fieldset>
