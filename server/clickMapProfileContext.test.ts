@@ -28,6 +28,7 @@ describe("owner-facing click map profile context", () => {
       "partnerDescription",
       "openToPartnerWithKids",
       "dnaType",
+      "photoUrl",
     ];
     expect(Object.keys(clickMapProfileContextFields)).toEqual(keys);
     const columns = getTableColumns(singles);
@@ -47,7 +48,7 @@ describe("owner-facing click map profile context", () => {
         email: "PRIVATE",
         matchingDifficultyNote: "PRIVATE",
       } as any)
-    ).toEqual({ facts: [], dna: null, knownAnswers: {} });
+    ).toEqual({ facts: [], dna: null, knownAnswers: {}, photoUrl: null });
   });
   it.each(["leader", "romantic", "free_spirit", "anchor"] as const)(
     "%s uses canonical label/subtitle for each gender, with no personality or compatibility claims",
@@ -55,6 +56,7 @@ describe("owner-facing click map profile context", () => {
       for (const gender of ["female", "male"] as const) {
         const context = buildClickMapProfileContext({ gender, dnaType: code });
         expect(context).toEqual({
+          photoUrl: null,
           facts: [],
           knownAnswers: {},
           dna: {
@@ -91,6 +93,7 @@ describe("owner-facing click map profile context", () => {
       shomerShabbat: false,
     });
     expect(result).toEqual({
+      photoUrl: null,
       facts: [
         { key: "shomerShabbat", label: "שמירת שבת", value: "לא" },
         { key: "hasKids", label: "ילדים קיימים", value: "אין ילדים" },
@@ -109,7 +112,7 @@ describe("owner-facing click map profile context", () => {
         locationPreference: null,
         wantsKids: null,
       })
-    ).toEqual({ facts: [], dna: null, knownAnswers: {} });
+    ).toEqual({ facts: [], dna: null, knownAnswers: {}, photoUrl: null });
   });
   it("known answers contain only explicit profile family, pacing and distance text, never generated interpretation", () => {
     const result = buildClickMapProfileContext({
@@ -143,7 +146,7 @@ describe("owner-facing click map profile context", () => {
     });
     expect(result.knownAnswers).toEqual({
       family:
-        "ילדים קיימים: יש ילדים; מספר ילדים: 2; רצון בילדים: לא רוצה ילדים; פתיחות למשפחה קיימת: פתיחות לבן/בת זוג עם ילדים תלויה בגיל הילדים",
+        "ילדים קיימים: יש ילדים; מספר ילדים: 2; רצון בילדים: לא רוצה ילדים; פתיחות למשפחה קיימת: פתיחות לזוגיות עם הורה לילדים תלויה בגיל הילדים",
       pace: "קצב היכרות: בינוני",
       distance: "העדפת מיקום: כל מקום",
     });
@@ -178,6 +181,101 @@ describe("owner-facing click map profile context", () => {
       locationPreference: "__proto__",
       education: "unknown",
     } as any);
-    expect(result).toEqual({ facts: [], dna: null, knownAnswers: {} });
+    expect(result).toEqual({
+      facts: [],
+      dna: null,
+      knownAnswers: {},
+      photoUrl: null,
+    });
   });
+  it.each([
+    [
+      "https://storage.example.test/owner.jpg",
+      "https://storage.example.test/owner.jpg",
+    ],
+    [
+      " http://storage.example.test/owner.jpg ",
+      "http://storage.example.test/owner.jpg",
+    ],
+    [
+      "HTTPS://Storage.Example.test/owner.jpg",
+      "https://storage.example.test/owner.jpg",
+    ],
+    ["/manus-storage/singles/owner.jpg", "/manus-storage/singles/owner.jpg"],
+    [" /uploads/owner%20photo.jpg ", "/uploads/owner%20photo.jpg"],
+  ])("accepts safe existing image convention %s", (photoUrl, expected) => {
+    const result = buildClickMapProfileContext({ gender: "female", photoUrl });
+    expect(result.photoUrl).toBe(expected);
+    expect(Object.keys(result).sort()).toEqual([
+      "dna",
+      "facts",
+      "knownAnswers",
+      "photoUrl",
+    ]);
+    expect(result.facts).toEqual([]);
+  });
+  it.each([
+    null,
+    undefined,
+    "",
+    "   ",
+    "javascript:alert(1)",
+    "JaVaScRiPt:alert(1)",
+    "data:image/png;base64,AAAA",
+    "blob:https://hilitcaspi.com/owner",
+    "file:///tmp/owner.jpg",
+    "ftp://example.test/owner.jpg",
+    "//untrusted.example.test/owner.jpg",
+    "///untrusted.example.test/owner.jpg",
+    "\\\\untrusted.example.test/owner.jpg",
+    "/\\untrusted.example.test/owner.jpg",
+    "https://user:password@example.test/owner.jpg",
+    "https://example.test@untrusted.test/owner.jpg",
+    "https://example.test/owner\n.jpg",
+    "https://example.test/owner\u0000.jpg",
+    "https://example.test/owner photo.jpg",
+    "https://example.test\\owner.jpg",
+    "https:untrusted.example.test/owner.jpg",
+    "https:///untrusted.example.test/owner.jpg",
+    "owner.jpg",
+    "../owner.jpg",
+    "?photo=owner.jpg",
+    "#photo",
+    "not a URL",
+  ])("missing or unsafe photo %s returns explicit null", photoUrl => {
+    expect(
+      buildClickMapProfileContext({ gender: "male", photoUrl }).photoUrl
+    ).toBeNull();
+  });
+  it.each([
+    ["male", "חילוני", "גרוש", "הנדסאי או טכנאי"],
+    ["female", "חילונית", "גרושה", "הנדסאית או טכנאית"],
+  ] as const)(
+    "%s uses original gender-specific labels without slash",
+    (gender, religiousLabel, maritalLabel, educationLabel) => {
+      const result = buildClickMapProfileContext({
+        gender,
+        religiosity: "secular",
+        maritalStatus: "divorced",
+        education: "technician",
+        openToPartnerWithKids: "yes",
+      });
+      expect(result.facts).toContainEqual({
+        key: "religiosity",
+        label: "זיקה לדת",
+        value: religiousLabel,
+      });
+      expect(result.facts).toContainEqual({
+        key: "maritalStatus",
+        label: "מצב משפחתי",
+        value: maritalLabel,
+      });
+      expect(result.facts).toContainEqual({
+        key: "education",
+        label: "השכלה",
+        value: educationLabel,
+      });
+      expect(JSON.stringify(result.facts)).not.toContain("/");
+    }
+  );
 });

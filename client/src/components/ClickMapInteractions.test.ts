@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   respond: vi.fn(),
   open: vi.fn(),
   preparation: vi.fn(),
+  refinement: vi.fn(),
   publish: vi.fn(),
   createLink: vi.fn(),
   save: vi.fn(),
@@ -54,6 +55,12 @@ vi.mock("@/lib/trpc", () => ({
       savePreparation: {
         useMutation: () => ({
           mutateAsync: mocks.preparation,
+          isPending: false,
+        }),
+      },
+      saveRefinement: {
+        useMutation: () => ({
+          mutateAsync: mocks.refinement,
           isPending: false,
         }),
       },
@@ -367,9 +374,17 @@ describe.skipIf(!DOM)("full personal page phases and fragment identity", () => {
     expect(host.textContent).toContain("SYNTHETIC_OWNER_WORDS");
     expect(host.textContent).toContain("SYNTHETIC_OPEN");
     expect(host.textContent).toContain("SYNTHETIC_STRENGTH");
-    expect(host.textContent).not.toContain("SYNTHETIC_PREP");
-    expect(host.textContent).not.toContain("לקראת הפגישה");
-    expect(host.textContent).not.toContain("לפני שניפגש");
+    // Saved preparation intentionally exists in the hidden printable product.
+    const visible = host.cloneNode(true) as HTMLElement;
+    visible
+      .querySelectorAll('[hidden], [aria-hidden="true"]')
+      .forEach(node => node.remove());
+    expect(visible.textContent).not.toContain("SYNTHETIC_PREP");
+    expect(visible.textContent).not.toContain("לקראת הפגישה");
+    expect(visible.textContent).not.toContain("לפני שניפגש");
+    expect(
+      host.querySelector('form[aria-label="שאלות הכנה אישיות"]')
+    ).toBeNull();
     expect(host.querySelectorAll('input[type="radio"]')).toHaveLength(3);
     expect(
       [...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')].every(

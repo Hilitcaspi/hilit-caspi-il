@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyClickMap } from "../shared/clickMap";
+import { CLICK_MAP_PROFILE_PENDING_NOTE, emptyClickMap } from "../shared/clickMap";
 import { buildClickMapMessages, clickMapWhatsAppPhone, clickMapWhatsAppUrl } from "../shared/clickMapSharing";
 const url = `https://hilitcaspi.com/click-map#${"a".repeat(64)}`;
 const base = { firstName: "שם בדיקה", url, document: null, preparation: null };
@@ -21,7 +21,17 @@ describe("Click Map share messages", () => {
     expect(result.afterWhatsApp).toContain("1. איזה מרחק מעשי לך?");
     expect(result.afterWhatsApp).not.toContain("לקראת הפגישה");
     expect(result.afterWhatsApp).not.toContain("מה השתנה מאז");
-    expect(result.afterWhatsApp).toContain("התוספות נשמרות לצד המפה");
+    expect(result.afterWhatsApp).toContain("לערוך ולדייק את הסיכום בעצמך");
+    expect(result.afterWhatsApp).toContain("בלי צורך בפגישה נוספת");
+    expect(result.afterWhatsApp).toContain("להוריד ולהדפיס");
+  });
+  it("reassures people without a completed profile in before WhatsApp and SMS, while directing answers into the map", () => {
+    const result = buildClickMapMessages(base);
+    expect(result.beforeWhatsApp).toContain(CLICK_MAP_PROFILE_PENDING_NOTE);
+    expect(result.beforeWhatsApp).toContain("לענות ולשמור ישירות בתוך המפה");
+    expect(result.beforeSms).toContain("אם עוד אין פרופיל במאגר");
+    expect(result.beforeSms).toContain("יתמלאו לאחר פתיחתו");
+    expect(result.afterWhatsApp).not.toContain(CLICK_MAP_PROFILE_PENDING_NOTE);
   });
   it("includes the real DNA name supplied by the profile projection", () => {
     const result = buildClickMapMessages({ ...base, profileContext: { facts: [], knownAnswers: {}, dna: { code: "anchor", label: "העוגן היציב", subtitle: "יציבות" } } });

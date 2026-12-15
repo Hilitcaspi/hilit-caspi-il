@@ -82,11 +82,13 @@ function Points({
   subtitle,
   points,
   tone,
+  ownerVersion = false,
 }: {
   title: string;
   subtitle: string;
   points: ClickMapPoint[];
   tone: "yellow" | "lavender" | "white";
+  ownerVersion?: boolean;
 }) {
   if (!points.length) return null;
   return (
@@ -116,7 +118,13 @@ function Points({
               </p>
             )}
             <div className="mt-3 border-t border-[#191265]/10 pt-3">
-              <ClickMapSource source={point.source} />
+              {ownerVersion ? (
+                <span className="text-xs text-[#665a77]">
+                  הגרסה האישית שלך · אחרי דיוק
+                </span>
+              ) : (
+                <ClickMapSource source={point.source} />
+              )}
             </div>
           </li>
         ))}
@@ -131,6 +139,9 @@ export type ClickMapViewProps = {
   gender: "male" | "female";
   preview?: boolean;
   additions?: string;
+  ownerVersion?: boolean;
+  openAnswers?: { question: string; answer: string }[];
+  hideOpenQuestions?: boolean;
 };
 
 export default function ClickMapView({
@@ -139,6 +150,9 @@ export default function ClickMapView({
   gender,
   preview = false,
   additions,
+  ownerVersion = false,
+  openAnswers = [],
+  hideOpenQuestions = false,
 }: ClickMapViewProps) {
   return (
     <article
@@ -159,6 +173,11 @@ export default function ClickMapView({
         <div className="relative max-w-2xl">
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium tracking-wide">
             <span>קליק אישי · הילית כספי</span>
+            {ownerVersion && (
+              <span className="rounded-full bg-[#ffe27c] px-3 py-1">
+                הגרסה שלך · אחרי דיוק אישי
+              </span>
+            )}
             {preview && (
               <span className="rounded-full bg-white px-3 py-1">
                 תצוגה מקדימה · לא פורסם
@@ -181,7 +200,11 @@ export default function ClickMapView({
               {document.intro}
             </p>
           )}
-          <p className="mt-5 text-sm font-medium">בחום, הילית</p>
+          <p className="mt-5 text-sm font-medium">
+            {ownerVersion
+              ? "מבוסס על מפת הילית, עם העריכה והתשובות שלך"
+              : "בחום, הילית"}
+          </p>
         </div>
       </header>
 
@@ -278,7 +301,13 @@ export default function ClickMapView({
                       {item?.summary || "עדיין לא סוכם בתחום הזה."}
                     </p>
                     <div className="mt-3">
-                      <ClickMapSource source={item?.source ?? "open"} />
+                      {ownerVersion ? (
+                        <span className="text-xs text-[#665a77]">
+                          הגרסה האישית שלך · אחרי דיוק
+                        </span>
+                      ) : (
+                        <ClickMapSource source={item?.source ?? "open"} />
+                      )}
                     </div>
                   </li>
                 );
@@ -292,18 +321,25 @@ export default function ClickMapView({
           subtitle="הדברים המרכזיים שילוו את בחירת ההצעות."
           points={document.priorities}
           tone="yellow"
+          ownerVersion={ownerVersion}
         />
         <Points
           title="הגמישות שסיכמנו"
-          subtitle="רק מה שסוכם בינינו; כל גמישות נוספת דורשת בירור איתך."
+          subtitle={
+            ownerVersion
+              ? "הגמישות בניסוח שלך, כדי שההעדפות יהיו ברורות."
+              : "רק מה שסוכם בינינו; כל גמישות נוספת דורשת בירור איתך."
+          }
           points={document.flexibility}
           tone="lavender"
+          ownerVersion={ownerVersion}
         />
         <Points
           title="לשים לב בתחילת ההיכרות"
           subtitle="נקודות לשיחה ולהתבוננות, לא מסקנות על אדם אחר."
           points={document.watchFor}
           tone="white"
+          ownerVersion={ownerVersion}
         />
 
         {additions?.trim() && (
@@ -321,26 +357,30 @@ export default function ClickMapView({
           </section>
         )}
 
-        {document.openQuestions.length > 0 && (
+        {!hideOpenQuestions && document.openQuestions.length > 0 && (
           <section
             className="rounded-2xl bg-[#f3eef8] p-5 sm:p-7"
             aria-label="שאלות פתוחות"
           >
-            <h2 className="text-xl font-medium">מה עוד נרצה לברר יחד?</h2>
+            <h2 className="text-xl font-medium">שאלות להשלמה שלך</h2>
             <ul className="mt-4 space-y-3">
               {document.openQuestions.map((question, index) => (
-                <li
-                  key={index}
-                  className="flex items-start gap-2 text-sm leading-7"
-                >
-                  <ArrowUpLeft
-                    size={17}
-                    className="mt-1 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span className="whitespace-pre-wrap break-words">
-                    {question}
-                  </span>
+                <li key={index} className="text-sm leading-7">
+                  <div className="flex items-start gap-2">
+                    <ArrowUpLeft
+                      size={17}
+                      className="mt-1 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="whitespace-pre-wrap break-words">
+                      {question}
+                    </span>
+                  </div>
+                  <p className="mt-2 whitespace-pre-wrap break-words rounded-xl bg-white/80 p-3">
+                    {openAnswers
+                      .find(item => item.question === question)
+                      ?.answer?.trim() || "טרם נשמרה תשובה"}
+                  </p>
                 </li>
               ))}
             </ul>
@@ -351,9 +391,11 @@ export default function ClickMapView({
         )}
 
         <footer className="border-t border-[#191265]/15 pt-5 text-xs leading-7 text-[#665a77]">
-          זו מפה אישית לשיחה ולחיפוש, לא אבחון או הבטחה להתאמה. אמירה מהשיחה,
-          התרשמות לדיוק ונושא פתוח מסומנים בנפרד. המפה אינה משנה את הפרופיל או
-          את שאלון המאגר.
+          זו מפה אישית לחיפוש ולהיכרות, לא אבחון או הבטחה להתאמה.{" "}
+          {ownerVersion
+            ? "זו הגרסה שדייקת בעצמך; סיכום הילית המקורי נשמר בנפרד."
+            : "אמירה מהשיחה, התרשמות לדיוק ונושא פתוח מסומנים בנפרד."}{" "}
+          המפה אינה משנה את הפרופיל או את שאלון המאגר.
         </footer>
       </div>
     </article>

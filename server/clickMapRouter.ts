@@ -7,6 +7,7 @@ import {
   clickMapRevisionSchema,
   clickMapTokenSchema,
 } from "../shared/clickMap";
+import { clickMapRefinementSchema } from "../shared/clickMapRefinement";
 import { publicProcedure, router, teamProcedure } from "./_core/trpc";
 import {
   createClickMapLink,
@@ -17,6 +18,7 @@ import {
   revokeClickMapLink,
   saveClickMap,
   saveClickMapPreparation,
+  saveClickMapRefinement,
 } from "./clickMapService";
 
 // Privacy middleware runs before authentication and input parsing, including on
@@ -97,6 +99,23 @@ export const clickMapRouter = router({
         .strict()
     )
     .mutation(({ input }) => saveClickMapPreparation(input)),
+  saveRefinement: privateProcedure
+    .input(
+      clickMapRefinementSchema
+        .omit({ baseRevision: true })
+        .extend({
+          token: clickMapTokenSchema,
+          publishedRevision: clickMapRevisionSchema.min(1),
+          expectedUpdatedAt: z
+            .number()
+            .int()
+            .min(0)
+            .max(Number.MAX_SAFE_INTEGER)
+            .nullable(),
+        })
+        .strict()
+    )
+    .mutation(({ input }) => saveClickMapRefinement(input)),
   respond: privateProcedure
     .input(
       z

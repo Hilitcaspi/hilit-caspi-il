@@ -44,6 +44,8 @@ import {
   clickMapWhatsAppUrl,
 } from "@shared/clickMapSharing";
 import { downloadClickMapWorksheet } from "@shared/clickMapWorksheet";
+import { downloadClickMapExport } from "@shared/clickMapExport";
+import type { ClickMapRefinement } from "@shared/clickMapRefinement";
 
 type PointSection = "priorities" | "flexibility" | "watchFor";
 type CompassItem = ClickMapDocument["compass"][number];
@@ -332,6 +334,7 @@ type TeamData = {
   publishedRevision: number | null;
   publishedAt: DateValue;
   preparation: { answers: ClickMapPreparation; updatedAt: DateValue } | null;
+  refinement?: (ClickMapRefinement & { updatedAt: number }) | null;
   response:
     | (ClickMapResponse & { revision: number; updatedAt: DateValue })
     | null;
@@ -373,6 +376,7 @@ function DraftWorkspace({
   const [copyMessage, setCopyMessage] = useState("");
   const [copyFallback, setCopyFallback] = useState("");
   const [downloading, setDownloading] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const save = trpc.clickMap.save.useMutation();
   const publish = trpc.clickMap.publish.useMutation();
   const createLink = trpc.clickMap.createLink.useMutation();
@@ -545,6 +549,10 @@ function DraftWorkspace({
 
   const responseStale =
     data.response !== null && data.response.revision !== data.publishedRevision;
+  const refinementStale =
+    Boolean(data.refinement) &&
+    (!data.published ||
+      data.refinement?.baseRevision !== data.publishedRevision);
   return (
     <div className="mx-auto max-w-6xl min-w-0 space-y-6 py-6 sm:py-9">
       <header className="rounded-2xl bg-[#f3eef8] p-5 sm:p-7">
@@ -632,6 +640,55 @@ function DraftWorkspace({
       )}
 
       <ClickMapProfile context={data.profileContext} />
+      {data.refinement && (
+        <section
+          className={clickMapPanel}
+          aria-label="הגרסה האישית השמורה לצוות"
+        >
+          <h2 className="text-lg font-medium">
+            הדיוק האישי של {data.profile.firstName}
+          </h2>
+          <p className="mt-2 text-sm leading-7 text-[#665a77]">
+            גרסה עצמית שנשמרה בעמוד האישי, ולא סיכום חדש או אישור של הילית.
+            תצוגה לקריאה בלבד; אינה מועתקת לטיוטה ואינה נשמרת או מתפרסמת על ידי
+            הצוות אוטומטית.
+          </p>
+          <p className="mt-2 text-xs leading-7 text-[#665a77]">
+            מבוססת על פרסום {data.refinement.baseRevision} · נשמרה{" "}
+            {clickMapDate(data.refinement.updatedAt)} · שעון ישראל
+          </p>
+          {refinementStale ? (
+            <p
+              role="status"
+              className="mt-3 rounded-xl bg-amber-50 p-4 text-sm leading-7 text-amber-900"
+            >
+              הדיוק האישי מתייחס לגרסה קודמת, ולא למפה המפורסמת הנוכחית
+              {data.publishedRevision != null
+                ? ` (${data.publishedRevision})`
+                : ""}
+              . הוא נשמר לעיון בלבד ואינו נכלל בהורדת המפה הנוכחית.
+            </p>
+          ) : (
+            <p className="mt-3 text-sm leading-7">
+              הדיוק האישי מתייחס לגרסה המפורסמת הנוכחית ונכלל בהורדת המפה.
+            </p>
+          )}
+          <details className="mt-4 rounded-xl border border-[#191265]/10 p-4">
+            <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium">
+              צפייה במפה העצמית ובתשובות לשאלות הפתוחות
+            </summary>
+            <div className="mt-4">
+              <ClickMapView
+                document={data.refinement.document}
+                firstName={data.profile.firstName}
+                gender={data.profile.gender}
+                ownerVersion
+                openAnswers={data.refinement.openAnswers}
+              />
+            </div>
+          </details>
+        </section>
+      )}
       <section className={clickMapPanel} aria-label="שיתוף העמוד האישי ופרסום">
         <h2 className="flex items-center gap-2 text-lg font-medium">
           <Link2 size={19} aria-hidden="true" />
@@ -732,7 +789,48 @@ function DraftWorkspace({
             <Download size={16} aria-hidden="true" />
             {downloading ? "מכינה דף עבודה…" : "הורדת דף עבודה"}
           </button>
+          {data.published && (
+            <button
+              type="button"
+              disabled={exporting}
+              className={clickMapSecondaryButton}
+              onClick={async () => {
+                setExporting(true);
+                setError("");
+                try {
+                  await downloadClickMapExport({
+                    firstName: data.profile.firstName,
+                    gender: data.profile.gender,
+                    profileContext: data.profileContext,
+                    document: data.published,
+                    publishedRevision: data.publishedRevision,
+                    preparation: data.preparation?.answers,
+                    refinement: data.refinement,
+                  });
+                } catch {
+                  setError(
+                    "המפה המלאה לא הורדה. הנתונים נשארו ללא שינוי; אפשר לנסות שוב."
+                  );
+                } finally {
+                  setExporting(false);
+                }
+              }}
+            >
+              <Download size={16} aria-hidden="true" />
+              {exporting ? "מכינה את המפה המלאה…" : "הורדת המפה המלאה · Word"}
+            </button>
+          )}
         </div>
+        {data.published && (
+          <p className="mt-3 text-xs leading-7 text-[#665a77]">
+            הורדת המפה המלאה כוללת רק את הפרסום והתשובות שנשמרו
+            {data.refinement && !refinementStale
+              ? ", כולל הדיוק העצמי הנוכחי"
+              : ""}
+            . שינויים מקומיים בטיוטה אינם נכללים. הקובץ נוצר במחשב, ללא שמירה או
+            שינוי בפרופיל.
+          </p>
+        )}
         {messages && (
           <details className="mt-4 rounded-xl border border-[#191265]/10 px-4">
             <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">

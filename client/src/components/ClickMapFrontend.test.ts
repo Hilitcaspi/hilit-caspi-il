@@ -67,6 +67,7 @@ vi.mock("@/lib/trpc", () => ({
           "createLink",
           "revoke",
           "savePreparation",
+          "saveRefinement",
           "respond",
         ].map(name => [
           name,

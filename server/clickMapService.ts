@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
+import { z } from "zod";
 import { clickMaps, type ClickMapRow } from "../drizzle/clickMapSchema";
 import { singles } from "../drizzle/schema";
 import {
@@ -16,6 +17,7 @@ import {
   type ClickMapPreparation,
   type ClickMapResponse,
 } from "../shared/clickMap";
+import { clickMapRefinementSchema } from "../shared/clickMapRefinement";
 import { getDb } from "./db";
 import {
   buildClickMapProfileContext,
@@ -25,6 +27,24 @@ import {
 
 const LINK_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
+// Private storage envelope only: public preparation.answers remains the plain
+// preparation contract and never exposes internal keys.
+const storedPreparationSchema = clickMapPreparationSchema.extend({
+  _refinement: clickMapRefinementSchema.optional(),
+});
+const saveRefinementInputSchema = clickMapRefinementSchema
+  .omit({ baseRevision: true })
+  .extend({
+    token: clickMapTokenSchema,
+    publishedRevision: clickMapRevisionSchema.min(1),
+    expectedUpdatedAt: z
+      .number()
+      .int()
+      .min(0)
+      .max(Number.MAX_SAFE_INTEGER)
+      .nullable(),
+  })
+  .strict();
 const profileFields = {
   id: singles.id,
   firstName: singles.firstName,
@@ -150,6 +170,11 @@ function decoded<T>(value: string, schema: { parse(value: unknown): T }): T {
   }
 }
 function content(row: ClickMapRow | undefined) {
+  const stored =
+    row?.preparationJson != null && row.preparationAt != null
+      ? decoded(row.preparationJson, storedPreparationSchema)
+      : null;
+  const { _refinement, ...answers } = stored ?? {};
   return {
     published:
       row?.publishedJson != null
@@ -158,11 +183,15 @@ function content(row: ClickMapRow | undefined) {
     publishedRevision: row?.publishedRevision ?? null,
     publishedAt: row?.publishedAt ?? null,
     preparation:
-      row?.preparationJson != null && row.preparationAt != null
+      stored != null
         ? {
-            answers: decoded(row.preparationJson, clickMapPreparationSchema),
-            updatedAt: row.preparationAt,
+            answers,
+            updatedAt: row!.preparationAt!,
           }
+        : null,
+    refinement:
+      _refinement != null
+        ? { ..._refinement, updatedAt: row!.preparationAt! }
         : null,
     response:
       row?.responseJson != null &&
@@ -499,13 +528,13 @@ async function saveClickMapPreparationImpl(input: {
   const savedAnswers =
     row.preparationJson == null
       ? {}
-      : decoded(row.preparationJson, clickMapPreparationSchema);
+      : decoded(row.preparationJson, storedPreparationSchema);
   // Optional undefined is not a contribution. An explicitly supplied empty
   // string clears that field, without erasing any unmentioned saved answers.
   const contributions = Object.fromEntries(
     Object.entries(answers).filter(([, value]) => value !== undefined)
   );
-  const merged = clickMapPreparationSchema.parse({
+  const merged = storedPreparationSchema.parse({
     ...savedAnswers,
     ...contributions,
   });
@@ -532,6 +561,76 @@ async function saveClickMapPreparationImpl(input: {
     // Preserve the generic invalid-link boundary for revoke/rotation/eligibility,
     // while an otherwise valid stale writer gets CONFLICT, never false success.
     await requirePublic(db, input.token);
+    conflict();
+  }
+  return { saved: true as const, updatedAt: now };
+}
+
+async function saveClickMapRefinementImpl(
+  input: z.infer<typeof saveRefinementInputSchema>
+) {
+  // Also validate direct callers before DB access; the router uses the same
+  // public refinement fields, without accepting the internal storage envelope.
+  const validated = saveRefinementInputSchema.parse(input);
+  const db = await requireDb();
+  const { row, hash } = await requirePublic(db, validated.token);
+  if (
+    row.publishedJson == null ||
+    row.publishedRevision !== validated.publishedRevision ||
+    row.preparationAt !== validated.expectedUpdatedAt
+  )
+    conflict();
+  const published = decoded(row.publishedJson, clickMapDocumentSchema);
+  if (
+    validated.document.openQuestions.length !==
+      published.openQuestions.length ||
+    validated.document.openQuestions.some(
+      (question, index) => question !== published.openQuestions[index]
+    ) ||
+    validated.openAnswers.some(
+      answer => !published.openQuestions.includes(answer.question)
+    )
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "יש לענות רק על השאלות במפה שפורסמה, בלי לשנות אותן",
+    });
+  }
+  const stored =
+    row.preparationJson == null
+      ? {}
+      : decoded(row.preparationJson, storedPreparationSchema);
+  const merged = storedPreparationSchema.parse({
+    ...stored,
+    _refinement: {
+      baseRevision: validated.publishedRevision,
+      document: validated.document,
+      openAnswers: validated.openAnswers,
+    },
+  });
+  const now = Math.max(Date.now(), (row.preparationAt ?? 0) + 1);
+  const result = await db
+    .update(clickMaps)
+    .set({
+      preparationJson: JSON.stringify(merged),
+      preparationAt: now,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        publicWriteGuard(row, hash),
+        row.preparationJson == null
+          ? isNull(clickMaps.preparationJson)
+          : sql`binary ${clickMaps.preparationJson} = binary ${row.preparationJson}`,
+        row.preparationAt == null
+          ? isNull(clickMaps.preparationAt)
+          : eq(clickMaps.preparationAt, row.preparationAt),
+        eq(clickMaps.publishedRevision, validated.publishedRevision),
+        sql`binary ${clickMaps.publishedJson} = binary ${row.publishedJson}`
+      )
+    );
+  if (!changed(result)) {
+    await requirePublic(db, validated.token);
     conflict();
   }
   return { saved: true as const, updatedAt: now };
@@ -578,5 +677,8 @@ export const revokeClickMapLink = privateOperation(revokeClickMapLinkImpl);
 export const openClickMap = privateOperation(openClickMapImpl);
 export const saveClickMapPreparation = privateOperation(
   saveClickMapPreparationImpl
+);
+export const saveClickMapRefinement = privateOperation(
+  saveClickMapRefinementImpl
 );
 export const respondToClickMap = privateOperation(respondToClickMapImpl);

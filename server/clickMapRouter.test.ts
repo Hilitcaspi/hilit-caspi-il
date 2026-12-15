@@ -51,6 +51,7 @@ const profile = {
   partnerDescription: "Synthetic owner preference",
 };
 const profileContext = {
+  photoUrl: null,
   facts: [
     { key: "about", label: "עליי", value: "Synthetic owner description" },
     {
@@ -496,6 +497,7 @@ describe("staff documents, saved snapshot, links and compare-and-swap", () => {
       publishedRevision: null,
       publishedAt: null,
       preparation: null,
+      refinement: null,
       response: null,
       link: { active: false, expiresAt: null, url: null },
     });
@@ -728,6 +730,7 @@ describe("public projection, token security and independent preparation/feedback
         answers: { relationship: "Independent" },
         updatedAt: now - 10,
       },
+      refinement: null,
       response: {
         status: "clarify",
         text: "Synthetic question",
@@ -991,6 +994,7 @@ describe("public open revalidates after the profile lookup yields", () => {
           answers: { relationship: "Latest preparation" },
           updatedAt: now,
         },
+        refinement: null,
         response: {
           status: "clarify",
           text: "Latest feedback",
@@ -1491,15 +1495,25 @@ describe("partial preparation contributions and exact observed-state CAS", () =>
     "explicitly clears only %s while preserving every other answer",
     async key => {
       const h = harness({
-        row: mapRow({ preparationJson: JSON.stringify(initial), preparationAt: now - 5 }),
+        row: mapRow({
+          preparationJson: JSON.stringify(initial),
+          preparationAt: now - 5,
+        }),
       });
-      expect(await h.publicCaller.savePreparation({
-        token,
-        expectedUpdatedAt: now - 5,
-        answers: { [key]: "   " },
-      })).toEqual({ saved: true, updatedAt: now });
-      expect(JSON.parse(h.row().preparation_json)).toEqual({ ...initial, [key]: "" });
-      expect((await h.caller.get({ singleId: 7 })).preparation?.answers[key]).toBe("");
+      expect(
+        await h.publicCaller.savePreparation({
+          token,
+          expectedUpdatedAt: now - 5,
+          answers: { [key]: "   " },
+        })
+      ).toEqual({ saved: true, updatedAt: now });
+      expect(JSON.parse(h.row().preparation_json)).toEqual({
+        ...initial,
+        [key]: "",
+      });
+      expect(
+        (await h.caller.get({ singleId: 7 })).preparation?.answers[key]
+      ).toBe("");
     }
   );
   it("merges partial answers preserving every unmentioned exercise/addition and keeps sources unchanged", async () => {
@@ -1680,13 +1694,11 @@ describe("partial preparation contributions and exact observed-state CAS", () =>
     async expectedUpdatedAt => {
       harness();
       await expect(
-        clickMapRouter
-          .createCaller(publicContext() as any)
-          .savePreparation({
-            token,
-            answers: { additions: "Text" },
-            expectedUpdatedAt,
-          } as any)
+        clickMapRouter.createCaller(publicContext() as any).savePreparation({
+          token,
+          answers: { additions: "Text" },
+          expectedUpdatedAt,
+        } as any)
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
       expect(mocks.getDb).not.toHaveBeenCalled();
     }
@@ -1722,6 +1734,7 @@ describe("profile context public/team boundary", () => {
         wantsKids: "open",
         relationshipPace: "slow",
         locationPreference: "close",
+        photoUrl: "/manus-storage/singles/synthetic-owner.jpg",
       },
       row: mapRow(),
     });
@@ -1739,6 +1752,7 @@ describe("profile context public/team boundary", () => {
       gender: "female",
     });
     expect(publicResult.profileContext).toMatchObject({
+      photoUrl: "/manus-storage/singles/synthetic-owner.jpg",
       dna: {
         code: "romantic",
         label: "הרומנטיקנית העמוקה",
@@ -1746,16 +1760,17 @@ describe("profile context public/team boundary", () => {
       },
     });
     expect(JSON.stringify(publicResult)).not.toContain("PRIVATE_");
-    const selects = h.queries.filter(
-      query =>
-        query.sql.startsWith("select") && query.sql.includes("from `singles`")
+    const selects = h.queries.filter(query =>
+      /^select [^()]+ from `singles` where/.test(query.sql)
     );
     expect(selects[0].sql).toContain("`phone`");
     expect(selects[1].sql).not.toContain("`phone`");
-    for (const query of selects)
+    for (const query of selects) {
+      expect(query.sql).toContain("`photoUrl`");
       expect(query.sql).not.toMatch(
         /lastName|email|adminNotes|dnaScores|questionnaireToken|matchingDifficultyNote/
       );
+    }
     expect(h.writes).toHaveLength(0);
   });
   it("missing phone remains explicit null on staff only", async () => {

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Download, LockKeyhole, RefreshCw } from "lucide-react";
+import { Check, Download, LockKeyhole, Printer, RefreshCw } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import {
   CLICK_MAP_QUESTIONS,
   CLICK_MAP_EXERCISES,
+  CLICK_MAP_PROFILE_PENDING_NOTE,
   CLICK_MAP_RESPONSE_LABELS,
   clickMapTokenSchema,
   clickMapPreparationSchema,
@@ -24,6 +25,12 @@ import ClickMapView, {
 
 import ClickMapProfile from "@/components/ClickMapProfileContext";
 import { downloadClickMapWorksheet } from "@shared/clickMapWorksheet";
+import { downloadClickMapExport } from "@shared/clickMapExport";
+import ClickMapOwnerWorkspace, {
+  type SavedClickMapRefinement,
+} from "@/components/ClickMapOwnerWorkspace";
+import ClickMapPrintProduct from "@/components/ClickMapPrintProduct";
+import { printClickMapProduct } from "@/lib/printClickMap";
 
 type DateValue = string | number | Date | null;
 type SavedResponse = ClickMapResponse & {
@@ -37,6 +44,7 @@ type PublicMap = {
   publishedRevision: number | null;
   publishedAt: DateValue;
   preparation: { answers: ClickMapPreparation; updatedAt: DateValue } | null;
+  refinement?: SavedClickMapRefinement | null;
   response: SavedResponse | null;
   expiresAt: DateValue;
 };
@@ -74,6 +82,7 @@ export function ClickMapPreparationForm({
   firstName,
   mode = "before",
   onReload,
+  onDirtyChange,
 }: {
   token: string;
   initial: PublicMap["preparation"];
@@ -82,6 +91,7 @@ export function ClickMapPreparationForm({
   firstName?: string;
   mode?: "before" | "after";
   onReload?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [answers, setAnswers] = useState<ClickMapPreparation>(() =>
     mode === "before"
@@ -103,6 +113,14 @@ export function ClickMapPreparationForm({
   const dirty = Object.keys(changes).length > 0;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  // A refinement save on this page advances the shared contribution CAS clock.
+  // Synchronize only the clock; never discard this form's unsaved text.
+  useEffect(() => {
+    setUpdatedAt(preparationTimestamp(initial?.updatedAt));
+  }, [initial?.updatedAt]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       if (dirtyRef.current) {
@@ -228,8 +246,8 @@ export function ClickMapPreparationForm({
       </h2>
       <p className="mt-2 text-sm leading-7 text-[#665a77]">
         {mode === "before"
-          ? "אפשר לענות רק על מה שחשוב עכשיו. את ההמשך נשלים יחד בפגישה."
-          : "מה עוד חשוב לך שיהיה במפה? אפשר להוסיף התייחסות לשאלה פתוחה, דוגמה או נקודה שלא קיבלה מקום."}
+          ? "אפשר לענות כאן בתוך המפה וללחוץ על שמירת התשובות. אפשר לחזור ולערוך; את ההמשך נשלים יחד בפגישה."
+          : "מה עוד חשוב לך שיהיה במפה? אפשר להוסיף דוגמה או נקודה שלא קיבלה מקום, ולהמשיך בתרגילים בקצב שלך."}
       </p>
       {updatedAt && (
         <p className="mt-2 text-xs text-[#665a77]">
@@ -397,8 +415,8 @@ export function ClickMapResponseForm({
     <section className={clickMapPanel} aria-label="תגובה למפה">
       <h2 className="text-xl font-medium">זה מרגיש מדויק לך?</h2>
       <p className="mt-2 text-sm leading-7 text-[#665a77]">
-        זו מפה לשיחה, ואפשר לדייק אותה יחד. התגובה תישמר לצד גרסה{" "}
-        {publishedRevision}.
+        התגובה כאן מתייחסת לסיכום המקורי של הילית. עריכה עצמית ותשובות נשמרות
+        באזור הדיוק למעלה. התגובה תישמר לצד גרסה {publishedRevision}.
       </p>
       {savedResponse && (
         <div
@@ -586,6 +604,11 @@ function ClickMapPublicDocument() {
   const [loading, setLoading] = useState(Boolean(token));
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
+  const [ownerDirty, setOwnerDirty] = useState(false);
+  const [preparationDirty, setPreparationDirty] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const printProduct = useRef<HTMLDivElement>(null);
   const open = trpc.clickMap.open.useMutation();
   const openRef = useRef(open.mutateAsync);
   openRef.current = open.mutateAsync;
@@ -655,6 +678,7 @@ function ClickMapPublicDocument() {
         profileContext={data.profileContext}
         mode={data.published ? "after" : "before"}
         onReload={reload}
+        onDirtyChange={setPreparationDirty}
         onSaved={(answers, updatedAt) => {
           if (answers && updatedAt !== undefined)
             setData(current =>
@@ -715,36 +739,134 @@ function ClickMapPublicDocument() {
         ) : (
           data && (
             <div className="space-y-7">
+              <ClickMapProfile
+                context={data.profileContext}
+                firstName={data.profile.firstName}
+              />
+              <section
+                className={clickMapPanel}
+                aria-label="הורדת התוצר והדפסה"
+              >
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className={clickMapSecondaryButton}
+                    disabled={exporting || ownerDirty || preparationDirty}
+                    onClick={async () => {
+                      setExporting(true);
+                      setExportError("");
+                      try {
+                        await downloadClickMapExport({
+                          firstName: data.profile.firstName,
+                          gender: data.profile.gender,
+                          profileContext: data.profileContext,
+                          document: data.published,
+                          publishedRevision: data.publishedRevision,
+                          preparation: data.preparation?.answers,
+                          refinement: data.refinement,
+                        });
+                      } catch {
+                        setExportError(
+                          "התוצר לא הורד. המידע השמור נשאר במפה; אפשר לנסות שוב."
+                        );
+                      } finally {
+                        setExporting(false);
+                      }
+                    }}
+                  >
+                    <Download size={16} aria-hidden="true" />
+                    {exporting
+                      ? "הכנת התוצר…"
+                      : data.published
+                        ? "הורדת המפה (Word)"
+                        : "הורדת התשובות (Word)"}
+                  </button>
+                  <button
+                    type="button"
+                    className={clickMapSecondaryButton}
+                    disabled={exporting || ownerDirty || preparationDirty}
+                    onClick={async () => {
+                      if (!printProduct.current) return;
+                      setExporting(true);
+                      setExportError("");
+                      try {
+                        await printClickMapProduct(printProduct.current);
+                      } catch {
+                        setExportError(
+                          "חלון ההדפסה לא נפתח. אפשר לנסות שוב או להוריד את קובץ ה-Word."
+                        );
+                      } finally {
+                        setExporting(false);
+                      }
+                    }}
+                  >
+                    <Printer size={16} aria-hidden="true" />
+                    הדפסה או שמירה כ-PDF
+                  </button>
+                </div>
+                <p className="mt-3 text-xs leading-6 text-[#665a77]">
+                  {ownerDirty || preparationDirty
+                    ? "יש לשמור את השינויים לפני הורדה או הדפסה."
+                    : "התוצר כולל את המפה והתשובות שנשמרו. בחלון ההדפסה אפשר לבחור שמירה כ-PDF."}
+                </p>
+                {exportError && (
+                  <p role="alert" className="mt-3 text-sm text-rose-900">
+                    {exportError}
+                  </p>
+                )}
+              </section>
               {data.published ? (
                 <>
-                  <ClickMapView
-                    document={data.published}
-                    firstName={data.profile.firstName}
-                    gender={data.profile.gender}
-                    additions={data.preparation?.answers.additions}
-                  />
+                  {data.publishedRevision !== null && (
+                    <ClickMapOwnerWorkspace
+                      key={`owner-${attempt}-${data.publishedRevision}`}
+                      token={token}
+                      published={data.published}
+                      publishedRevision={data.publishedRevision}
+                      firstName={data.profile.firstName}
+                      gender={data.profile.gender}
+                      refinement={data.refinement}
+                      preparationUpdatedAt={preparationTimestamp(
+                        data.preparation?.updatedAt
+                      )}
+                      additions={data.preparation?.answers.additions}
+                      onReload={reload}
+                      onDirtyChange={setOwnerDirty}
+                      onSaved={refinement =>
+                        setData(current =>
+                          current
+                            ? {
+                                ...current,
+                                refinement,
+                                preparation: {
+                                  answers: current.preparation?.answers ?? {},
+                                  updatedAt: refinement.updatedAt,
+                                },
+                              }
+                            : current
+                        )
+                      }
+                    />
+                  )}
                   <p className="text-xs leading-6 text-[#665a77]">
                     גרסה {data.publishedRevision ?? "—"} · פורסמה{" "}
                     {clickMapDate(data.publishedAt)} · שעון ישראל
                   </p>
-                  {data.publishedRevision !== null && (
-                    <ClickMapResponseForm
-                      key={`response-${attempt}-${data.publishedRevision}`}
-                      token={token}
-                      publishedRevision={data.publishedRevision}
-                      initial={data.response}
-                      onReload={reload}
-                    />
-                  )}
                   {preparation}
-                  <details className="rounded-2xl border border-[#191265]/10 bg-white/50 p-4 sm:p-5">
-                    <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium">
-                      הבסיס מהפרופיל שלך
-                    </summary>
-                    <div className="pt-3">
-                      <ClickMapProfile context={data.profileContext} />
-                    </div>
-                  </details>
+                  {data.publishedRevision !== null && (
+                    <details className={clickMapPanel}>
+                      <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium">
+                        תגובה לסיכום המקורי של הילית · אפשרות נוספת
+                      </summary>
+                      <ClickMapResponseForm
+                        key={`response-${attempt}-${data.publishedRevision}`}
+                        token={token}
+                        publishedRevision={data.publishedRevision}
+                        initial={data.response}
+                        onReload={reload}
+                      />
+                    </details>
+                  )}
                 </>
               ) : (
                 <>
@@ -766,11 +888,14 @@ function ClickMapPublicDocument() {
                     </p>
                     <p className="mt-3 max-w-2xl text-sm leading-7">
                       אחריה תופיע כאן המפה האישית שלך, עם מקום לנקודות שלך
-                      ולדיוק משותף. אותו עמוד, לאורך הדרך.
+                      ולעריכה ודיוק בעצמך, בלי צורך בפגישה נוספת. אותו עמוד,
+                      לאורך הדרך.
+                    </p>
+                    <p className="mt-3 rounded-xl bg-white/70 p-3 text-sm leading-7">
+                      {CLICK_MAP_PROFILE_PENDING_NOTE}
                     </p>
                     <p className="mt-3 text-sm">בחום, הילית</p>
                   </header>
-                  <ClickMapProfile context={data.profileContext} />
                   {preparation}
                   <p className="text-xs leading-7 text-[#665a77]">
                     המפה עדיין לא פורסמה. שמירת תשובות אינה מפרסמת מפה ואינה
@@ -778,6 +903,17 @@ function ClickMapPublicDocument() {
                   </p>
                 </>
               )}
+              <div hidden aria-hidden="true" ref={printProduct}>
+                <ClickMapPrintProduct
+                  firstName={data.profile.firstName}
+                  gender={data.profile.gender}
+                  profileContext={data.profileContext}
+                  published={data.published}
+                  publishedRevision={data.publishedRevision}
+                  preparation={data.preparation?.answers}
+                  refinement={data.refinement}
+                />
+              </div>
               <p className="border-t border-[#191265]/10 pt-4 text-xs leading-7 text-[#665a77]">
                 הקישור אישי ומאפשר גישה למפה ולתשובות שלך. לא כדאי להעביר אותו
                 לאחרים.

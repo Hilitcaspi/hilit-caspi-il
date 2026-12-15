@@ -1,5 +1,6 @@
 import { singles, type Single } from "../drizzle/schema";
 import type { ClickMapProfileContext } from "../shared/clickMap";
+import { isSafeBlogCoverImage } from "./blogContent";
 import { DNA_PROFILES } from "./emailTemplates";
 
 /** Explicit owner-facing projection: never select staff notes, scores, contact
@@ -23,6 +24,7 @@ export const clickMapProfileContextFields = {
   partnerDescription: singles.partnerDescription,
   openToPartnerWithKids: singles.openToPartnerWithKids,
   dnaType: singles.dnaType,
+  photoUrl: singles.photoUrl,
 };
 export type ClickMapContextProfile = Partial<
   Pick<Single, keyof typeof clickMapProfileContextFields>
@@ -31,7 +33,7 @@ export type ClickMapContextProfile = Partial<
 const education = {
   high_school: "תיכונית",
   vocational: "מקצועית",
-  technician: "הנדסאי/טכנאי",
+  technician: "הנדסאי או טכנאי",
   student: "בלימודים",
   bachelor: "תואר ראשון",
   master: "תואר שני",
@@ -39,16 +41,24 @@ const education = {
   other: "אחרת",
 };
 const religiosity = {
-  secular: "חילוני/ת",
-  traditional: "מסורתי/ת",
-  religious: "דתי/ה",
-  orthodox: "חרדי/ת",
-  datlash: "דתי/ה לשעבר",
+  male: {
+    secular: "חילוני",
+    traditional: "מסורתי",
+    religious: "דתי",
+    orthodox: "חרדי",
+    datlash: "דתי לשעבר",
+  },
+  female: {
+    secular: "חילונית",
+    traditional: "מסורתית",
+    religious: "דתייה",
+    orthodox: "חרדית",
+    datlash: "דתייה לשעבר",
+  },
 };
 const maritalStatus = {
-  single: "רווק/ה",
-  divorced: "גרוש/ה",
-  widowed: "אלמן/ה",
+  male: { single: "רווק", divorced: "גרוש", widowed: "אלמן" },
+  female: { single: "רווקה", divorced: "גרושה", widowed: "אלמנה" },
 };
 const wantsKids = {
   yes: "רוצה ילדים",
@@ -58,9 +68,9 @@ const wantsKids = {
 const pace = { slow: "איטי", medium: "בינוני", fast: "מהיר" };
 const distance = { close: "קרוב למקום המגורים", anywhere: "כל מקום" };
 const partnerKids = {
-  yes: "יש פתיחות לבן/בת זוג עם ילדים",
-  no: "אין פתיחות לבן/בת זוג עם ילדים",
-  depends_on_age: "פתיחות לבן/בת זוג עם ילדים תלויה בגיל הילדים",
+  yes: "יש פתיחות לזוגיות עם הורה לילדים",
+  no: "אין פתיחות לזוגיות עם הורה לילדים",
+  depends_on_age: "פתיחות לזוגיות עם הורה לילדים תלויה בגיל הילדים",
 };
 function enumText<T extends string>(
   value: T | null | undefined,
@@ -69,11 +79,30 @@ function enumText<T extends string>(
   return value != null && Object.hasOwn(labels, value) ? labels[value] : null;
 }
 
+/** Match the existing HTTP(S)/root-local image convention. Keep storage paths
+ * same-origin, reject ambiguous URLs, credentials and active schemes. No fetch. */
+function photoUrl(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (
+    !text ||
+    !isSafeBlogCoverImage(text) ||
+    (!text.startsWith("/") && !/^https?:\/\/[^/?#]/i.test(text))
+  )
+    return null;
+  try {
+    const url = new URL(text, "https://hilitcaspi.com");
+    return text.startsWith("/") ? text : url.href;
+  } catch {
+    return null;
+  }
+}
+
 /** Labels describe only stored facts and explicit preferences. DNA comes from
  * the stored quiz type, never inferred from text, scores or compatibility. */
 export function buildClickMapProfileContext(
   profile: ClickMapContextProfile
-): ClickMapProfileContext {
+): ClickMapProfileContext & { photoUrl: string | null } {
   const facts: ClickMapProfileContext["facts"] = [];
   const add = (
     key: string,
@@ -91,8 +120,22 @@ export function buildClickMapProfileContext(
     "גובה",
     profile.height == null ? null : `${profile.height} ס״מ`
   );
-  add("education", "השכלה", enumText(profile.education, education));
-  add("religiosity", "זיקה לדת", enumText(profile.religiosity, religiosity));
+  add(
+    "education",
+    "השכלה",
+    enumText(profile.education, {
+      ...education,
+      technician:
+        profile.gender === "female"
+          ? "הנדסאית או טכנאית"
+          : education.technician,
+    })
+  );
+  add(
+    "religiosity",
+    "זיקה לדת",
+    enumText(profile.religiosity, religiosity[profile.gender])
+  );
   add(
     "shomerShabbat",
     "שמירת שבת",
@@ -104,7 +147,7 @@ export function buildClickMapProfileContext(
   add(
     "maritalStatus",
     "מצב משפחתי",
-    enumText(profile.maritalStatus, maritalStatus)
+    enumText(profile.maritalStatus, maritalStatus[profile.gender])
   );
   add(
     "hasKids",
@@ -149,6 +192,7 @@ export function buildClickMapProfileContext(
       ? DNA_PROFILES[code]
       : null;
   return {
+    photoUrl: photoUrl(profile.photoUrl),
     facts,
     dna:
       dna && code

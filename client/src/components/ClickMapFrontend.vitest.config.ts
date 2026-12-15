@@ -17,6 +17,7 @@ export default defineConfig({
     include: [
       "client/src/components/ClickMapFrontend.test.ts",
       "client/src/components/ClickMapInteractions.test.ts",
+      "client/src/components/ClickMapRefinementInteractions.test.ts",
     ],
   },
 });
