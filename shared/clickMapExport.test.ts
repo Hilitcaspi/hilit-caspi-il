@@ -5,6 +5,8 @@ import {
   CLICK_MAP_AREAS,
   CLICK_MAP_EXERCISES,
   CLICK_MAP_KINDS,
+  CLICK_MAP_PREFERENCE_KINDS,
+  CLICK_MAP_PREFERENCE_TOPICS,
   CLICK_MAP_QUESTIONS,
   CLICK_MAP_SOURCES,
   emptyClickMap,
@@ -61,6 +63,31 @@ const escape = (value: string) =>
 const map: ClickMapDocument = {
   intro: "SYNTHETIC_INTRO & פתיחה",
   relationship: "SYNTHETIC_RELATIONSHIP <כיוון>",
+  lookingFor: [
+    {
+      title: "SYNTHETIC_YES_ROUTINE",
+      detail: "SYNTHETIC_YES_DETAIL",
+      topic: "routine",
+      kind: "flexible",
+      source: "written",
+    },
+    {
+      title: "SYNTHETIC_YES_APPEARANCE",
+      detail: "SYNTHETIC_PROFILE_DETAIL",
+      topic: "appearance",
+      kind: "important",
+      source: "profile",
+    },
+  ],
+  notForMe: [
+    {
+      title: "SYNTHETIC_NO_FAMILY",
+      detail: "SYNTHETIC_BOUNDARY_DETAIL",
+      topic: "family",
+      kind: "boundary",
+      source: "said",
+    },
+  ],
   priorities: [
     {
       title: "SYNTHETIC_PRIORITY",
@@ -133,6 +160,8 @@ test("exports a genuine complete branded DOCX: all map sections, profile, DNA, p
   for (const value of [
     map.intro,
     map.relationship,
+    ...map.lookingFor!.flatMap(p => [p.title, p.detail]),
+    ...map.notForMe!.flatMap(p => [p.title, p.detail]),
     ...map.priorities.flatMap(p => [p.title, p.detail]),
     ...map.flexibility.flatMap(p => [p.title, p.detail]),
     ...map.watchFor.flatMap(p => [p.title, p.detail]),
@@ -156,6 +185,15 @@ test("exports a genuine complete branded DOCX: all map sections, profile, DNA, p
     assert.ok(xml.includes(escape(exercise.title)), exercise.id);
   for (const label of Object.values(CLICK_MAP_AREAS))
     assert.ok(xml.includes(label));
+  for (const label of Object.values(CLICK_MAP_PREFERENCE_KINDS))
+    assert.ok(xml.includes(label));
+  assert.ok(xml.includes("מה כן · מה חשוב לי למצוא"));
+  assert.ok(xml.includes("מה לא · מה לא מתאים לי"));
+  assert.ok(
+    xml.indexOf("SYNTHETIC_YES_APPEARANCE") <
+      xml.indexOf("SYNTHETIC_YES_ROUTINE")
+  );
+  assert.ok(xml.includes(CLICK_MAP_PREFERENCE_TOPICS.appearance));
   for (const value of [
     "SYNTHETIC_CITY",
     "SYNTHETIC_DNA",
@@ -263,6 +301,8 @@ test("intentional document and answer clears never fall back to Hilit's publishe
     "SYNTHETIC_PRIORITY",
     "SYNTHETIC_FLEXIBILITY",
     "SYNTHETIC_WATCH",
+    "SYNTHETIC_YES_",
+    "SYNTHETIC_NO_",
     "SYNTHETIC_COMPASS_",
     "SYNTHETIC_QUESTION_2",
     "SYNTHETIC_ADDITIONS",
@@ -534,4 +574,150 @@ test("DOCX includes only a current revision-bound final approval and never asks 
   }
   const before = await xmlFor({ ...input, document: null });
   assert.ok(!before.includes("הנוסח הסופי אושר:"));
+});
+
+test("before-stage DOCX exports saved preferences/profile/written facts without implying a completed meeting or final approval", async () => {
+  const input = options();
+  input.document!.phase = "before";
+  input.document!.compass[0].source = "impression";
+  input.completion = {
+    publishedRevision: 7,
+    confirmedAt: 1797328800000,
+    isCurrent: true,
+    reviewedAt: null,
+  };
+  const before = JSON.stringify(input);
+  const parts = xmlParts(await buildClickMapExport(input));
+  const xml = parts.get("word/document.xml")!;
+  assert.equal(JSON.stringify(input), before);
+  assert.ok(xml.includes("הכנה אישית והעדכונים שלך · לפני הפגישה"));
+  assert.ok(xml.includes("זו מפת הכנה לפני הפגישה, לא סיכום פגישה"));
+  for (const marker of [
+    "SYNTHETIC_YES_APPEARANCE",
+    "SYNTHETIC_YES_DETAIL",
+    "SYNTHETIC_NO_FAMILY",
+    "SYNTHETIC_BOUNDARY_DETAIL",
+    "SYNTHETIC_PREP_lookingFor",
+    "SYNTHETIC_PREP_notForMe",
+    "SYNTHETIC_PREP_confirmedCriteria",
+    "SYNTHETIC_CITY",
+  ])
+    assert.ok(xml.includes(marker), marker);
+  assert.ok(xml.includes("מהפרופיל שלך"));
+  assert.ok(xml.includes("מהתשובות שלך"));
+  assert.ok(xml.includes("התרשמות · לא עובדה שנמסרה"));
+  for (const phrase of [
+    "זה הסיכום מהפגישה שלנו",
+    "סיכום הפגישה והעדכונים שלך",
+    "התרשמות מהפגישה",
+    "הנוסח הסופי אושר:",
+    "אישור סופי",
+  ])
+    assert.ok(!xml.includes(phrase), phrase);
+  assert.ok(parts.get("docProps/core.xml")!.includes("הכנה אישית לפני הפגישה"));
+});
+
+test("legacy and intentionally empty preference sections export neutral notes without deriving refusals", async () => {
+  for (const map of [
+    { ...emptyClickMap(), lookingFor: undefined, notForMe: undefined },
+    emptyClickMap(),
+    { ...emptyClickMap(), phase: "before" as const },
+  ]) {
+    const xml = await xmlFor({ firstName: "", gender: "male", document: map });
+    assert.ok(xml.includes("מה כן · מה חשוב לי למצוא"));
+    assert.ok(xml.includes("מה לא · מה לא מתאים לי"));
+    assert.equal(
+      (
+        xml.match(
+          /לא נמסרו פרטים בחלק הזה\. מידע חסר אינו העדפה, תנאי או סירוב\./g
+        ) ?? []
+      ).length,
+      2
+    );
+    assert.ok(!xml.includes("SYNTHETIC_NO_"));
+  }
+});
+
+test("preference text uses export privacy filtering and never serializes staff extras", async () => {
+  const input = options();
+  const token = "c".repeat(64);
+  input.document!.lookingFor = [
+    {
+      title: `SYNTHETIC_SAFE_TITLE ${token}`,
+      detail: `<script>SYNTHETIC_SAFE_DETAIL</script> https://hilitcaspi.com/click-map#${token}`,
+      source: "profile",
+      topic: "appearance",
+      kind: "important",
+      ...{ staffNote: "DO_NOT_EXPORT_PREFERENCE_STAFF" },
+    },
+  ];
+  input.document!.notForMe = [];
+  const parts = xmlParts(await buildClickMapExport(input));
+  const all = [...parts.values()].join("\n");
+  assert.ok(all.includes("SYNTHETIC_SAFE_TITLE"));
+  assert.ok(all.includes("&lt;script&gt;SYNTHETIC_SAFE_DETAIL&lt;/script&gt;"));
+  for (const secret of [
+    token,
+    "hilitcaspi.com",
+    "DO_NOT_EXPORT_PREFERENCE_STAFF",
+  ])
+    assert.ok(!all.includes(secret), secret);
+  assert.ok(
+    !all.includes("SYNTHETIC_NO_"),
+    "empty refusal list does not fall back"
+  );
+});
+
+test("preference refinements replace whole saved arrays only on the current publication revision", async () => {
+  const input = options();
+  const refinement = {
+    baseRevision: 7,
+    document: {
+      ...structuredClone(map),
+      lookingFor: [
+        {
+          title: "SYNTHETIC_OWNER_YES",
+          detail: "SYNTHETIC_OWNER_DETAIL",
+          source: "written" as const,
+          topic: "values" as const,
+          kind: "flexible" as const,
+        },
+      ],
+      notForMe: [],
+    },
+    openAnswers: [],
+  };
+  const current = await xmlFor({ ...input, refinement });
+  assert.ok(current.includes("SYNTHETIC_OWNER_YES"));
+  assert.ok(current.includes("SYNTHETIC_OWNER_DETAIL"));
+  assert.ok(!current.includes("SYNTHETIC_YES_APPEARANCE"));
+  assert.ok(!current.includes("SYNTHETIC_NO_FAMILY"));
+  const stale = await xmlFor({
+    ...input,
+    refinement: { ...refinement, baseRevision: 6 },
+  });
+  assert.ok(stale.includes("SYNTHETIC_YES_APPEARANCE"));
+  assert.ok(stale.includes("SYNTHETIC_NO_FAMILY"));
+  assert.ok(!stale.includes("SYNTHETIC_OWNER_YES"));
+});
+
+test("published before map cannot become a completed-meeting export through a leftover refinement", async () => {
+  const input = options();
+  input.document!.phase = "before";
+  input.refinement = {
+    baseRevision: 7,
+    document: {
+      ...structuredClone(map),
+      intro: "DO_NOT_EXPORT_OLD_MEETING",
+      phase: "after",
+    },
+    openAnswers: [
+      { question: map.openQuestions[0], answer: "DO_NOT_EXPORT_OLD_ANSWER" },
+    ],
+  };
+  const xml = await xmlFor(input);
+  assert.ok(xml.includes("הכנה אישית והעדכונים שלך · לפני הפגישה"));
+  assert.ok(!xml.includes("DO_NOT_EXPORT_OLD_MEETING"));
+  assert.ok(!xml.includes("DO_NOT_EXPORT_OLD_ANSWER"));
+  assert.ok(!xml.includes("זה הסיכום מהפגישה שלנו"));
 });

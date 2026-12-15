@@ -9,13 +9,18 @@ import {
   MapPin,
   ArrowUpLeft,
   Pencil,
+  Plus,
+  Trash2,
 } from "lucide-react";
 import {
   CLICK_MAP_AREAS,
   CLICK_MAP_KINDS,
   CLICK_MAP_SOURCES,
+  CLICK_MAP_PREFERENCE_TOPICS,
+  CLICK_MAP_PREFERENCE_KINDS,
   type ClickMapDocument,
   type ClickMapPoint,
+  type ClickMapPreference,
 } from "@shared/clickMap";
 
 export const clickMapButton =
@@ -82,6 +87,8 @@ export type ClickMapEditableSection =
   | "priorities"
   | "flexibility"
   | "watchFor"
+  | "lookingFor"
+  | "notForMe"
   | `compass:${keyof typeof CLICK_MAP_AREAS}`;
 export type ClickMapEditingControls = {
   activeSection: ClickMapEditableSection | null;
@@ -177,6 +184,262 @@ function Points({
     </section>
   );
 }
+export const clickMapPreferenceSections = {
+  lookingFor: "מה כן · מה חשוב לי למצוא",
+  notForMe: "מה לא · מה לא מתאים לי",
+} as const;
+export type ClickMapPreferenceSection = keyof typeof clickMapPreferenceSections;
+const preferenceTopics: ClickMapPreference["topic"][] = [
+  "appearance",
+  "lifestyle",
+  "distance",
+  "family",
+  "values",
+  "communication",
+  "routine",
+];
+
+/** Shared fields for owner and staff; edits stay in the same document. */
+export function ClickMapPreferenceEditor({
+  section,
+  preferences,
+  onChange,
+  showSources = false,
+}: {
+  section: ClickMapPreferenceSection;
+  preferences: ClickMapPreference[];
+  onChange: (preferences: ClickMapPreference[]) => void;
+  showSources?: boolean;
+}) {
+  const title = clickMapPreferenceSections[section];
+  const update = (index: number, patch: Partial<ClickMapPreference>) =>
+    onChange(
+      preferences.map((point, i) =>
+        i === index
+          ? {
+              ...point,
+              ...patch,
+              ...(!showSources ? { source: "written" as const } : {}),
+            }
+          : point
+      )
+    );
+  return (
+    <div className="min-w-0 space-y-3" aria-label={`עריכת ${title}`}>
+      <p className="text-xs leading-6 text-[#665a77]">
+        {preferences.length}/12 נקודות · רק העדפות שלך, ללא הנחות או דוגמאות
+        מוכנות.
+      </p>
+      {preferences.map((point, index) => (
+        <div
+          key={index}
+          className="min-w-0 rounded-xl border border-[#191265]/10 bg-white p-3 sm:p-4"
+        >
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+            <label className="block min-w-0 text-sm">
+              תחום
+              <select
+                aria-label={`${title}: תחום ${index + 1}`}
+                value={point.topic}
+                onChange={event =>
+                  update(index, {
+                    topic: event.target.value as ClickMapPreference["topic"],
+                  })
+                }
+                className={clickMapField}
+              >
+                {preferenceTopics.map(topic => (
+                  <option key={topic} value={topic}>
+                    {CLICK_MAP_PREFERENCE_TOPICS[topic]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block min-w-0 text-sm">
+              משמעות בחיפוש
+              <select
+                aria-label={`${title}: משמעות בחיפוש ${index + 1}`}
+                value={point.kind}
+                onChange={event =>
+                  update(index, {
+                    kind: event.target.value as ClickMapPreference["kind"],
+                  })
+                }
+                className={clickMapField}
+              >
+                {Object.entries(CLICK_MAP_PREFERENCE_KINDS).map(
+                  ([kind, label]) => (
+                    <option key={kind} value={kind}>
+                      {label}
+                    </option>
+                  )
+                )}
+              </select>
+            </label>
+          </div>
+          <label className="mt-3 block text-sm">
+            כותרת {index + 1} · חובה
+            <textarea
+              aria-label={`${title}: כותרת ${index + 1}`}
+              rows={2}
+              required
+              maxLength={240}
+              value={point.title}
+              onChange={event => update(index, { title: event.target.value })}
+              autoComplete="off"
+              className={clickMapField}
+            />
+          </label>
+          <label className="mt-3 block text-sm">
+            פירוט
+            <textarea
+              aria-label={`${title}: פירוט ${index + 1}`}
+              rows={3}
+              maxLength={1000}
+              value={point.detail}
+              onChange={event => update(index, { detail: event.target.value })}
+              autoComplete="off"
+              className={clickMapField}
+            />
+          </label>
+          {showSources && (
+            <label className="mt-3 block text-sm">
+              מקור הנקודה
+              <select
+                aria-label={`${title}: מקור ${index + 1}`}
+                value={point.source}
+                onChange={event =>
+                  update(index, {
+                    source: event.target.value as ClickMapPreference["source"],
+                  })
+                }
+                className={clickMapField}
+              >
+                {Object.entries(CLICK_MAP_SOURCES).map(([source, label]) => (
+                  <option key={source} value={source}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button
+            type="button"
+            aria-label={`הסרת נקודה ${index + 1} מתוך ${title}`}
+            onClick={() => onChange(preferences.filter((_, i) => i !== index))}
+            className={`${clickMapSecondaryButton} mt-3`}
+          >
+            <Trash2 size={14} aria-hidden="true" /> הסרת נקודה
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        disabled={preferences.length >= 12}
+        aria-label={`הוספת נקודה מתוך ${title}`}
+        onClick={() =>
+          onChange([
+            ...preferences,
+            {
+              title: "",
+              detail: "",
+              topic: "appearance",
+              kind: section === "notForMe" ? "boundary" : "important",
+              source: "written",
+            },
+          ])
+        }
+        className={clickMapSecondaryButton}
+      >
+        <Plus size={14} aria-hidden="true" /> הוספת נקודה
+      </button>
+    </div>
+  );
+}
+
+export function ClickMapPreferences({
+  document,
+  editing,
+  showSources = false,
+}: {
+  document: Pick<ClickMapDocument, "lookingFor" | "notForMe">;
+  editing?: ClickMapEditingControls;
+  showSources?: boolean;
+}) {
+  return (
+    <div className="space-y-6">
+      {(
+        Object.keys(clickMapPreferenceSections) as ClickMapPreferenceSection[]
+      ).map(section => {
+        const title = clickMapPreferenceSections[section];
+        const points = document[section] ?? [];
+        return (
+          <section
+            key={section}
+            aria-label={title}
+            className="min-w-0 rounded-2xl border border-[#191265]/10 bg-[#f3eef8]/60 p-4 sm:p-6"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="text-xl font-medium tracking-tight">{title}</h2>
+              <EditButton section={section} label={title} editing={editing} />
+            </div>
+            {editing?.activeSection === section ? (
+              editing.renderEditor(section)
+            ) : points.length ? (
+              <div className="mt-4 space-y-4">
+                {preferenceTopics.map(topic => {
+                  const group = points.filter(point => point.topic === topic);
+                  if (!group.length) return null;
+                  return (
+                    <div key={topic}>
+                      <h3 className="mb-2 text-sm font-medium text-[#665a77]">
+                        {CLICK_MAP_PREFERENCE_TOPICS[topic]}
+                      </h3>
+                      <ul className="grid min-w-0 gap-2 sm:grid-cols-2">
+                        {group.map((point, index) => (
+                          <li
+                            key={index}
+                            className="min-w-0 rounded-xl border border-[#191265]/10 bg-[#fbf8f2] p-3 sm:p-4"
+                          >
+                            <span
+                              className={`mb-2 inline-block rounded-lg px-2 py-1 text-xs ${point.kind === "flexible" ? "bg-[#f3eef8]" : point.kind === "boundary" ? "border border-[#191265]/20 bg-white" : "bg-[#ffe27c]/60"}`}
+                            >
+                              {CLICK_MAP_PREFERENCE_KINDS[point.kind]}
+                            </span>
+                            <h4 className="break-words text-sm font-medium leading-7">
+                              {point.title}
+                            </h4>
+                            {point.detail && (
+                              <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-7 text-[#534965]">
+                                {point.detail}
+                              </p>
+                            )}
+                            {showSources && (
+                              <div className="mt-2">
+                                <ClickMapSource source={point.source} />
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="mt-3 text-sm leading-7 text-[#665a77]">
+                {section === "lookingFor"
+                  ? "עדיין לא פורט כאן מה חשוב לך למצוא. אפשר לציין את ההעדפות שלך ומה גמיש עבורך."
+                  : "עדיין לא פורט כאן מה לא מתאים לך. אין כאן הנחה לגבי גבולות או העדפות שלך; אפשר לציין אותם במילים שלך."}
+              </p>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 export type ClickMapViewProps = {
   document: ClickMapDocument;
   firstName: string;
@@ -199,6 +462,7 @@ export default function ClickMapView({
   hideOpenQuestions = false,
   editing,
 }: ClickMapViewProps) {
+  const before = document.phase === "before";
   return (
     <article
       dir="rtl"
@@ -233,8 +497,10 @@ export default function ClickMapView({
             מפת הקליק האישית שלך
           </h1>
           <p className="mt-3 text-sm leading-7 text-[#665a77]">
-            {firstName ? `${firstName}, ` : ""}זה הסיכום מהפגישה שלנו: הזוגיות
-            שחשובה לך והדברים שאקח בחשבון בחיפוש.
+            {firstName ? `${firstName}, ` : ""}
+            {before
+              ? "כאן מרוכז המידע הידוע לקראת הפגישה, וההעדפות שכבר שיתפת. אפשר להשלים את שאלות ההכנה כאן בעמוד."
+              : "זה הסיכום מהפגישה שלנו: הזוגיות שחשובה לך והדברים שאקח בחשבון בחיפוש."}
           </p>
           <div className="mt-4 flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
@@ -282,13 +548,19 @@ export default function ClickMapView({
             )}
           </section>
         )}
+        <ClickMapPreferences
+          document={document}
+          editing={editing}
+          showSources={preview}
+        />
         <section aria-label="מצפן הקשר בשישה תחומים" className="min-w-0">
           <h2 className="flex items-center gap-2 text-2xl font-medium">
             <Compass size={23} aria-hidden="true" /> מצפן הקשר שלך
           </h2>
           <p className="mt-3 text-sm leading-7 text-[#665a77]">
-            הדברים שסיכמנו בפגישה, לפי שישה תחומים. מידע חסר אפשר להשלים ישירות
-            בכל סעיף.
+            {before
+              ? "המידע הידוע והנושאים להכנה, לפי תחומי הקשר. מידע חסר אפשר להשלים בשאלות ההכנה."
+              : "הדברים שסיכמנו בפגישה, לפי תחומי הקשר. מידע חסר אפשר להשלים ישירות בכל סעיף."}
           </p>
           <ul className="mt-5 grid min-w-0 grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:grid-cols-3 sm:gap-5">
             {Object.entries(CLICK_MAP_AREAS).map(([area, label]) => {
@@ -350,8 +622,12 @@ export default function ClickMapView({
           showSources={preview}
         />
         <Points
-          title="הגמישות שסיכמנו"
-          subtitle="ההעדפות שסיכמנו שאפשר להיות גמישים בהן."
+          title={before ? "העדפות עם מקום לגמישות" : "הגמישות שסיכמנו"}
+          subtitle={
+            before
+              ? "הגמישות שכבר ציינת במידע הקיים."
+              : "ההעדפות שסיכמנו שאפשר להיות גמישים בהן."
+          }
           points={document.flexibility}
           tone="lavender"
           section="flexibility"
@@ -360,7 +636,11 @@ export default function ClickMapView({
         />
         <Points
           title="לשים לב בתחילת ההיכרות"
-          subtitle="הנקודות האישיות שעלו בפגישה ורלוונטיות להיכרות הבאה שלך."
+          subtitle={
+            before
+              ? "נקודות מתוך המידע הקיים לקראת ההיכרות."
+              : "הנקודות האישיות שעלו בפגישה ורלוונטיות להיכרות הבאה שלך."
+          }
           points={document.watchFor}
           tone="white"
           section="watchFor"

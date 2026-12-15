@@ -17,19 +17,64 @@ export const CLICK_MAP_SOURCES = {
   said: "מהשיחה שלנו",
   impression: "התרשמות מהפגישה",
   open: "להשלמה במפה",
+  profile: "מהפרופיל שלך",
+  written: "מהתשובות שלך",
 } as const;
+/** Ordered from outward preferences to the needs of a shared relationship. */
+export const CLICK_MAP_PREFERENCE_TOPICS = {
+  appearance: "מראה ומשיכה",
+  lifestyle: "אורח חיים",
+  distance: "מרחק ומפגשים",
+  family: "משפחה וילדים",
+  values: "ערכים וכיוון הקשר",
+  communication: "תקשורת וקרבה",
+  routine: "שגרה וקצב",
+} as const;
+export const CLICK_MAP_PREFERENCE_KINDS = {
+  important: "חשוב לי",
+  flexible: "יש מקום לגמישות",
+  boundary: "גבול ברור",
+} as const;
+const clickMapSourceSchema = z.enum([
+  "said",
+  "impression",
+  "open",
+  "profile",
+  "written",
+]);
 const shortText = z.string().trim().max(240);
 export const clickMapPointSchema = z
   .object({
     title: shortText.min(1),
     detail: z.string().trim().max(1000),
-    source: z.enum(["said", "impression", "open"]),
+    source: clickMapSourceSchema,
+  })
+  .strict();
+export const clickMapPreferenceSchema = z
+  .object({
+    title: shortText.min(1),
+    detail: z.string().trim().max(1000),
+    source: clickMapSourceSchema,
+    topic: z.enum([
+      "appearance",
+      "lifestyle",
+      "distance",
+      "family",
+      "values",
+      "communication",
+      "routine",
+    ]),
+    kind: z.enum(["important", "flexible", "boundary"]),
   })
   .strict();
 export const clickMapDocumentSchema = z
   .object({
     intro: z.string().trim().max(1800),
     relationship: z.string().trim().max(1800),
+    // No defaults: parsing a legacy publication must preserve its byte shape/binding.
+    phase: z.enum(["before", "after"]).optional(),
+    lookingFor: z.array(clickMapPreferenceSchema).max(12).optional(),
+    notForMe: z.array(clickMapPreferenceSchema).max(12).optional(),
     priorities: z.array(clickMapPointSchema).max(8),
     flexibility: z.array(clickMapPointSchema).max(8),
     watchFor: z.array(clickMapPointSchema).max(8),
@@ -48,7 +93,7 @@ export const clickMapDocumentSchema = z
             ]),
             summary: z.string().trim().max(600),
             kind: z.enum(["anchor", "flexible", "clarify"]),
-            source: z.enum(["said", "impression", "open"]),
+            source: clickMapSourceSchema,
           })
           .strict()
       )
@@ -61,9 +106,21 @@ export const clickMapDocumentSchema = z
   .strict();
 export type ClickMapDocument = z.infer<typeof clickMapDocumentSchema>;
 export type ClickMapPoint = z.infer<typeof clickMapPointSchema>;
+export type ClickMapPreference = z.infer<typeof clickMapPreferenceSchema>;
+/** Stable topic ordering for display/export; never changes stored content or infers a preference. */
+export function orderClickMapPreferences(
+  items: readonly ClickMapPreference[] | undefined
+): ClickMapPreference[] {
+  const topics = Object.keys(CLICK_MAP_PREFERENCE_TOPICS);
+  return [...(items ?? [])].sort(
+    (left, right) => topics.indexOf(left.topic) - topics.indexOf(right.topic)
+  );
+}
 export const emptyClickMap = (): ClickMapDocument => ({
   intro: "",
   relationship: "",
+  lookingFor: [],
+  notForMe: [],
   priorities: [],
   flexibility: [],
   watchFor: [],
@@ -95,6 +152,18 @@ export const CLICK_MAP_QUESTIONS = [
     phase: "before",
     title: "אילו שני דברים חיוניים לך, ובמה יש מקום לגמישות?",
     hint: "נפריד בין מה שחשוב לקשר לבין העדפה שאפשר לבדוק כשיש חיבור.",
+  },
+  {
+    id: "lookingFor",
+    phase: "before",
+    title: "מה כן · מה חשוב לי למצוא",
+    hint: "מה חשוב לך למצוא באדם ובקשר? אפשר להתחיל במראה ובמשיכה, להמשיך באורח החיים, במרחק ובאפשרות להיפגש, במשפחה ובילדים, ולתאר את הערכים, התקשורת, הקרבה והשגרה הרצויים לך. כתיבה במילים שלך תעזור להבין מה חשוב, היכן יש גמישות ומה חיוני עבורך. אין צורך למלא תחום שאין לך לגביו העדפה ברורה.",
+  },
+  {
+    id: "notForMe",
+    phase: "before",
+    title: "מה לא · מה לא מתאים לי",
+    hint: "מה ידוע לך שלא מתאים לך באדם או בקשר? אפשר להתייחס למראה ולמשיכה, לאורח החיים, למרחק ולמפגשים, למשפחה ולילדים, לערכים, לתקשורת, לקרבה ולשגרה — רק בתחומים שבהם יש לך עמדה משלך. חשוב להבחין בין גבול ברור לבין העדפה שאפשר לבחון בגמישות. מה שלא ציינת אינו נחשב לסירוב או לתנאי, ואפשר להשאיר תחום ריק או לציין שעוד אין לך תשובה.",
   },
   {
     id: "pace",
@@ -131,6 +200,12 @@ export const CLICK_MAP_QUESTIONS = [
     phase: "meeting",
     title: "כשיש חיבור אבל פער בהעדפה, מה אפשר לבחון ומה נשאר גבול ברור?",
     hint: "נסכם מה אפשר להציע רק לאחר בירור נקודתי איתך.",
+  },
+  {
+    id: "confirmedCriteria",
+    phase: "meeting",
+    title: "מה כן, מה לא ובמה יש גמישות — האם הסיכום משקף אותך?",
+    hint: "נעבור על ההעדפות והצרכים שציינת, מהמראה ואורח החיים ועד הערכים, הקרבה והשגרה. חשוב לוודא שהסיכום מבחין בין מה שחשוב לך, מה שניתן לבחון בגמישות וגבול שאמרת במפורש. נתקן ניסוח שאינו משקף אותך ולא נוסיף תנאים שלא ציינת.",
   },
 ] as const;
 export const CLICK_MAP_EXERCISES = [
@@ -217,6 +292,7 @@ export const CLICK_MAP_RESPONSE_LABELS = {
   clarify: "פרטים להשלמה שלך",
 } as const;
 export function clickMapPublishable(document: ClickMapDocument): boolean {
+  if (document.phase === "before") return Boolean(document.intro.trim());
   return Boolean(
     document.relationship.trim() && document.priorities.length > 0
   );

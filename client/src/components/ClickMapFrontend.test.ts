@@ -12,6 +12,8 @@ import ClickMapPublic, {
 } from "../pages/ClickMapPublic";
 import ClickMapProfile from "./ClickMapProfileContext";
 import {
+  CLICK_MAP_QUESTIONS,
+  CLICK_MAP_EXERCISES,
   emptyClickMap,
   type ClickMapDocument,
   type ClickMapProfileContext,
@@ -217,7 +219,7 @@ describe("click map real viewer rendering", () => {
 });
 
 describe("public preparation and explicit response rendering", () => {
-  it("renders four short preparation fields before an optional six-question details element and disables empty saving", () => {
+  it("renders current preparation fields before optional meeting questions and disables empty saving", () => {
     const html = render(
       createElement(ClickMapPreparationForm, {
         token,
@@ -225,11 +227,17 @@ describe("public preparation and explicit response rendering", () => {
         onSaved: vi.fn(),
       })
     );
-    expect(html.match(/<textarea/g)).toHaveLength(15);
+    expect(html.match(/<textarea/g)).toHaveLength(
+      CLICK_MAP_QUESTIONS.length + CLICK_MAP_EXERCISES.length
+    );
     expect(
       html.slice(0, html.indexOf("<details")).match(/<textarea/g)
-    ).toHaveLength(4);
-    expect(html).toContain("שישה נושאים לפגישה · אפשר לענות כאן מראש");
+    ).toHaveLength(
+      CLICK_MAP_QUESTIONS.filter(question => question.phase === "before").length
+    );
+    expect(html).toContain(
+      `${CLICK_MAP_QUESTIONS.filter(question => question.phase === "meeting").length} נושאים לפגישה · אפשר לענות כאן מראש`
+    );
     expect(html).toContain("תרגולים קטנים לבחירה · לא חובה");
     expect(html).toContain('disabled=""');
     expect(mocks.mutate).not.toHaveBeenCalled();
@@ -400,7 +408,9 @@ describe("personal page profile and contribution hierarchy", () => {
     expect(html).toContain("SYNTHETIC_FAMILY");
     expect(html).toContain("זו אינה תשובה מלאה");
     expect(html).toContain("נקודת פתיחה מתוך הפרופיל שלך");
-    expect(html).toContain("שישה נושאים לפגישה · אפשר לענות כאן מראש");
+    expect(html).toContain(
+      `${CLICK_MAP_QUESTIONS.filter(question => question.phase === "meeting").length} נושאים לפגישה · אפשר לענות כאן מראש`
+    );
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
   it("keeps explicitly saved empty strings and saved nuance instead of replacing them with profile enums", () => {
@@ -442,7 +452,12 @@ describe("personal page profile and contribution hierarchy", () => {
     expect(html.slice(0, firstDetails)).not.toContain("SYNTHETIC_SAVED");
     expect(html.slice(firstDetails)).toContain("SYNTHETIC_SAVED");
     expect(html).toContain("התשובות שכבר נתת");
-    expect(html.slice(0, firstDetails).match(/<textarea/g)).toHaveLength(3);
+    expect(html.slice(0, firstDetails).match(/<textarea/g)).toHaveLength(
+      CLICK_MAP_QUESTIONS.filter(
+        question =>
+          question.phase === "before" && question.id !== "relationship"
+      ).length
+    );
   });
   it("after publishing exposes contributions and optional exercises, never a before-meeting form", () => {
     const html = render(

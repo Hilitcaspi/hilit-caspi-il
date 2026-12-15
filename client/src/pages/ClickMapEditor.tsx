@@ -30,6 +30,9 @@ import {
   type ClickMapResponse,
 } from "@shared/clickMap";
 import ClickMapView, {
+  ClickMapPreferenceEditor,
+  clickMapPreferenceSections,
+  type ClickMapPreferenceSection,
   clickMapDate,
   clickMapErrorCode,
   clickMapField,
@@ -505,6 +508,8 @@ function DraftWorkspace({
 
   const activeLink = link !== undefined ? link !== null : data.link.active;
   const shareUrl = activeLink ? (link?.url ?? data.link.url ?? "") : "";
+  const publishedBefore = data.published?.phase === "before";
+  const draftBefore = document.phase === "before";
   let messages: ReturnType<typeof buildClickMapMessages> | null = null;
   if (shareUrl) {
     try {
@@ -539,7 +544,7 @@ function DraftWorkspace({
       ?.map((part, index) => ({
         title: `תוספת בכתב של ${data.profile.firstName.slice(0, 80)} · ${index + 1}`,
         detail: `המילים שלך · תוספת שנכתבה בעמוד האישי:\n${part}`,
-        source: "said" as const,
+        source: "written" as const,
       })) ?? [];
   const incorporate = (section: "watchFor" | "priorities") => {
     if (
@@ -578,7 +583,10 @@ function DraftWorkspace({
               מפת הקליק · {data.profile.firstName}
             </h1>
             <p className="mt-3 text-sm text-[#665a77]">
-              טיוטה {revision} ·{" "}
+              {draftBefore
+                ? "לפני הפגישה · מידע ידוע והכנה"
+                : "אחרי הפגישה · סיכום אישי"}{" "}
+              · טיוטה {revision} ·{" "}
               {dirty ? "יש שינויים שלא נשמרו" : "כל השינויים בטיוטה שמורים"}
             </p>
           </div>
@@ -659,11 +667,15 @@ function DraftWorkspace({
             <p
               className={`mt-2 text-sm font-medium ${completionStatus === "finalized" ? "text-emerald-800" : "text-[#665a77]"}`}
             >
-              {data.published
-                ? CLICK_MAP_ACTIVITY_LABELS[completionStatus]
-                : "טרם פורסמה מפה · טרם אושר סופית"}
+              {publishedBefore
+                ? "לפני הפגישה · שאלות הכנה בלבד, ללא אישור סופי"
+                : data.published
+                  ? CLICK_MAP_ACTIVITY_LABELS[completionStatus]
+                  : "טרם פורסמה מפה · טרם אושר סופית"}
             </p>
-            {completionStatus === "finalized" && data.completion ? (
+            {!publishedBefore &&
+            completionStatus === "finalized" &&
+            data.completion ? (
               <p className="mt-2 text-xs leading-6 text-[#665a77]">
                 אושר במפורש בעמוד האישי ·{" "}
                 {clickMapDate(data.completion.confirmedAt)} · שעון ישראל · גרסה{" "}
@@ -675,25 +687,30 @@ function DraftWorkspace({
                 {completionStatus === "edited"
                   ? `תשובות או עריכה אישית נשמרו ${clickMapDate(data.preparation?.updatedAt ?? data.refinement?.updatedAt)} · שעון ישראל. `
                   : ""}
-                שמירת עריכה או תגובה למפה אינה אישור סופי. נדרש אישור מפורש
-                לנוסח הנוכחי.
+                {publishedBefore
+                  ? "שאלות ההכנה ניתנות למילוי בעמוד האישי. אישור סופי זמין רק לאחר פרסום סיכום אחרי הפגישה."
+                  : "שמירת עריכה או תגובה למפה אינה אישור סופי. נדרש אישור מפורש לנוסח הנוכחי."}
               </p>
             )}
-            {data.completion && completionStatus !== "finalized" && (
-              <p className="mt-2 text-xs leading-6 text-[#665a77]">
-                אישור קודם מ־{clickMapDate(data.completion.confirmedAt)} · שעון
-                ישראל, לגרסה {data.completion.publishedRevision}, אינו תקף לנוסח
-                הנוכחי.
-              </p>
-            )}
+            {!publishedBefore &&
+              data.completion &&
+              completionStatus !== "finalized" && (
+                <p className="mt-2 text-xs leading-6 text-[#665a77]">
+                  אישור קודם מ־{clickMapDate(data.completion.confirmedAt)} ·
+                  שעון ישראל, לגרסה {data.completion.publishedRevision}, אינו
+                  תקף לנוסח הנוכחי.
+                </p>
+              )}
           </div>
-          {completionStatus === "finalized" && data.completion && (
-            <ClickMapReviewButton
-              key={`${singleId}:${data.completion.confirmedAt}`}
-              singleId={singleId}
-              completion={data.completion}
-            />
-          )}
+          {!publishedBefore &&
+            completionStatus === "finalized" &&
+            data.completion && (
+              <ClickMapReviewButton
+                key={`${singleId}:${data.completion.confirmedAt}`}
+                singleId={singleId}
+                completion={data.completion}
+              />
+            )}
         </div>
         <p className="mt-3 text-xs leading-6 text-[#665a77]">
           האישור מופיע בלוח פעילות מפת הקליק ב־CRM. פתיחת המפה אינה מסמנת אותו
@@ -791,7 +808,7 @@ function DraftWorkspace({
               WhatsApp לפני הפגישה
             </button>
           )}
-          {messages && data.published ? (
+          {messages && data.published && !publishedBefore ? (
             <a
               href={clickMapWhatsAppUrl(
                 data.profile.phone,
@@ -836,6 +853,7 @@ function DraftWorkspace({
                   firstName: data.profile.firstName,
                   profileContext: data.profileContext,
                   answers: data.preparation?.answers,
+                  document: data.published,
                 });
               } catch {
                 setError(
@@ -908,14 +926,20 @@ function DraftWorkspace({
                   text: messages.afterWhatsApp,
                 },
                 { title: "SMS לפני הפגישה", text: messages.beforeSms },
-              ].map(item => (
-                <div key={item.title}>
-                  <h3 className="text-xs font-medium">{item.title}</h3>
-                  <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-6">
-                    {item.text}
-                  </p>
-                </div>
-              ))}
+              ]
+                .filter(
+                  item =>
+                    !publishedBefore ||
+                    item.title !== "WhatsApp המפה אחרי הפגישה"
+                )
+                .map(item => (
+                  <div key={item.title}>
+                    <h3 className="text-xs font-medium">{item.title}</h3>
+                    <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-6">
+                      {item.text}
+                    </p>
+                  </div>
+                ))}
             </div>
           </details>
         )}
@@ -969,8 +993,9 @@ function DraftWorkspace({
           </p>
           {!clickMapPublishable(document) && (
             <p className="mt-2 text-xs leading-6 text-[#665a77]">
-              לפרסום נדרשים תיאור זוגיות רצויה ולפחות נקודה אחת של מה חשוב
-              בחיפוש.
+              {draftBefore
+                ? "לפרסום מידע ידוע והכנה נדרשת פתיחה אישית."
+                : "לפרסום נדרשים תיאור זוגיות רצויה ולפחות נקודה אחת של מה חשוב בחיפוש."}
             </p>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
@@ -1132,7 +1157,7 @@ function DraftWorkspace({
           const parsed = clickMapDocumentSchema.safeParse(document);
           if (!parsed.success) {
             setError(
-              "הטיוטה לא נשמרה. נדרשת כותרת לכל נקודה ושאלה, ועד 8 נקודות בכל חלק. יש לבדוק גם את מגבלות האורך."
+              "הטיוטה לא נשמרה. נדרשת כותרת לכל נקודה ושאלה: עד 12 העדפות בכל סעיף חדש ועד 8 נקודות בכל חלק אחר. יש לבדוק גם את מגבלות האורך."
             );
             return;
           }
@@ -1173,6 +1198,20 @@ function DraftWorkspace({
             >
               <h2 className="text-lg font-medium">פנייה אישית והכיוון לקשר</h2>
               <label className="mt-4 block text-sm font-medium">
+                שלב המפה
+                <select
+                  aria-label="שלב המפה"
+                  value={document.phase ?? "after"}
+                  onChange={event =>
+                    change("phase", event.target.value as "before" | "after")
+                  }
+                  className={clickMapField}
+                >
+                  <option value="before">לפני הפגישה · מידע ידוע והכנה</option>
+                  <option value="after">אחרי הפגישה · סיכום אישי</option>
+                </select>
+              </label>
+              <label className="mt-4 block text-sm font-medium">
                 הפתיחה מהילית
                 <textarea
                   rows={5}
@@ -1184,7 +1223,7 @@ function DraftWorkspace({
                 />
               </label>
               <label className="mt-5 block text-sm font-medium">
-                הזוגיות הרצויה · נדרש לפרסום
+                הזוגיות הרצויה{!draftBefore && " · נדרש לפרסום"}
                 <textarea
                   rows={5}
                   maxLength={1800}
@@ -1195,6 +1234,31 @@ function DraftWorkspace({
                 />
               </label>
             </section>
+            {(
+              Object.keys(
+                clickMapPreferenceSections
+              ) as ClickMapPreferenceSection[]
+            ).map(section => (
+              <section
+                key={section}
+                className={clickMapPanel}
+                aria-label={clickMapPreferenceSections[section]}
+              >
+                <h2 className="text-lg font-medium">
+                  {clickMapPreferenceSections[section]}
+                </h2>
+                <p className="my-3 text-xs leading-6 text-[#665a77]">
+                  רק מידע שנאמר, נכתב או ידוע מהפרופיל. יש להפריד העדפה, גמישות
+                  וגבול; אין להסיק סירוב ממידע חסר.
+                </p>
+                <ClickMapPreferenceEditor
+                  section={section}
+                  preferences={document[section] ?? []}
+                  onChange={preferences => change(section, preferences)}
+                  showSources
+                />
+              </section>
+            ))}
             <CompassEditor
               items={document.compass}
               onChange={items => change("compass", items)}

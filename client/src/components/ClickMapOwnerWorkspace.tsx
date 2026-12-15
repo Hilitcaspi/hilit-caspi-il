@@ -11,6 +11,7 @@ import {
 import type { ClickMapRefinement } from "@shared/clickMapRefinement";
 import type { ClickMapCompletion } from "@shared/clickMapCompletion";
 import ClickMapView, {
+  ClickMapPreferenceEditor,
   clickMapDate,
   clickMapErrorCode,
   clickMapField,
@@ -146,6 +147,8 @@ export default function ClickMapOwnerWorkspace({
         const key = activeSection as
           | "intro"
           | "relationship"
+          | "lookingFor"
+          | "notForMe"
           | keyof typeof sections;
         change(key, original[key]);
       }
@@ -281,6 +284,14 @@ export default function ClickMapOwnerWorkspace({
           </label>
         </>
       );
+    } else if (section === "lookingFor" || section === "notForMe") {
+      fields = (
+        <ClickMapPreferenceEditor
+          section={section}
+          preferences={draft[section] ?? []}
+          onChange={preferences => change(section, preferences)}
+        />
+      );
     } else {
       const key = section as keyof typeof sections;
       fields = (
@@ -375,6 +386,16 @@ export default function ClickMapOwnerWorkspace({
     );
   };
   const missingAnswers = openAnswers.filter(item => !item.answer.trim()).length;
+  // A preparation publication is not a meeting summary or a finalization flow.
+  if (published.phase === "before")
+    return (
+      <ClickMapView
+        document={published}
+        firstName={firstName}
+        gender={gender}
+        hideOpenQuestions
+      />
+    );
   return (
     <div className="space-y-5">
       <p className="px-1 text-sm leading-7 text-[#665a77]">
@@ -391,7 +412,7 @@ export default function ClickMapOwnerWorkspace({
         </p>
       )}
       <ClickMapView
-        document={currentRefinement?.document ?? published}
+        document={draft}
         firstName={firstName}
         gender={gender}
         additions={additions}
@@ -416,8 +437,9 @@ export default function ClickMapOwnerWorkspace({
         >
           <h2 className="text-xl font-medium">הפרטים שלך להשלמת המפה</h2>
           <p className="mt-2 text-sm leading-7 text-[#665a77]">
-            המידע הבא לא קיבל מענה בפגישה. יש למלא אותו כאן כדי שהמפה תשקף את מה
-            שחשוב לך. אם נושא אינו רלוונטי, אפשר לציין זאת בתשובה.
+            הנקודות הבאות מבקשות תשובה ברורה יותר. ייתכן שנגענו בהן בפגישה; אפשר
+            להשלים כאן כדי שהמפה תשקף את מה שחשוב לך. אם נושא אינו רלוונטי, אפשר
+            לציין זאת בתשובה.
           </p>
           <form
             onSubmit={saveChanges}

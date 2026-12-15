@@ -1,6 +1,11 @@
 import {
   CLICK_MAP_EXERCISES,
+  CLICK_MAP_PREFERENCE_KINDS,
+  CLICK_MAP_PREFERENCE_TOPICS,
   CLICK_MAP_QUESTIONS,
+  CLICK_MAP_SOURCES,
+  orderClickMapPreferences,
+  type ClickMapDocument,
   type ClickMapPreparation,
   type ClickMapProfileContext,
 } from "./clickMap";
@@ -10,6 +15,7 @@ export type ClickMapWorksheetOptions = {
   firstName?: string;
   profileContext?: ClickMapProfileContext;
   answers?: ClickMapPreparation;
+  document?: ClickMapDocument | null;
 };
 
 const BRAND = {
@@ -41,7 +47,15 @@ export async function buildClickMapWorksheet({
   firstName,
   profileContext,
   answers,
+  document: map,
 }: ClickMapWorksheetOptions = {}): Promise<Uint8Array> {
+  const beforeMeeting = !map || map.phase === "before";
+  const beforeCount = CLICK_MAP_QUESTIONS.filter(
+    q => q.phase === "before"
+  ).length;
+  const meetingCount = CLICK_MAP_QUESTIONS.filter(
+    q => q.phase === "meeting"
+  ).length;
   const {
     AlignmentType,
     BorderStyle,
@@ -218,25 +232,38 @@ export async function buildClickMapWorksheet({
         }),
       ],
     }),
-    paragraph("דף אישי למילוי לפני הפגישה", {
-      spacing: { after: 160 },
-      keepNext: true,
-      children: [
-        run("דף אישי למילוי לפני הפגישה", {
-          color: BRAND.muted,
-          size: 26,
-          sizeComplexScript: 26,
-        }),
-      ],
-    }),
+    paragraph(
+      beforeMeeting ? "דף אישי למילוי לפני הפגישה" : "דף אישי לעדכון המפה",
+      {
+        spacing: { after: 160 },
+        keepNext: true,
+        children: [
+          run(
+            beforeMeeting
+              ? "דף אישי למילוי לפני הפגישה"
+              : "דף אישי לעדכון המפה",
+            {
+              color: BRAND.muted,
+              size: 26,
+              sizeComplexScript: 26,
+            }
+          ),
+        ],
+      }
+    ),
   ];
   const name = documentText(firstName);
   if (name) children.push(paragraph(`דף העבודה של ${name}`));
   children.push(
     paragraph(
-      profileContext
-        ? "הפרטים שכבר מילאת בפרופיל מופיעים כאן, כדי שלא יהיה צורך להתחיל מחדש. אפשר לערוך ולהשלים את התשובות שלך. ארבע השאלות הראשונות הן להכנה לפני הפגישה; שש השאלות הבאות מיועדות לפגישה שנקבעה. אין צורך לענות על הכול עכשיו."
-        : "זהו דף כללי למילוי, ללא מידע אישי מהפרופיל. אפשר למלא את הפרטים שחשוב להכיר. ארבע השאלות הראשונות הן להכנה לפני הפגישה; שש השאלות הבאות מיועדות לפגישה שנקבעה. אין צורך לענות על הכול עכשיו."
+      [
+        profileContext
+          ? "הפרטים שכבר מילאת בפרופיל מופיעים כאן, כדי שלא יהיה צורך להתחיל מחדש. אפשר לערוך ולהשלים את התשובות שלך."
+          : "לא צורף מידע אישי מהפרופיל לדף זה. אפשר למלא את הפרטים שחשוב להכיר.",
+        beforeMeeting
+          ? `בדף יש ${beforeCount} שאלות להכנה לפני הפגישה ו־${meetingCount} שאלות לפגישה שנקבעה. אין צורך לענות על הכול עכשיו. זו הכנה, ולא סיכום פגישה.`
+          : `בדף יש ${beforeCount} שאלות הכנה ו־${meetingCount} שאלות מהפגישה. אפשר לעיין בתשובות ששמרת ולעדכן אותן.`,
+      ].join(" ")
     )
   );
   children.push(
@@ -349,53 +376,88 @@ export async function buildClickMapWorksheet({
     }
   }
 
+  for (const [key, title] of [
+    ["lookingFor", "מה כן · מה חשוב לי למצוא"],
+    ["notForMe", "מה לא · מה לא מתאים לי"],
+  ] as const) {
+    children.push(heading(title));
+    const preferences = orderClickMapPreferences(map?.[key]);
+    if (!preferences.length)
+      children.push(
+        note("לא נמסרו פרטים בחלק הזה. מידע חסר אינו העדפה, תנאי או סירוב.")
+      );
+    for (const preference of preferences) {
+      children.push(
+        paragraph(
+          `${CLICK_MAP_PREFERENCE_TOPICS[preference.topic]} · ${CLICK_MAP_PREFERENCE_KINDS[preference.kind]} · ${preference.title}`,
+          { keepNext: true }
+        )
+      );
+      const detail = documentText(preference.detail);
+      if (detail)
+        children.push(...detail.split("\n").map(line => paragraph(line)));
+      children.push(
+        note(
+          beforeMeeting && preference.source === "said"
+            ? "ממה שסיפרת"
+            : beforeMeeting && preference.source === "impression"
+              ? "התרשמות · לא עובדה שנמסרה"
+              : CLICK_MAP_SOURCES[preference.source]
+        )
+      );
+    }
+  }
+
   for (const phase of ["before", "meeting"] as const) {
+    const questions = CLICK_MAP_QUESTIONS.filter(
+      question => question.phase === phase
+    );
     children.push(
       heading(
         phase === "before"
-          ? "לפני שניפגש | ארבע שאלות להכנה"
-          : "לפגישה שנקבעה | שש שאלות"
+          ? `${beforeMeeting ? "לפני שניפגש" : "שאלות ההכנה שלך"} | ${questions.length} שאלות`
+          : `${beforeMeeting ? "לפגישה שנקבעה" : "שאלות מהפגישה"} | ${questions.length} שאלות`
       )
     );
     children.push(
       note(
         phase === "before"
           ? "אפשר לכתוב כמה משפטים על מה שחשוב לך עכשיו. גם תשובה קצרה מספיקה."
-          : "אין צורך להשלים את החלק הזה מראש. אפשר להוסיף מחשבות עכשיו, או להשאיר מקום לשיחה.",
+          : beforeMeeting
+            ? "אין צורך להשלים את החלק הזה מראש. אפשר להוסיף מחשבות עכשיו, או להשאיר מקום לשיחה."
+            : "אפשר לעיין בתשובות שנשמרו ולעדכן את הפרטים שלך ישירות במפה.",
         true
       )
     );
-    CLICK_MAP_QUESTIONS.filter(question => question.phase === phase).forEach(
-      (question, index) => {
-        children.push(
-          paragraph(`${index + 1}. ${question.title}`, {
-            spacing: { before: 140, after: 50, line: 300 },
-            keepNext: true,
-            children: [
-              run(`${index + 1}. ${question.title}`, {
-                bold: true,
-                boldComplexScript: true,
-                color: BRAND.purple,
-              }),
-            ],
-          })
-        );
-        children.push(note(question.hint, true));
-        if (
-          profileContext &&
-          (question.id === "family" ||
-            question.id === "distance" ||
-            question.id === "pace")
-        ) {
-          const known = documentText(profileContext.knownAnswers[question.id]);
-          if (known)
-            children.push(note(`מהפרופיל, לעיון ולעדכון שלך: ${known}`, true));
-        }
-        children.push(
-          new AnswerControl(question.id, question.title, answers?.[question.id])
-        );
+    questions.forEach((question, index) => {
+      children.push(
+        paragraph(`${index + 1}. ${question.title}`, {
+          spacing: { before: 140, after: 50, line: 300 },
+          keepNext: true,
+          children: [
+            run(`${index + 1}. ${question.title}`, {
+              bold: true,
+              boldComplexScript: true,
+              color: BRAND.purple,
+            }),
+          ],
+        })
+      );
+      children.push(note(question.hint, true));
+      if (
+        profileContext &&
+        (question.id === "family" ||
+          question.id === "distance" ||
+          question.id === "pace")
+      ) {
+        const known = documentText(profileContext.knownAnswers[question.id]);
+        if (known)
+          children.push(note(`מהפרופיל, לעיון ולעדכון שלך: ${known}`, true));
       }
-    );
+      children.push(
+        new AnswerControl(question.id, question.title, answers?.[question.id])
+      );
+    });
   }
 
   children.push(heading("מה טוב בי להביא לקשר"));
@@ -472,7 +534,9 @@ export async function buildClickMapWorksheet({
 
   const document = new Document({
     title: "מפת הקליק האישית שלך",
-    subject: "דף אישי למילוי לפני הפגישה",
+    subject: beforeMeeting
+      ? "דף אישי למילוי לפני הפגישה"
+      : "דף אישי לעדכון המפה",
     creator: "Hilit Caspi",
     lastModifiedBy: "Hilit Caspi",
     description: "דף עבודה אישי למילוי ולשיחה עם הילית כספי.",

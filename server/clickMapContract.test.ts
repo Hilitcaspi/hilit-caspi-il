@@ -60,14 +60,14 @@ describe("click map document contract", () => {
       }).success
     ).toBe(false);
   });
-  it("has four preparation and six meeting questions", () => {
-    expect(CLICK_MAP_QUESTIONS.filter(q => q.phase === "before")).toHaveLength(
-      4
+  it("includes yes/no preparation and a closing criteria recap alongside the existing questions", () => {
+    expect(CLICK_MAP_QUESTIONS.filter(q => q.phase === "before").map(q => q.id)).toEqual(
+      expect.arrayContaining(["relationship", "knowMe", "changed", "essentials", "lookingFor", "notForMe"])
     );
-    expect(CLICK_MAP_QUESTIONS.filter(q => q.phase === "meeting")).toHaveLength(
-      6
+    expect(CLICK_MAP_QUESTIONS.filter(q => q.phase === "meeting").map(q => q.id)).toEqual(
+      expect.arrayContaining(["pace", "family", "distance", "routine", "communication", "flexibility", "confirmedCriteria"])
     );
-    expect(new Set(CLICK_MAP_QUESTIONS.map(q => q.id)).size).toBe(10);
+    expect(new Set(CLICK_MAP_QUESTIONS.map(q => q.id)).size).toBe(CLICK_MAP_QUESTIONS.length);
   });
   it("allows partial preparation without unknown questions", () => {
     expect(

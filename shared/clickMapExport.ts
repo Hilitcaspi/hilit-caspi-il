@@ -2,8 +2,11 @@ import {
   CLICK_MAP_AREAS,
   CLICK_MAP_EXERCISES,
   CLICK_MAP_KINDS,
+  CLICK_MAP_PREFERENCE_KINDS,
+  CLICK_MAP_PREFERENCE_TOPICS,
   CLICK_MAP_QUESTIONS,
   CLICK_MAP_SOURCES,
+  orderClickMapPreferences,
   type ClickMapDocument,
   type ClickMapPoint,
   type ClickMapPreparation,
@@ -72,11 +75,13 @@ export async function buildClickMapExport({
   } = await import("docx");
   const effectiveRefinement =
     published &&
+    published.phase !== "before" &&
     publishedRevision != null &&
     refinement?.baseRevision === publishedRevision
       ? refinement
       : null;
   const map = effectiveRefinement ? effectiveRefinement.document : published;
+  const beforeMeeting = !map || map.phase === "before";
   const font = {
     ascii: "Rubik",
     hAnsi: "Rubik",
@@ -171,8 +176,15 @@ export async function buildClickMapExport({
   ];
   if (name) children.push(paragraph(`המפה האישית של ${name}`));
   if (map) {
-    children.push(label("סיכום הפגישה והעדכונים שלך"));
+    children.push(
+      label(
+        beforeMeeting
+          ? "הכנה אישית והעדכונים שלך · לפני הפגישה"
+          : "סיכום הפגישה והעדכונים שלך"
+      )
+    );
     if (
+      !beforeMeeting &&
       completion?.isCurrent &&
       completion.publishedRevision === publishedRevision
     ) {
@@ -184,10 +196,12 @@ export async function buildClickMapExport({
     }
     children.push(
       note(
-        completion?.isCurrent &&
-          completion.publishedRevision === publishedRevision
-          ? "סיכום הפגישה והעדכונים ששמרת ואישרת במפה האישית שלך."
-          : "זה הסיכום מהפגישה שלנו. ריכזתי את מה שסיפרת במפה האישית שלך, לצד העדכונים שלך. פרטים חסרים מיועדים להשלמה שלך ישירות במפה. לאחר בדיקת הסיכום ושמירת העדכונים בעמוד האישי, יש לתת אישור סופי שהמפה מדויקת לך."
+        beforeMeeting
+          ? "זו מפת הכנה לפני הפגישה, לא סיכום פגישה. היא מרכזת מידע ידוע מהפרופיל ומהתשובות שלך, לצד הנקודות שציינת לקראת הפגישה. אפשר להשלים ולשמור עדכונים ישירות במפה האישית."
+          : completion?.isCurrent &&
+              completion.publishedRevision === publishedRevision
+            ? "סיכום הפגישה והעדכונים ששמרת ואישרת במפה האישית שלך."
+            : "זה הסיכום מהפגישה שלנו. ריכזתי את מה שסיפרת במפה האישית שלך, לצד העדכונים שלך. פרטים חסרים מיועדים להשלמה שלך ישירות במפה. לאחר בדיקת הסיכום ושמירת העדכונים בעמוד האישי, יש לתת אישור סופי שהמפה מדויקת לך."
       )
     );
   } else {
@@ -233,6 +247,35 @@ export async function buildClickMapExport({
     }
   }
 
+  const sourceNote = (source: ClickMapPoint["source"]) =>
+    note(
+      beforeMeeting && source === "said"
+        ? "ממה שסיפרת"
+        : beforeMeeting && source === "impression"
+          ? "התרשמות · לא עובדה שנמסרה"
+          : CLICK_MAP_SOURCES[source]
+    );
+  for (const [key, title] of [
+    ["lookingFor", "מה כן · מה חשוב לי למצוא"],
+    ["notForMe", "מה לא · מה לא מתאים לי"],
+  ] as const) {
+    children.push(heading(title));
+    const preferences = orderClickMapPreferences(map?.[key]);
+    if (!preferences.length)
+      children.push(
+        note("לא נמסרו פרטים בחלק הזה. מידע חסר אינו העדפה, תנאי או סירוב.")
+      );
+    for (const preference of preferences) {
+      children.push(
+        label(
+          `${CLICK_MAP_PREFERENCE_TOPICS[preference.topic]} · ${CLICK_MAP_PREFERENCE_KINDS[preference.kind]} · ${preference.title}`
+        ),
+        ...text(preference.detail, ""),
+        sourceNote(preference.source)
+      );
+    }
+  }
+
   if (map) {
     children.push(heading("פתיחה אישית"));
     children.push(...text(map.intro));
@@ -240,8 +283,6 @@ export async function buildClickMapExport({
       heading(`הזוגיות ${gender === "female" ? "שאת רוצה" : "שאתה רוצה"} לבנות`)
     );
     children.push(...text(map.relationship));
-    const sourceNote = (source: ClickMapPoint["source"]) =>
-      note(CLICK_MAP_SOURCES[source]);
     children.push(heading("מצפן הקשר שלך · שישה תחומים"));
     children.push(
       note(
@@ -274,7 +315,9 @@ export async function buildClickMapExport({
     children.push(heading("פרטים להשלמה שלך"));
     children.push(
       note(
-        "אפשר להשלים את התשובות בעצמך ישירות במפה ולשמור, ואז לתת אישור סופי למפה."
+        beforeMeeting
+          ? "אפשר להשלים את התשובות בעצמך ישירות במפה ולשמור לקראת הפגישה."
+          : "אפשר להשלים את התשובות בעצמך ישירות במפה ולשמור, ואז לתת אישור סופי למפה."
       )
     );
     if (!map.openQuestions.length)
@@ -299,7 +342,9 @@ export async function buildClickMapExport({
   for (const question of CLICK_MAP_QUESTIONS) {
     children.push(
       label(
-        map && question.id === "knowMe" ? "מה חשוב להכיר עליך?" : question.title
+        !beforeMeeting && question.id === "knowMe"
+          ? "מה חשוב להכיר עליך?"
+          : question.title
       )
     );
     children.push(...text(preparation?.[question.id], "פרטים להשלמה שלך."));
@@ -314,13 +359,18 @@ export async function buildClickMapExport({
   children.push(...text(preparation?.additions, "לא נשמרו תוספות אישיות."));
   children.push(
     note(
-      "זו מפה אישית לחיפוש, לא אבחון או הבטחה להתאמה. הורדת הקובץ אינה משנה את הפרופיל, את המפה השמורה או את שאלון המאגר. עריכה בקובץ אינה מסתנכרנת אוטומטית לעמוד האישי. כדי לשמור עדכונים ולתת אישור סופי, יש לערוך ולשמור ישירות במפה שבעמוד האישי."
+      "זו מפה אישית לחיפוש, לא אבחון או הבטחה להתאמה. הורדת הקובץ אינה משנה את הפרופיל, את המפה השמורה או את שאלון המאגר. עריכה בקובץ אינה מסתנכרנת אוטומטית לעמוד האישי. " +
+        (beforeMeeting
+          ? "כדי לשמור עדכונים לקראת הפגישה, יש לערוך ולשמור ישירות במפה שבעמוד האישי."
+          : "כדי לשמור עדכונים ולתת אישור סופי, יש לערוך ולשמור ישירות במפה שבעמוד האישי.")
     )
   );
 
   const output = new Document({
     title: "מפת הקליק האישית שלך",
-    subject: map ? "המפה האישית והתשובות שנשמרו" : "הכנה אישית לפני הפגישה",
+    subject: beforeMeeting
+      ? "הכנה אישית לפני הפגישה"
+      : "המפה האישית והתשובות שנשמרו",
     creator: "מפת הקליק האישית שלך",
     description: "ייצוא אישי של מפת הקליק, התשובות והתרגולים.",
     keywords: "",

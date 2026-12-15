@@ -582,7 +582,9 @@ describe("explicit final map completion in the actual public page", () => {
     expect(shown.textContent).not.toMatch(
       /נברר יחד|עוד נשאר לברר|נשלים יחד|המשך ליווי|ליווי מתמשך|המפה המקורית|גרסת המקור|זה מרגיש מדויק לך\?/
     );
-    expect(shown.textContent).toContain("יש למלא אותו כאן");
+    expect(shown.textContent).toContain(
+      "ייתכן שנגענו בהן בפגישה; אפשר להשלים כאן"
+    );
     for (const label of [
       "הסיכום האישי",
       "הזוגיות הרצויה",

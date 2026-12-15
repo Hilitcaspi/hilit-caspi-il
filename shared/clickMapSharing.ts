@@ -42,7 +42,7 @@ export function buildClickMapMessages(input: ClickMapMessagesInput) {
     ? `גם סגנון ה־DNA שלך, ${input.profileContext.dna.label}, נמצא שם יחד עם הפרטים שכבר מילאת.`
     : "הפרטים שכבר מילאת בפרופיל נמצאים שם, כדי שלא נתחיל מאפס.";
   const beforeWhatsApp = [
-    `היי ${name}, זו הילית. לקראת הפגישה שלנו הכנתי לך מקום אישי שבו נבנה יחד את מפת הקליק שלך.`,
+    `היי ${name}, זו הילית. לקראת הפגישה שלנו הכנתי לך את העמוד האישי של מפת הקליק שלך, עם המידע שכבר ידוע והשאלות להכנה.`,
     known,
     CLICK_MAP_PROFILE_PENDING_NOTE,
     unanswered.length
@@ -56,14 +56,18 @@ export function buildClickMapMessages(input: ClickMapMessagesInput) {
     input.document?.openQuestions.filter(question =>
       Boolean(question.trim())
     ) ?? [];
-  const afterWhatsApp = [
-    `היי ${name}, זה הסיכום מהפגישה שלנו. ריכזתי את מה שסיפרת במפת הקליק האישית שלך.`,
-    openQuestions.length
-      ? `פרטים להשלמה שלך:\n${openQuestions.map((question, index) => `${index + 1}. ${question}`).join("\n")}`
-      : "אפשר לבדוק שהסיכום מדויק לך.",
-    "אפשר לערוך את הסיכום בעצמך ולהשלים את הפרטים החסרים ישירות במפה. לאחר בדיקת הסיכום ושמירת העדכונים, יש לתת אישור סופי שהמפה מדויקת לך. אפשר גם להוריד ולהדפיס את המפה.",
-    url,
-  ].join("\n\n");
+  // A published preparation map is still before the meeting. Keep both buttons safe.
+  const afterWhatsApp =
+    input.document?.phase === "before"
+      ? beforeWhatsApp
+      : [
+          `היי ${name}, זה הסיכום מהפגישה שלנו. ריכזתי את מה שסיפרת במפת הקליק האישית שלך.`,
+          openQuestions.length
+            ? `פרטים להשלמה שלך:\n${openQuestions.map((question, index) => `${index + 1}. ${question}`).join("\n")}`
+            : "אפשר לבדוק שהסיכום מדויק לך.",
+          "אפשר לערוך את הסיכום בעצמך ולהשלים את הפרטים החסרים ישירות במפה. לאחר בדיקת הסיכום ושמירת העדכונים, יש לתת אישור סופי שהמפה מדויקת לך. אפשר גם להוריד ולהדפיס את המפה.",
+          url,
+        ].join("\n\n");
   const beforeSms = `היי ${name}, זו הילית. לפני הפגישה שלנו אפשר לענות ולשמור ישירות בעמוד האישי שלך, או להוריד דף Word למילוי. פרטי הפרופיל מופיעים שם; אם עוד אין פרופיל במאגר, הם יתמלאו לאחר פתיחתו, אל דאגה. באותו עמוד תהיה גם מפת הקליק שלך: ${url}`;
   return { beforeWhatsApp, afterWhatsApp, beforeSms };
 }

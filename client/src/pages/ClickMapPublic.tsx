@@ -15,6 +15,7 @@ import {
   type ClickMapResponse,
 } from "@shared/clickMap";
 import ClickMapView, {
+  ClickMapPreferences,
   clickMapDate,
   clickMapErrorCode,
   clickMapField,
@@ -82,6 +83,7 @@ export function ClickMapPreparationForm({
   onSaved,
   profileContext,
   firstName,
+  document,
   mode = "before",
   onReload,
   onDirtyChange,
@@ -91,6 +93,7 @@ export function ClickMapPreparationForm({
   onSaved: (answers?: ClickMapPreparation, updatedAt?: number) => void;
   profileContext?: ClickMapProfileContext;
   firstName?: string;
+  document?: ClickMapDocument | null;
   mode?: "before" | "after";
   onReload?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -196,6 +199,9 @@ export function ClickMapPreparationForm({
   const answered = beforeQuestions.filter(question =>
     Boolean(saved[question.id]?.trim())
   );
+  const meetingQuestions = CLICK_MAP_QUESTIONS.filter(
+    question => question.phase === "meeting"
+  );
   return (
     <form
       className={clickMapPanel}
@@ -272,12 +278,10 @@ export function ClickMapPreparationForm({
             )}
             <details className="rounded-xl border border-[#191265]/10 bg-[#f3eef8]/60 px-4">
               <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
-                שישה נושאים לפגישה · אפשר לענות כאן מראש
+                {meetingQuestions.length} נושאים לפגישה · אפשר לענות כאן מראש
               </summary>
               <div className="space-y-5 pb-5 pt-2">
-                {CLICK_MAP_QUESTIONS.filter(
-                  question => question.phase === "meeting"
-                ).map(questionField)}
+                {meetingQuestions.map(questionField)}
               </div>
             </details>
           </>
@@ -336,6 +340,7 @@ export function ClickMapPreparationForm({
                     firstName,
                     profileContext,
                     answers,
+                    document,
                   });
                 } catch {
                   setError(
@@ -670,6 +675,7 @@ function ClickMapPublicDocument() {
     setData(null);
     setAttempt(current => current + 1);
   };
+  const before = !data?.published || data.published.phase === "before";
   const preparation =
     data && token ? (
       <ClickMapPreparationForm
@@ -678,7 +684,8 @@ function ClickMapPublicDocument() {
         initial={data.preparation}
         firstName={data.profile.firstName}
         profileContext={data.profileContext}
-        mode={data.published ? "after" : "before"}
+        document={data.published}
+        mode={before ? "before" : "after"}
         onReload={reload}
         onDirtyChange={setPreparationDirty}
         onSaved={(answers, updatedAt) => {
@@ -771,8 +778,8 @@ function ClickMapPublicDocument() {
                           document: data.published,
                           publishedRevision: data.publishedRevision,
                           preparation: data.preparation?.answers,
-                          refinement: data.refinement,
-                          completion: data.completion,
+                          refinement: before ? null : data.refinement,
+                          completion: before ? null : data.completion,
                         });
                       } catch {
                         setExportError(
@@ -826,7 +833,19 @@ function ClickMapPublicDocument() {
               </section>
               {data.published ? (
                 <>
-                  {data.publishedRevision !== null && (
+                  {before ? (
+                    <>
+                      <ClickMapView
+                        document={data.published}
+                        firstName={data.profile.firstName}
+                        gender={data.profile.gender}
+                        hideOpenQuestions
+                      />
+                      <p className="rounded-xl bg-[#f3eef8] p-4 text-sm leading-7">
+                        {CLICK_MAP_PROFILE_PENDING_NOTE}
+                      </p>
+                    </>
+                  ) : data.publishedRevision !== null ? (
                     <ClickMapOwnerWorkspace
                       key={`owner-${attempt}-${data.publishedRevision}`}
                       token={token}
@@ -875,8 +894,15 @@ function ClickMapPublicDocument() {
                         )
                       }
                     />
+                  ) : (
+                    <ClickMapView
+                      document={data.published}
+                      firstName={data.profile.firstName}
+                      gender={data.profile.gender}
+                    />
                   )}
                   <p className="text-xs leading-6 text-[#665a77]">
+                    {before && "מידע ידוע והכנה לפגישה · "}
                     גרסה {data.publishedRevision ?? "—"} · פורסמה{" "}
                     {clickMapDate(data.publishedAt)} · שעון ישראל
                   </p>
@@ -909,6 +935,7 @@ function ClickMapPublicDocument() {
                     </p>
                     <p className="mt-3 text-sm">בחום, הילית</p>
                   </header>
+                  <ClickMapPreferences document={{}} />
                   {preparation}
                   <p className="text-xs leading-7 text-[#665a77]">
                     המפה עדיין לא פורסמה. שמירת תשובות אינה מפרסמת מפה ואינה
@@ -924,8 +951,8 @@ function ClickMapPublicDocument() {
                   published={data.published}
                   publishedRevision={data.publishedRevision}
                   preparation={data.preparation?.answers}
-                  refinement={data.refinement}
-                  completion={data.completion}
+                  refinement={before ? null : data.refinement}
+                  completion={before ? null : data.completion}
                 />
               </div>
               <p className="border-t border-[#191265]/10 pt-4 text-xs leading-7 text-[#665a77]">

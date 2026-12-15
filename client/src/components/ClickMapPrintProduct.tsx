@@ -7,7 +7,10 @@ import {
   type ClickMapProfileContext,
 } from "@shared/clickMap";
 import type { SavedClickMapRefinement } from "./ClickMapOwnerWorkspace";
-import ClickMapView, { clickMapDate } from "./ClickMapView";
+import ClickMapView, {
+  ClickMapPreferences,
+  clickMapDate,
+} from "./ClickMapView";
 import type { ClickMapCompletion } from "@shared/clickMapCompletion";
 
 export default function ClickMapPrintProduct({
@@ -29,8 +32,11 @@ export default function ClickMapPrintProduct({
   refinement?: SavedClickMapRefinement | null;
   completion?: ClickMapCompletion | null;
 }) {
+  const before = !published || published.phase === "before";
   const current =
-    refinement?.baseRevision === publishedRevision ? refinement : null;
+    !before && refinement?.baseRevision === publishedRevision
+      ? refinement
+      : null;
   return (
     <div dir="rtl" className="click-map-print-product">
       <header>
@@ -38,7 +44,8 @@ export default function ClickMapPrintProduct({
         <h1>
           {firstName ? `מפת הקליק של ${firstName}` : "מפת הקליק האישית שלך"}
         </h1>
-        {completion?.isCurrent && (
+        {before && <p>מידע ידוע ושאלות הכנה לקראת הפגישה</p>}
+        {!before && completion?.isCurrent && (
           <p>הנוסח הסופי אושר: {clickMapDate(completion.confirmedAt)}</p>
         )}
       </header>
@@ -78,24 +85,26 @@ export default function ClickMapPrintProduct({
           gender={gender}
           ownerVersion={Boolean(current)}
           openAnswers={current?.openAnswers}
+          hideOpenQuestions={before}
           additions={preparation?.additions}
         />
       ) : (
-        <p>{CLICK_MAP_PROFILE_PENDING_NOTE}</p>
+        <>
+          <p>{CLICK_MAP_PROFILE_PENDING_NOTE}</p>
+          <ClickMapPreferences document={{}} />
+        </>
       )}
       {CLICK_MAP_QUESTIONS.some(question =>
         preparation?.[question.id]?.trim()
       ) && (
         <section>
-          <h2>
-            {published ? "התשובות האישיות שלך" : "שאלות ההכנה והתשובות שלך"}
-          </h2>
+          <h2>{before ? "שאלות ההכנה והתשובות שלך" : "התשובות האישיות שלך"}</h2>
           {CLICK_MAP_QUESTIONS.filter(question =>
             preparation?.[question.id]?.trim()
           ).map(question => (
             <section key={question.id}>
               <h3>
-                {published && question.id === "knowMe"
+                {!before && question.id === "knowMe"
                   ? "מה חשוב להכיר עליך?"
                   : question.title}
               </h3>

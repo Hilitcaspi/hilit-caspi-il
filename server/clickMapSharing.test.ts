@@ -56,6 +56,8 @@ describe("Click Map share messages", () => {
         knowMe: "ב",
         changed: "ג",
         essentials: "ד",
+        lookingFor: "ה",
+        notForMe: "ו",
       },
     });
     expect(result.beforeWhatsApp).toContain("תשובות ההכנה כבר נשמרו");
@@ -159,6 +161,8 @@ describe("Click Map shared customer labels", () => {
       "said",
       "impression",
       "open",
+      "profile",
+      "written",
     ]);
     expect(Object.keys(CLICK_MAP_RESPONSE_LABELS)).toEqual([
       "approved",

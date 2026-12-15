@@ -388,7 +388,7 @@ describe("full personal page phases and fragment identity", () => {
       visible.querySelector('textarea[aria-label="SYNTHETIC_OPEN"]')
     ).not.toBeNull();
     expect(visible.textContent).toContain(
-      "המידע הבא לא קיבל מענה בפגישה. יש למלא אותו כאן"
+      "הנקודות הבאות מבקשות תשובה ברורה יותר. ייתכן שנגענו בהן בפגישה; אפשר להשלים כאן"
     );
     expect(visible.textContent).not.toMatch(
       /נברר יחד|עוד נשאר לברר|המפה המקורית|המשך ליווי/

@@ -222,6 +222,10 @@ function matchesPublication(
     binding.publishedAt === row.publishedAt
   );
 }
+/** Omitted phase is the original post-meeting contract, not preparation. */
+function effectivePhase(document: ClickMapDocument) {
+  return document.phase ?? "after";
+}
 function completionFor(
   row: CompletionRow | undefined
 ): ClickMapCompletion | null {
@@ -233,7 +237,9 @@ function completionFor(
     isCurrent:
       completion.confirmedAt === row.preparationAt &&
       completion.publishedRevision === row.publishedRevision &&
-      matchesPublication(row, completion),
+      matchesPublication(row, completion) &&
+      effectivePhase(decoded(row.publishedJson!, clickMapDocumentSchema)) ===
+        "after",
     reviewedAt: completion.reviewedAt,
   };
 }
@@ -672,6 +678,18 @@ async function saveClickMapRefinementImpl(
   )
     conflict();
   const published = decoded(row.publishedJson, clickMapDocumentSchema);
+  if (effectivePhase(validated.document) !== effectivePhase(published)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "אין לשנות את שלב המפה שפורסמה",
+    });
+  }
+  if (effectivePhase(published) === "before") {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "לפני הפגישה יש לשמור את התשובות כהכנה, ולא כעדכון למפה",
+    });
+  }
   if (
     validated.document.openQuestions.length !==
       published.openQuestions.length ||
@@ -771,6 +789,18 @@ async function finalizeClickMapImpl(
   const validated = clickMapFinalizeInputSchema.parse(input);
   const db = await requireDb();
   const { row, hash } = await requirePublic(db, validated.token);
+  // Check before idempotent replay as well: preparation is never an approval
+  // of an actual post-meeting map, even if an old completion envelope exists.
+  if (
+    row.publishedJson != null &&
+    effectivePhase(decoded(row.publishedJson, clickMapDocumentSchema)) ===
+      "before"
+  ) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "אפשר לאשר סופית רק מפה שפורסמה לאחר הפגישה",
+    });
+  }
   if (finalizationMatches(row, validated))
     return confirmedResult(db, row, hash, validated);
   if (
