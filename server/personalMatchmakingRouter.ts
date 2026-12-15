@@ -9,11 +9,11 @@ import { requestMemberCheckoutLink } from "./personalMatchmakingMemberAccess";
 import { externalPersonalProposalInputSchema, saveExternalPersonalProposal } from "./personalMatchmakingExternal";
 import { listPersonalCandidates, personalCandidateInputSchema, personalCandidateOwnerInputSchema, personalCandidateSearchInputSchema, savePersonalCandidate, searchPersonalCandidates } from "./personalMatchmakingCandidates";
 
-const privateTeamProcedure = teamProcedure.use(({ ctx, next }) => {
+const privateTeamProcedure = publicProcedure.use(({ ctx, next }) => {
   ctx.res.setHeader("Cache-Control", "private, no-store");
   ctx.res.setHeader("Pragma", "no-cache");
   return next({ ctx });
-});
+}).concat(teamProcedure);
 
 export const personalMatchmakingRouter = router({
   candidates: privateTeamProcedure.input(personalCandidateOwnerInputSchema).query(({ input }) => listPersonalCandidates(input)),

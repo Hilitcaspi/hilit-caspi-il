@@ -128,8 +128,11 @@ describe("staff-only real router", () => {
   it.each(["candidates", "searchCandidates", "saveCandidate"] as const)("%s rejects anonymous and nonadmin before database", async method => {
     harness();
     for (const ctx of [{ user: null, teamMember: null, code: "UNAUTHORIZED" }, { user: { id: 4, role: "user" }, teamMember: null, code: "FORBIDDEN" }, { user: { id: 4, role: "user" }, teamMember: staff().teamMember, code: "FORBIDDEN" }]) {
-      const caller = personalMatchmakingRouter.createCaller(ctx as any);
+      const res = { setHeader: vi.fn() };
+      const caller = personalMatchmakingRouter.createCaller({ ...ctx, res } as any);
       await expect((caller[method] as any)(method === "saveCandidate" ? potential : { singleId: 7, ...(method === "searchCandidates" ? { query: "Synthetic" } : {}) })).rejects.toMatchObject({ code: ctx.code });
+      expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "private, no-store");
+      expect(res.setHeader).toHaveBeenCalledWith("Pragma", "no-cache");
     }
     expect(mocks.getDb).not.toHaveBeenCalled();
   });
