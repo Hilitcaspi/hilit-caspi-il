@@ -183,6 +183,31 @@ test("no-profile and null-DNA inputs remain generic without fabricated labels", 
   assert.ok(!xml.includes("ה־DNA הזוגי שלך:"));
 });
 
+test("worksheet keeps scheduled-meeting context without vague shared-refinement promises", async () => {
+  for (const context of [
+    undefined,
+    profileContext,
+    { facts: [], dna: null, knownAnswers: {} },
+  ]) {
+    const xml = xmlParts(
+      await buildClickMapWorksheet({ profileContext: context })
+    ).get("word/document.xml")!;
+    assert.ok(xml.includes("לפגישה שנקבעה | שש שאלות"));
+    assert.ok(xml.includes("תמונה רצויה לתיאור במילים שלך"));
+    for (const phrase of [
+      "נברר יחד",
+      "נותר לנו לברר",
+      "נמשיך לדייק",
+      "מה עוד נרצה לדייק",
+      "נשלים יחד",
+      "נשלים ונדייק",
+      "לדיוק יחד",
+      "פרטים להשלמה יחד",
+    ])
+      assert.ok(!xml.includes(phrase), phrase);
+  }
+});
+
 test("download is browser-only, uses Office MIME, clicks an anchor and revokes its object URL", async () => {
   await assert.rejects(downloadClickMapWorksheet(), /בדפדפן בלבד/);
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");

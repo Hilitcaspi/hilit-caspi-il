@@ -46,6 +46,12 @@ import {
 import { downloadClickMapWorksheet } from "@shared/clickMapWorksheet";
 import { downloadClickMapExport } from "@shared/clickMapExport";
 import type { ClickMapRefinement } from "@shared/clickMapRefinement";
+import type { ClickMapCompletion } from "@shared/clickMapCompletion";
+import {
+  CLICK_MAP_ACTIVITY_LABELS,
+  ClickMapReviewButton,
+  clickMapCompletionStatus,
+} from "@/components/ClickMapActivity";
 
 type PointSection = "priorities" | "flexibility" | "watchFor";
 type CompassItem = ClickMapDocument["compass"][number];
@@ -335,6 +341,7 @@ type TeamData = {
   publishedAt: DateValue;
   preparation: { answers: ClickMapPreparation; updatedAt: DateValue } | null;
   refinement?: (ClickMapRefinement & { updatedAt: number }) | null;
+  completion?: ClickMapCompletion | null;
   response:
     | (ClickMapResponse & { revision: number; updatedAt: DateValue })
     | null;
@@ -553,6 +560,11 @@ function DraftWorkspace({
     Boolean(data.refinement) &&
     (!data.published ||
       data.refinement?.baseRevision !== data.publishedRevision);
+  const completionStatus = clickMapCompletionStatus(
+    data.completion,
+    data.publishedRevision,
+    Boolean(data.preparation) || (Boolean(data.refinement) && !refinementStale)
+  );
   return (
     <div className="mx-auto max-w-6xl min-w-0 space-y-6 py-6 sm:py-9">
       <header className="rounded-2xl bg-[#f3eef8] p-5 sm:p-7">
@@ -640,6 +652,54 @@ function DraftWorkspace({
       )}
 
       <ClickMapProfile context={data.profileContext} />
+      <section className={clickMapPanel} aria-label="מצב האישור הסופי">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-medium">מצב האישור הסופי</h2>
+            <p
+              className={`mt-2 text-sm font-medium ${completionStatus === "finalized" ? "text-emerald-800" : "text-[#665a77]"}`}
+            >
+              {data.published
+                ? CLICK_MAP_ACTIVITY_LABELS[completionStatus]
+                : "טרם פורסמה מפה · טרם אושר סופית"}
+            </p>
+            {completionStatus === "finalized" && data.completion ? (
+              <p className="mt-2 text-xs leading-6 text-[#665a77]">
+                אושר במפורש בעמוד האישי ·{" "}
+                {clickMapDate(data.completion.confirmedAt)} · שעון ישראל · גרסה{" "}
+                {data.completion.publishedRevision}
+                {data.completion.reviewedAt === null ? " · טרם נקרא בצוות" : ""}
+              </p>
+            ) : (
+              <p className="mt-2 text-xs leading-6 text-[#665a77]">
+                {completionStatus === "edited"
+                  ? `תשובות או עריכה אישית נשמרו ${clickMapDate(data.preparation?.updatedAt ?? data.refinement?.updatedAt)} · שעון ישראל. `
+                  : ""}
+                שמירת עריכה או תגובה למפה אינה אישור סופי. נדרש אישור מפורש
+                לנוסח הנוכחי.
+              </p>
+            )}
+            {data.completion && completionStatus !== "finalized" && (
+              <p className="mt-2 text-xs leading-6 text-[#665a77]">
+                אישור קודם מ־{clickMapDate(data.completion.confirmedAt)} · שעון
+                ישראל, לגרסה {data.completion.publishedRevision}, אינו תקף לנוסח
+                הנוכחי.
+              </p>
+            )}
+          </div>
+          {completionStatus === "finalized" && data.completion && (
+            <ClickMapReviewButton
+              key={`${singleId}:${data.completion.confirmedAt}`}
+              singleId={singleId}
+              completion={data.completion}
+            />
+          )}
+        </div>
+        <p className="mt-3 text-xs leading-6 text-[#665a77]">
+          האישור מופיע בלוח פעילות מפת הקליק ב־CRM. פתיחת המפה אינה מסמנת אותו
+          כנקרא. אין שליחת דוא״ל או התראת דפדפן.
+        </p>
+      </section>
       {data.refinement && (
         <section
           className={clickMapPanel}
@@ -806,6 +866,7 @@ function DraftWorkspace({
                     publishedRevision: data.publishedRevision,
                     preparation: data.preparation?.answers,
                     refinement: data.refinement,
+                    completion: data.completion,
                   });
                 } catch {
                   setError(
@@ -994,7 +1055,7 @@ function DraftWorkspace({
         {data.published && (
           <details className="mt-5 rounded-xl border border-[#191265]/10 p-4">
             <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium">
-              צפייה בגרסה שפורסמה · {data.publishedRevision}
+              סיכום הצוות המקורי · גרסה {data.publishedRevision} · לעיון פנימי
             </summary>
             <div className="mt-4">
               <ClickMapView
@@ -1227,6 +1288,10 @@ function DraftWorkspace({
 
       <section className={clickMapPanel} aria-label="תשובות ותגובה לצוות">
         <h2 className="text-lg font-medium">תשובות והדיוק האישי</h2>
+        <p className="mt-2 text-xs leading-6 text-[#665a77]">
+          תגובות קודמות נשמרות לעיון בלבד; גם תגובה שסומנה כמדויקת אינה אישור
+          סופי לנוסח.
+        </p>
         {data.response ? (
           <div
             className={`mt-4 rounded-xl border p-4 ${responseStale ? "border-amber-200 bg-amber-50" : "border-[#191265]/10 bg-[#f3eef8]"}`}

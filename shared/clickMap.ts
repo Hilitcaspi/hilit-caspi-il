@@ -11,12 +11,12 @@ export const CLICK_MAP_AREAS = {
 export const CLICK_MAP_KINDS = {
   anchor: "חשוב בחיפוש",
   flexible: "יש מקום לגמישות",
-  clarify: "נברר יחד",
+  clarify: "להשלמה שלך",
 } as const;
 export const CLICK_MAP_SOURCES = {
   said: "מהשיחה שלנו",
-  impression: "ההתרשמות שלי, לדיוק שלך",
-  open: "עוד נשאר לברר",
+  impression: "התרשמות מהפגישה",
+  open: "להשלמה במפה",
 } as const;
 const shortText = z.string().trim().max(240);
 export const clickMapPointSchema = z
@@ -142,7 +142,7 @@ export const CLICK_MAP_EXERCISES = [
   {
     id: "futureVision",
     title: "יום רגיל בזוגיות שנעים לי בה",
-    hint: "כמה שורות על יום בעוד שנה: איך מרגישים יחד, מה עושים, ואיך יש מקום לשניכם. זו תמונה רצויה שנברר יחד, לא הבטחה לעתיד.",
+    hint: "כמה שורות על יום בעוד שנה: איך מרגישים יחד, מה עושים, ואיך יש מקום לשניכם. זו תמונה רצויה לתיאור במילים שלך, לא הבטחה לעתיד.",
   },
   {
     id: "beliefHolding",
@@ -206,15 +206,15 @@ export const clickMapResponseSchema = z
   .strict()
   .refine(
     value => value.status === "approved" || value.text.length > 0,
-    "חשוב לכתוב מה נרצה לתקן או לברר"
+    "חשוב לכתוב את העדכון או את הפרטים להשלמה שלך"
   );
 export type ClickMapResponse = z.infer<typeof clickMapResponseSchema>;
 export const clickMapTokenSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const clickMapRevisionSchema = z.number().int().min(0).max(2147483646);
 export const CLICK_MAP_RESPONSE_LABELS = {
   approved: "זה מדויק לי",
-  correction: "יש משהו לתקן",
-  clarify: "נשאר משהו לברר",
+  correction: "עדכון שלך",
+  clarify: "פרטים להשלמה שלך",
 } as const;
 export function clickMapPublishable(document: ClickMapDocument): boolean {
   return Boolean(

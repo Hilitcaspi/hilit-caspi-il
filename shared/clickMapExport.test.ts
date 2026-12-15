@@ -4,7 +4,9 @@ import test from "node:test";
 import {
   CLICK_MAP_AREAS,
   CLICK_MAP_EXERCISES,
+  CLICK_MAP_KINDS,
   CLICK_MAP_QUESTIONS,
+  CLICK_MAP_SOURCES,
   emptyClickMap,
   type ClickMapDocument,
   type ClickMapPreparation,
@@ -162,11 +164,14 @@ test("exports a genuine complete branded DOCX: all map sections, profile, DNA, p
   ])
     assert.ok(xml.includes(value!));
   for (const text of [
-    "המפה המקורית שפורסמה על ידי הילית",
+    "סיכום הפגישה והעדכונים שלך",
+    "זה הסיכום מהפגישה שלנו. ריכזתי את מה שסיפרת",
     "הזוגיות שאת רוצה לבנות",
     "מהשיחה שלנו",
-    "ההתרשמות שלי, לדיוק שלך",
-    "עוד נשאר לברר",
+    "התרשמות מהפגישה",
+    "להשלמה במפה",
+    "פרטים להשלמה שלך",
+    "יש לתת אישור סופי שהמפה מדויקת לך",
     "התשובות האישיות שנשמרו",
     "הנקודות שלך במפה",
     "עריכה בקובץ אינה מסתנכרנת אוטומטית",
@@ -186,7 +191,8 @@ test("exports a genuine complete branded DOCX: all map sections, profile, DNA, p
     [...parts].some(
       ([name, text]) =>
         /^word\/footer\d+\.xml$/.test(name) &&
-        text.includes("Hilit Caspi") &&
+        text.includes("מפת הקליק האישית שלך") &&
+        !text.includes("Hilit Caspi") &&
         text.includes('w:instr="PAGE"')
     )
   );
@@ -198,7 +204,7 @@ test("exports a genuine complete branded DOCX: all map sections, profile, DNA, p
   assert.ok(!parts.get("docProps/core.xml")!.includes("SYNTHETIC_NAME"));
 });
 
-test("current refinement replaces the complete map, pairs answers by question and attributes self edits", async () => {
+test("current refinement replaces the complete map and pairs answers in one neutral effective summary", async () => {
   const input = options();
   input.refinement = {
     baseRevision: 7,
@@ -226,9 +232,14 @@ test("current refinement replaces the complete map, pairs answers by question an
   assert.ok(
     !xml.includes("SYNTHETIC_INTRO") && !xml.includes("SYNTHETIC_RELATIONSHIP")
   );
-  assert.ok(xml.includes("גרסה אישית בעריכה עצמית"));
-  assert.ok(xml.includes("אינה גרסה חדשה שנכתבה או אושרה על ידי הילית"));
+  assert.equal((xml.match(/סיכום הפגישה והעדכונים שלך/g) ?? []).length, 1);
+  assert.ok(!xml.includes("גרסה אישית בעריכה עצמית"));
+  assert.ok(!xml.includes("אינה גרסה חדשה שנכתבה או אושרה על ידי הילית"));
   assert.ok(!xml.includes("הפתיחה מהילית"));
+  assert.ok(!xml.includes("גרסת הפרסום"));
+  assert.ok(xml.includes("פתיחה אישית"));
+  for (const label of Object.values(CLICK_MAP_SOURCES))
+    assert.ok(xml.includes(label), label);
   assert.ok(xml.includes("SYNTHETIC_OWNER_ANSWER_1 &amp; &lt;מילים&gt;"));
   assert.ok(
     xml.indexOf("SYNTHETIC_OWNER_ANSWER_2") <
@@ -257,8 +268,8 @@ test("intentional document and answer clears never fall back to Hilit's publishe
     "SYNTHETIC_ADDITIONS",
   ])
     assert.ok(!xml.includes(value), value);
-  assert.ok(xml.includes("טרם נשמרה תשובה לשאלה זו."));
-  assert.equal((xml.match(/עדיין לא סוכם בתחום הזה/g) ?? []).length, 6);
+  assert.ok(xml.includes("פרטים להשלמה שלך · טרם נשמרה תשובה."));
+  assert.equal((xml.match(/פרטים להשלמה שלך במפה\./g) ?? []).length, 6);
   const familyAnswer = xml.slice(
     xml.indexOf(escape(CLICK_MAP_QUESTIONS.find(q => q.id === "family")!.title))
   );
@@ -284,7 +295,53 @@ test("stale or unidentifiable refinements cannot override current published map 
     assert.ok(
       !xml.includes("STALE_OWNER_TEXT") && !xml.includes("STALE_OWNER_ANSWER")
     );
-    assert.ok(xml.includes("דיוק אישי לגרסת פרסום אחרת"));
+    assert.ok(xml.includes("סיכום הפגישה והעדכונים שלך"));
+    assert.ok(!xml.includes("גרסת פרסום אחרת"));
+  }
+});
+
+test("published and refined DOCX use the same neutral labels and never promise follow-up or Hilit authorship for owner edits", async () => {
+  const forbidden = [
+    "נברר יחד",
+    "נותר לנו לברר",
+    "נמשיך לדייק",
+    "מה עוד נרצה לדייק",
+    "נשאר משהו לברר",
+    "עוד נשאר לברר",
+    "פתוח לבירור",
+    "פגישה נוספת",
+    "מקורית של הילית",
+    "המפה המקורית",
+    "הפתיחה מהילית",
+    "ההתרשמות שלי, לדיוק שלך",
+    "הסיכום המקורי שלה נשמר בנפרד",
+  ];
+  for (const mode of ["published", "refined", "stale", "empty"] as const) {
+    const input = options();
+    if (mode === "refined" || mode === "stale")
+      input.refinement = {
+        baseRevision: mode === "refined" ? 7 : 6,
+        document: structuredClone(map),
+        openAnswers: [],
+      };
+    if (mode === "empty") input.document = emptyClickMap();
+    const parts = xmlParts(await buildClickMapExport(input));
+    const xml = parts.get("word/document.xml")!;
+    for (const phrase of forbidden)
+      assert.ok(!xml.includes(phrase), `${mode}: ${phrase}`);
+    assert.ok(xml.includes(CLICK_MAP_KINDS.clarify));
+    assert.ok(xml.includes(CLICK_MAP_SOURCES.open));
+    assert.ok(xml.includes("אישור סופי"));
+    const core = parts.get("docProps/core.xml")!;
+    assert.ok(
+      !core.includes("Hilit Caspi"),
+      "creator is the export tool, not the author of owner text"
+    );
+    for (const [name, text] of parts)
+      if (/^word\/footer\d+\.xml$/.test(name))
+        assert.ok(
+          !text.includes("הילית כספי") && !text.includes("Hilit Caspi")
+        );
   }
 });
 
@@ -452,4 +509,29 @@ test("download uses Office MIME and the full-product filename; local object URL 
       Object.defineProperty(globalThis, "document", originalDocument);
     else Reflect.deleteProperty(globalThis, "document");
   }
+});
+
+test("DOCX includes only a current revision-bound final approval and never asks to approve it again", async () => {
+  const input = options();
+  input.completion = {
+    publishedRevision: 7,
+    confirmedAt: 1797328800000,
+    isCurrent: true,
+    reviewedAt: null,
+  };
+  const current = await xmlFor(input);
+  assert.ok(current.includes("הנוסח הסופי אושר:"));
+  assert.ok(current.includes("העדכונים ששמרת ואישרת במפה האישית שלך"));
+  assert.ok(!current.includes("יש לתת אישור סופי שהמפה מדויקת לך"));
+  for (const completion of [
+    { ...input.completion, isCurrent: false },
+    { ...input.completion, publishedRevision: 6 },
+    null,
+  ]) {
+    const stale = await xmlFor({ ...input, completion });
+    assert.ok(!stale.includes("הנוסח הסופי אושר:"));
+    assert.ok(stale.includes("יש לתת אישור סופי שהמפה מדויקת לך"));
+  }
+  const before = await xmlFor({ ...input, document: null });
+  assert.ok(!before.includes("הנוסח הסופי אושר:"));
 });

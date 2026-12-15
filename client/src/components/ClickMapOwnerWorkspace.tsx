@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import {
   CLICK_MAP_AREAS,
@@ -9,6 +9,7 @@ import {
   type ClickMapPoint,
 } from "@shared/clickMap";
 import type { ClickMapRefinement } from "@shared/clickMapRefinement";
+import type { ClickMapCompletion } from "@shared/clickMapCompletion";
 import ClickMapView, {
   clickMapDate,
   clickMapErrorCode,
@@ -16,21 +17,37 @@ import ClickMapView, {
   clickMapPanel,
   clickMapPrimaryButton,
   clickMapSecondaryButton,
+  type ClickMapEditableSection,
 } from "./ClickMapView";
 
 export type SavedClickMapRefinement = ClickMapRefinement & {
   updatedAt: number;
 };
-const sections = [
-  { key: "priorities", title: "מה חשוב בחיפוש" },
-  { key: "flexibility", title: "הגמישות שלי" },
-  { key: "watchFor", title: "לשים לב בתחילת ההיכרות" },
-] as const;
+const sections = {
+  priorities: "מה חשוב בחיפוש",
+  flexibility: "הגמישות שסיכמנו",
+  watchFor: "לשים לב בתחילת ההיכרות",
+} as const;
 const snapshot = (
   document: ClickMapDocument,
   openAnswers: ClickMapRefinement["openAnswers"]
 ) => JSON.stringify({ document, openAnswers });
-
+type Props = {
+  token: string;
+  published: ClickMapDocument;
+  publishedRevision: number;
+  firstName: string;
+  gender: "male" | "female";
+  refinement?: SavedClickMapRefinement | null;
+  preparationUpdatedAt: number | null;
+  completion?: ClickMapCompletion | null;
+  additions?: string;
+  onSaved: (refinement: SavedClickMapRefinement) => void;
+  onFinalized: (completion: ClickMapCompletion, updatedAt: number) => void;
+  onReload: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  otherDirty?: boolean;
+};
 export default function ClickMapOwnerWorkspace({
   token,
   published,
@@ -39,28 +56,17 @@ export default function ClickMapOwnerWorkspace({
   gender,
   refinement,
   preparationUpdatedAt,
+  completion,
   additions,
   onSaved,
+  onFinalized,
   onReload,
   onDirtyChange,
-}: {
-  token: string;
-  published: ClickMapDocument;
-  publishedRevision: number;
-  firstName: string;
-  gender: "male" | "female";
-  refinement?: SavedClickMapRefinement | null;
-  preparationUpdatedAt: number | null;
-  additions?: string;
-  onSaved: (refinement: SavedClickMapRefinement) => void;
-  onReload: () => void;
-  onDirtyChange?: (dirty: boolean) => void;
-}) {
+  otherDirty = false,
+}: Props) {
   const currentRefinement =
     refinement?.baseRevision === publishedRevision ? refinement : null;
   const initialDocument = currentRefinement?.document ?? published;
-  // Answers are keyed by the original question, not its position. A new publication
-  // never reattaches an old answer to a different question at the same index.
   const initialAnswers = published.openQuestions.map(question => ({
     question,
     answer:
@@ -72,19 +78,37 @@ export default function ClickMapOwnerWorkspace({
   );
   const [openAnswers, setOpenAnswers] = useState(() => initialAnswers);
   const [baseline, setBaseline] = useState(() =>
-    snapshot(initialDocument, initialAnswers)
+    snapshot(
+      initialDocument,
+      refinement && !currentRefinement
+        ? published.openQuestions.map(question => ({ question, answer: "" }))
+        : initialAnswers
+    )
   );
-  const [editing, setEditing] = useState(false);
+  const [activeSection, setActiveSection] =
+    useState<ClickMapEditableSection | null>(null);
+  const sectionStart = useRef<ClickMapDocument | null>(null);
+  const [editingAnswers, setEditingAnswers] = useState(
+    () =>
+      new Set(
+        initialAnswers
+          .filter(item => !item.answer.trim())
+          .map(item => item.question)
+      )
+  );
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [conflict, setConflict] = useState(false);
   const save = trpc.clickMap.saveRefinement.useMutation();
+  const finalize = trpc.clickMap.finalize.useMutation();
   const dirty = snapshot(draft, openAnswers) !== baseline;
+  const pending = save.isPending || finalize.isPending;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
+  const isFinal = Boolean(completion?.isCurrent && !dirty && !otherDirty);
   useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+    onDirtyChange?.(dirty || activeSection !== null);
+  }, [dirty, activeSection, onDirtyChange]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       if (dirtyRef.current) {
@@ -103,7 +127,7 @@ export default function ClickMapOwnerWorkspace({
     setMessage("");
   };
   const updatePoint = (
-    key: (typeof sections)[number]["key"],
+    key: keyof typeof sections,
     index: number,
     patch: Partial<ClickMapPoint>
   ) =>
@@ -113,54 +137,259 @@ export default function ClickMapOwnerWorkspace({
         i === index ? { ...point, ...patch } : point
       )
     );
+  const cancelSection = () => {
+    if (sectionStart.current && activeSection) {
+      const original = sectionStart.current;
+      if (activeSection.startsWith("compass:"))
+        change("compass", original.compass);
+      else {
+        const key = activeSection as
+          | "intro"
+          | "relationship"
+          | keyof typeof sections;
+        change(key, original[key]);
+      }
+    }
+    setActiveSection(null);
+    setError("");
+  };
+  const saveChanges = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (pending || conflict) return;
+    if (!dirty) {
+      setActiveSection(null);
+      return;
+    }
+    setError("");
+    setMessage("");
+    const parsed = clickMapDocumentSchema.safeParse(draft);
+    if (
+      !parsed.success ||
+      openAnswers.some(item => item.answer.length > 1400)
+    ) {
+      setError("יש למלא כותרת לכל נקודה ולבדוק את מגבלות האורך לפני שמירה.");
+      return;
+    }
+    const cleanedAnswers = openAnswers.map(item => ({
+      ...item,
+      answer: item.answer.trim(),
+    }));
+    try {
+      const result = await save.mutateAsync({
+        token,
+        publishedRevision,
+        expectedUpdatedAt: preparationUpdatedAt,
+        document: parsed.data,
+        openAnswers: cleanedAnswers,
+      });
+      setDraft(parsed.data);
+      setOpenAnswers(cleanedAnswers);
+      setBaseline(snapshot(parsed.data, cleanedAnswers));
+      setActiveSection(null);
+      setEditingAnswers(
+        new Set(
+          cleanedAnswers.filter(item => !item.answer).map(item => item.question)
+        )
+      );
+      onSaved({
+        baseRevision: publishedRevision,
+        document: parsed.data,
+        openAnswers: cleanedAnswers,
+        updatedAt: result.updatedAt,
+      });
+      setMessage("השינויים נשמרו במפה. בסיום יש ללחוץ על אישור הנוסח הסופי.");
+    } catch (failure) {
+      if (clickMapErrorCode(failure) === "CONFLICT") {
+        setConflict(true);
+        setError(
+          "המפה עודכנה ממקום אחר. הטקסט שלך נשאר כאן ולא נשמר. יש להעתיק אותו לפני טעינת העמוד העדכני."
+        );
+      } else setError("השמירה לא הושלמה. הטקסט שלך נשאר כאן ואפשר לנסות שוב.");
+    }
+  };
+  const renderEditor = (section: ClickMapEditableSection) => {
+    let fields;
+    if (section === "intro" || section === "relationship") {
+      const title = section === "intro" ? "הסיכום האישי" : "הזוגיות הרצויה";
+      fields = (
+        <label className="block text-sm font-medium">
+          {title}
+          <textarea
+            aria-label={title}
+            rows={5}
+            maxLength={1800}
+            value={draft[section]}
+            onChange={event => change(section, event.target.value)}
+            autoComplete="off"
+            className={clickMapField}
+          />
+        </label>
+      );
+    } else if (section.startsWith("compass:")) {
+      const area = section.slice(8) as keyof typeof CLICK_MAP_AREAS;
+      const item = draft.compass.find(point => point.area === area);
+      const update = (patch: Partial<ClickMapDocument["compass"][number]>) =>
+        change(
+          "compass",
+          item
+            ? draft.compass.map(point =>
+                point.area === area ? { ...point, ...patch } : point
+              )
+            : [
+                ...draft.compass,
+                {
+                  area,
+                  summary: "",
+                  kind: "clarify",
+                  source: "open",
+                  ...patch,
+                },
+              ]
+        );
+      fields = (
+        <>
+          <label className="block text-sm font-medium">
+            {CLICK_MAP_AREAS[area]}
+            <textarea
+              aria-label={CLICK_MAP_AREAS[area]}
+              rows={4}
+              maxLength={600}
+              value={item?.summary ?? ""}
+              onChange={event => update({ summary: event.target.value })}
+              autoComplete="off"
+              className={clickMapField}
+            />
+          </label>
+          <label className="mt-3 block text-sm">
+            משמעות בחיפוש
+            <select
+              aria-label={`משמעות בחיפוש: ${CLICK_MAP_AREAS[area]}`}
+              value={item?.kind ?? "clarify"}
+              onChange={event =>
+                update({
+                  kind: event.target.value as "anchor" | "flexible" | "clarify",
+                })
+              }
+              className={clickMapField}
+            >
+              {Object.entries(CLICK_MAP_KINDS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      );
+    } else {
+      const key = section as keyof typeof sections;
+      fields = (
+        <div className="space-y-3">
+          {draft[key].map((point, index) => (
+            <div
+              key={index}
+              className="rounded-xl border border-[#191265]/10 bg-white p-3"
+            >
+              <label className="block text-sm">
+                כותרת {index + 1}
+                <textarea
+                  aria-label={`${sections[key]}: כותרת ${index + 1}`}
+                  rows={2}
+                  required
+                  maxLength={240}
+                  value={point.title}
+                  onChange={event =>
+                    updatePoint(key, index, { title: event.target.value })
+                  }
+                  className={clickMapField}
+                  autoComplete="off"
+                />
+              </label>
+              <label className="mt-3 block text-sm">
+                פירוט
+                <textarea
+                  aria-label={`${sections[key]}: פירוט ${index + 1}`}
+                  rows={3}
+                  maxLength={1000}
+                  value={point.detail}
+                  onChange={event =>
+                    updatePoint(key, index, { detail: event.target.value })
+                  }
+                  className={clickMapField}
+                  autoComplete="off"
+                />
+              </label>
+              <button
+                type="button"
+                className={`${clickMapSecondaryButton} mt-3`}
+                aria-label={`הסרת נקודה ${index + 1} מתוך ${sections[key]}`}
+                onClick={() =>
+                  change(
+                    key,
+                    draft[key].filter((_, i) => i !== index)
+                  )
+                }
+              >
+                <Trash2 size={14} aria-hidden="true" /> הסרת נקודה
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            disabled={draft[key].length >= 8}
+            className={clickMapSecondaryButton}
+            onClick={() =>
+              change(key, [
+                ...draft[key],
+                { title: "", detail: "", source: "said" },
+              ])
+            }
+          >
+            <Plus size={14} aria-hidden="true" /> הוספת נקודה
+          </button>
+        </div>
+      );
+    }
+    return (
+      <form
+        onSubmit={saveChanges}
+        className="mt-3 rounded-xl border border-[#191265]/15 bg-[#f3eef8]/80 p-3 sm:p-4"
+        aria-label="עריכת סעיף במפה"
+      >
+        <fieldset disabled={pending || conflict} className="min-w-0">
+          {fields}
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="submit" className={clickMapPrimaryButton}>
+              שמירת הסעיף
+            </button>
+            <button
+              type="button"
+              className={clickMapSecondaryButton}
+              onClick={cancelSection}
+            >
+              ביטול
+            </button>
+          </div>
+        </fieldset>
+      </form>
+    );
+  };
+  const missingAnswers = openAnswers.filter(item => !item.answer.trim()).length;
   return (
     <div className="space-y-5">
-      <section
-        className={`${clickMapPanel} border-[#191265]/20`}
-        aria-label="דיוק עצמי של המפה"
-      >
-        <h2 className="text-xl font-medium">המפה שלך, במילים המדויקות לך</h2>
-        <p className="mt-2 text-sm leading-7 text-[#665a77]">
-          אפשר לערוך את הסיכום, לענות על השאלות שנשארו ולהוסיף את מה שחשוב לך.
-          אחרי שמירה הכול יופיע גם אצל הילית, בלי צורך בפגישה נוספת. המקור של
-          הילית נשמר בנפרד.
-        </p>
-        <button
-          type="button"
-          className={`${clickMapPrimaryButton} mt-4`}
-          aria-expanded={editing}
-          aria-controls="owner-map-fields"
-          onClick={() => setEditing(value => !value)}
+      <p className="px-1 text-sm leading-7 text-[#665a77]">
+        ריכזתי כאן את מה שסיפרת ואת הדברים שסיכמנו בפגישה. אם משהו אינו מדויק
+        לך, אפשר לערוך ליד הסעיף. פרטים חסרים יש למלא כאן, ובסיום לאשר את המפה.
+      </p>
+      {refinement && !currentRefinement && (
+        <p
+          role="status"
+          className="rounded-xl bg-[#f3eef8] p-3 text-sm leading-7"
         >
-          {editing ? "סגירת עריכת הסיכום" : "עריכה ודיוק המפה"}
-        </button>
-        {currentRefinement && (
-          <p className="mt-3 text-xs text-[#665a77]">
-            הגרסה שלך נשמרה: {clickMapDate(currentRefinement.updatedAt)} · שעון
-            ישראל
-          </p>
-        )}
-        {refinement && !currentRefinement && (
-          <div className="mt-4 rounded-xl bg-amber-50 p-3 text-sm leading-7 text-amber-900">
-            הילית פרסמה גרסה חדשה. הדיוקים הקודמים שלך נשמרו בנפרד ואינם מחליפים
-            אותה. תשובות לשאלות שלא השתנו נשארו בשדות להמשך.{" "}
-            <details className="mt-2">
-              <summary className="cursor-pointer">
-                הגרסה האישית הקודמת שלך
-              </summary>
-              <div className="mt-3">
-                <ClickMapView
-                  document={refinement.document}
-                  firstName={firstName}
-                  gender={gender}
-                  ownerVersion
-                  openAnswers={refinement.openAnswers}
-                />
-              </div>
-            </details>
-          </div>
-        )}
-      </section>
+          פורסם סיכום מעודכן. יש לבדוק את הנוסח שמופיע כאן ולאשר אותו בסיום.
+          תשובות שכבר נתת לשאלות זהות מופיעות בשדות.
+        </p>
+      )}
       <ClickMapView
         document={currentRefinement?.document ?? published}
         firstName={firstName}
@@ -168,261 +397,68 @@ export default function ClickMapOwnerWorkspace({
         additions={additions}
         ownerVersion={Boolean(currentRefinement)}
         hideOpenQuestions
-      />
-      <form
-        aria-label="עריכת המפה ותשובות לשאלות פתוחות"
-        className="space-y-5"
-        onSubmit={async event => {
-          event.preventDefault();
-          if (!dirty || save.isPending || conflict) return;
-          setError("");
-          setMessage("");
-          const parsed = clickMapDocumentSchema.safeParse(draft);
-          if (
-            !parsed.success ||
-            openAnswers.some(item => item.answer.length > 1400)
-          ) {
-            setError(
-              "הדיוקים לא נשמרו. יש למלא כותרת לכל נקודה ולבדוק את מגבלות האורך."
-            );
-            return;
-          }
-          try {
-            const cleanedAnswers = openAnswers.map(item => ({
-              ...item,
-              answer: item.answer.trim(),
-            }));
-            const result = await save.mutateAsync({
-              token,
-              publishedRevision,
-              expectedUpdatedAt: preparationUpdatedAt,
-              document: parsed.data,
-              openAnswers: cleanedAnswers,
-            });
-            setDraft(parsed.data);
-            setOpenAnswers(cleanedAnswers);
-            setBaseline(snapshot(parsed.data, cleanedAnswers));
-            setEditing(false);
-            onSaved({
-              baseRevision: publishedRevision,
-              document: parsed.data,
-              openAnswers: cleanedAnswers,
-              updatedAt: result.updatedAt,
-            });
-            setMessage(
-              "הדיוקים והתשובות שלך נשמרו במפה ומופיעים גם אצל הילית. אפשר לחזור ולערוך, להוריד או להדפיס."
-            );
-          } catch (failure) {
-            if (clickMapErrorCode(failure) === "CONFLICT") {
-              setConflict(true);
-              setError(
-                "המפה או התשובות עודכנו ממקום אחר. הטקסט שלך נשאר כאן ולא נשמר. כדאי להעתיק אותו לפני טעינת העמוד העדכני."
-              );
-            } else
-              setError(
-                "השמירה לא הושלמה. הטקסט שלך נשאר כאן; אפשר לנסות שוב. אם הקישור פג או הוחלף, יש לבקש מהילית קישור חדש."
-              );
-          }
+        editing={{
+          activeSection,
+          onEdit: section => {
+            sectionStart.current = structuredClone(draft);
+            setActiveSection(section);
+            setError("");
+            setMessage("");
+          },
+          renderEditor,
+          disabled: pending || conflict,
         }}
-      >
-        <fieldset disabled={save.isPending} className="min-w-0 space-y-5">
-          {editing && (
-            <div id="owner-map-fields" className={`${clickMapPanel} space-y-5`}>
-              <h2 className="text-xl font-medium">דיוק הסיכום שלך</h2>
-              <p className="text-xs leading-6 text-[#665a77]">
-                זה הניסוח האישי שלך על בסיס הסיכום. השמירה אינה משנה את מפת
-                הילית המקורית או את הפרופיל במאגר.
-              </p>
-              <label className="block text-sm font-medium">
-                הפתיחה בניסוח שלך
-                <textarea
-                  rows={3}
-                  maxLength={1800}
-                  value={draft.intro}
-                  onChange={event => change("intro", event.target.value)}
-                  autoComplete="off"
-                  className={clickMapField}
-                />
-              </label>
-              <label className="block text-sm font-medium">
-                הזוגיות שחשוב לי לבנות
-                <textarea
-                  aria-label="הזוגיות שחשוב לי לבנות"
-                  rows={4}
-                  maxLength={1800}
-                  value={draft.relationship}
-                  onChange={event => change("relationship", event.target.value)}
-                  autoComplete="off"
-                  className={clickMapField}
-                />
-              </label>
-              {sections.map(section => (
-                <section
-                  key={section.key}
-                  className="space-y-3 rounded-xl bg-[#f3eef8]/60 p-4"
-                  aria-label={`דיוק ${section.title}`}
+      />
+      {openAnswers.length > 0 && (
+        <section
+          className={`${clickMapPanel} bg-[#f3eef8]`}
+          aria-label="פרטים להשלמה שלך"
+        >
+          <h2 className="text-xl font-medium">הפרטים שלך להשלמת המפה</h2>
+          <p className="mt-2 text-sm leading-7 text-[#665a77]">
+            המידע הבא לא קיבל מענה בפגישה. יש למלא אותו כאן כדי שהמפה תשקף את מה
+            שחשוב לך. אם נושא אינו רלוונטי, אפשר לציין זאת בתשובה.
+          </p>
+          <form
+            onSubmit={saveChanges}
+            className="mt-4 space-y-4"
+            aria-label="השלמת פרטים במפה"
+          >
+            <fieldset
+              disabled={pending || conflict || activeSection !== null}
+              className="min-w-0 space-y-4"
+            >
+              {openAnswers.map((item, index) => (
+                <div
+                  key={item.question}
+                  className="rounded-xl bg-white/80 p-3 sm:p-4"
                 >
-                  <h3 className="font-medium">{section.title}</h3>
-                  {draft[section.key].map((point, index) => (
-                    <div key={index} className="rounded-xl bg-white p-3">
-                      <label className="block text-sm">
-                        {section.title} · כותרת {index + 1}
-                        <textarea
-                          rows={2}
-                          required
-                          maxLength={240}
-                          value={point.title}
-                          onChange={event =>
-                            updatePoint(section.key, index, {
-                              title: event.target.value,
-                            })
-                          }
-                          autoComplete="off"
-                          className={clickMapField}
-                        />
-                      </label>
-                      <label className="mt-3 block text-sm">
-                        {section.title} · פירוט {index + 1}
-                        <textarea
-                          rows={3}
-                          maxLength={1000}
-                          value={point.detail}
-                          onChange={event =>
-                            updatePoint(section.key, index, {
-                              detail: event.target.value,
-                            })
-                          }
-                          autoComplete="off"
-                          className={clickMapField}
-                        />
-                      </label>
+                  <div className="flex items-start justify-between gap-2">
+                    <label
+                      htmlFor={`completion-answer-${index}`}
+                      className="text-sm font-medium leading-7"
+                    >
+                      {item.question}
+                    </label>
+                    {!editingAnswers.has(item.question) && (
                       <button
                         type="button"
-                        aria-label={`הסרת נקודה ${index + 1} מתוך ${section.title}`}
-                        className={`${clickMapSecondaryButton} mt-3`}
+                        aria-label={`עריכת תשובה: ${item.question}`}
+                        className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-xs text-[#665a77]"
                         onClick={() =>
-                          change(
-                            section.key,
-                            draft[section.key].filter((_, i) => i !== index)
+                          setEditingAnswers(
+                            current =>
+                              new Set(Array.from(current).concat(item.question))
                           )
                         }
                       >
-                        <Trash2 size={14} aria-hidden="true" /> הסרת נקודה
+                        <Pencil size={13} aria-hidden="true" /> עריכה
                       </button>
-                    </div>
-                  ))}
-                  <button
-                    type="button"
-                    disabled={draft[section.key].length >= 8}
-                    className={clickMapSecondaryButton}
-                    onClick={() =>
-                      change(section.key, [
-                        ...draft[section.key],
-                        { title: "", detail: "", source: "said" },
-                      ])
-                    }
-                  >
-                    <Plus size={14} aria-hidden="true" /> הוספת נקודה ·{" "}
-                    {section.title}
-                  </button>
-                </section>
-              ))}
-              <details className="rounded-xl border border-[#191265]/10 px-4">
-                <summary className="min-h-11 cursor-pointer py-3 font-medium">
-                  דיוק ששת תחומי הקשר
-                </summary>
-                <div className="grid gap-4 pb-4 sm:grid-cols-2">
-                  {Object.entries(CLICK_MAP_AREAS).map(([key, label]) => {
-                    const area =
-                      key as ClickMapDocument["compass"][number]["area"];
-                    const item = draft.compass.find(
-                      value => value.area === area
-                    );
-                    const update = (
-                      patch: Partial<ClickMapDocument["compass"][number]>
-                    ) =>
-                      change(
-                        "compass",
-                        item
-                          ? draft.compass.map(value =>
-                              value.area === area
-                                ? { ...value, ...patch }
-                                : value
-                            )
-                          : [
-                              ...draft.compass,
-                              {
-                                area,
-                                summary: "",
-                                kind: "clarify",
-                                source: "open",
-                                ...patch,
-                              },
-                            ]
-                      );
-                    return (
-                      <div key={area}>
-                        <label className="block text-sm">
-                          {label} · הניסוח שלך
-                          <textarea
-                            rows={3}
-                            maxLength={600}
-                            value={item?.summary ?? ""}
-                            onChange={event =>
-                              update({ summary: event.target.value })
-                            }
-                            autoComplete="off"
-                            className={clickMapField}
-                          />
-                        </label>
-                        <label className="mt-2 block text-xs">
-                          {label} · משמעות בחיפוש
-                          <select
-                            value={item?.kind ?? "clarify"}
-                            onChange={event =>
-                              update({
-                                kind: event.target.value as
-                                  | "anchor"
-                                  | "flexible"
-                                  | "clarify",
-                              })
-                            }
-                            className={clickMapField}
-                          >
-                            {Object.entries(CLICK_MAP_KINDS).map(
-                              ([value, title]) => (
-                                <option key={value} value={value}>
-                                  {value === "clarify" ? "פתוח להשלמה" : title}
-                                </option>
-                              )
-                            )}
-                          </select>
-                        </label>
-                      </div>
-                    );
-                  })}
-                </div>
-              </details>
-            </div>
-          )}
-          {openAnswers.length > 0 && (
-            <section
-              className={`${clickMapPanel} bg-[#f3eef8]`}
-              aria-label="מענה לשאלות פתוחות"
-            >
-              <h2 className="text-xl font-medium">השאלות שנשארו פתוחות</h2>
-              <p className="mt-2 text-sm leading-7 text-[#665a77]">
-                אפשר לענות כאן ולשמור. התשובות יצטרפו למפה ויהיו זמינות להילית,
-                בלי לתאם פגישה נוספת.
-              </p>
-              <div className="mt-5 space-y-5">
-                {openAnswers.map((item, index) => (
-                  <label
-                    key={item.question}
-                    className="block text-sm font-medium"
-                  >
-                    {item.question}
+                    )}
+                  </div>
+                  {editingAnswers.has(item.question) ? (
                     <textarea
+                      id={`completion-answer-${index}`}
                       aria-label={item.question}
                       rows={3}
                       maxLength={1400}
@@ -440,72 +476,137 @@ export default function ClickMapOwnerWorkspace({
                       }}
                       className={clickMapField}
                     />
-                  </label>
-                ))}
-              </div>
-            </section>
-          )}
-          <div className={clickMapPanel}>
-            {dirty && (
-              <p className="mb-3 text-sm leading-7">
-                יש שינויים שטרם נשמרו. יש לשמור כדי שיופיעו גם אצל הילית ובתוצר
-                להורדה.
+                  ) : (
+                    <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7">
+                      {item.answer}
+                    </p>
+                  )}
+                </div>
+              ))}
+              {(dirty || editingAnswers.size > 0) && (
+                <button
+                  type="submit"
+                  disabled={!dirty}
+                  className={clickMapPrimaryButton}
+                >
+                  שמירת ההשלמות
+                </button>
+              )}
+            </fieldset>
+          </form>
+        </section>
+      )}
+      {dirty && (
+        <p className="px-1 text-sm leading-7 text-[#665a77]">
+          יש שינויים שלא נשמרו. יש לשמור אותם בסעיף לפני אישור המפה.
+        </p>
+      )}
+      {error && (
+        <p
+          role="alert"
+          className="rounded-xl bg-rose-50 p-3 text-sm leading-7 text-rose-900"
+        >
+          {error}
+        </p>
+      )}
+      {conflict && (
+        <button
+          type="button"
+          className={clickMapSecondaryButton}
+          onClick={() => {
+            if (
+              window.confirm(
+                "טעינה מחדש תסגור את הטקסט שלא נשמר. יש להעתיק אותו קודם. להמשיך?"
+              )
+            )
+              onReload();
+          }}
+        >
+          טעינת העמוד העדכני
+        </button>
+      )}
+      {message && (
+        <p
+          role="status"
+          className="rounded-xl bg-[#f3eef8] p-3 text-sm leading-7"
+        >
+          {message}
+        </p>
+      )}
+      <section
+        className={`${clickMapPanel} ${isFinal ? "border-emerald-200 bg-emerald-50/60" : "border-[#191265]/20"}`}
+        aria-label="אישור הנוסח הסופי"
+      >
+        <h2 className="flex items-center gap-2 text-xl font-medium">
+          {isFinal && <Check size={20} aria-hidden="true" />}
+          {isFinal ? "המפה אושרה בנוסח הסופי שלך" : "סיום ואישור המפה"}
+        </h2>
+        {isFinal ? (
+          <p className="mt-3 text-sm leading-7">
+            האישור נשמר ב־{clickMapDate(completion?.confirmedAt)} ומופיע אצל
+            הילית. אפשר להוריד או להדפיס את התוצר. עריכה נוספת תחייב אישור מחדש.
+          </p>
+        ) : (
+          <>
+            <p className="mt-3 text-sm leading-7">
+              לאחר בדיקת הסיכום, השלמת הפרטים ושמירת השינויים, יש לאשר שזה הנוסח
+              הסופי שמשקף אותך. האישור יופיע אצל הילית.
+            </p>
+            {missingAnswers > 0 && (
+              <p className="mt-2 text-sm text-[#665a77]">
+                יש להשלים {missingAnswers} תשובות לפני האישור הסופי.
+              </p>
+            )}
+            {otherDirty && (
+              <p className="mt-2 text-sm text-[#665a77]">
+                יש לשמור גם את התוספות והתרגילים לפני האישור הסופי.
               </p>
             )}
             <button
-              type="submit"
-              disabled={!dirty || conflict}
-              className={clickMapPrimaryButton}
-            >
-              {save.isPending ? "שמירת הדיוקים…" : "שמירת הדיוקים והתשובות"}
-            </button>
-            {error && (
-              <p
-                role="alert"
-                className="mt-4 rounded-xl bg-rose-50 p-3 text-sm leading-7 text-rose-900"
-              >
-                {error}
-              </p>
-            )}
-            {conflict && (
-              <button
-                type="button"
-                className={`${clickMapSecondaryButton} mt-3`}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "טעינה מחדש תסגור את הטקסט שלא נשמר. כדאי להעתיק אותו קודם. להמשיך?"
-                    )
+              type="button"
+              className={`${clickMapPrimaryButton} mt-4`}
+              disabled={
+                pending ||
+                conflict ||
+                dirty ||
+                otherDirty ||
+                activeSection !== null ||
+                missingAnswers > 0
+              }
+              onClick={async () => {
+                setError("");
+                setMessage("");
+                try {
+                  const result = await finalize.mutateAsync({
+                    token,
+                    publishedRevision,
+                    expectedUpdatedAt: preparationUpdatedAt,
+                  });
+                  onFinalized(result.completion, result.updatedAt);
+                } catch (failure) {
+                  if (clickMapErrorCode(failure) === "CONFLICT") {
+                    setConflict(true);
+                    setError(
+                      "המפה עודכנה מאז פתיחתה. האישור לא נשמר. יש לטעון את הנוסח העדכני לפני אישור."
+                    );
+                  } else if (
+                    clickMapErrorCode(failure) === "PRECONDITION_FAILED"
                   )
-                    onReload();
-                }}
-              >
-                טעינת העמוד העדכני
-              </button>
-            )}
-            {message && (
-              <p
-                role="status"
-                className="mt-4 rounded-xl bg-[#f3eef8] p-3 text-sm leading-7"
-              >
-                {message}
-              </p>
-            )}
-          </div>
-        </fieldset>
-      </form>
-      <details className={`${clickMapPanel} text-sm`}>
-        <summary className="min-h-11 cursor-pointer py-2 font-medium">
-          המפה המקורית של הילית · נשמרת בנפרד
-        </summary>
-        <div className="mt-4">
-          <ClickMapView
-            document={published}
-            firstName={firstName}
-            gender={gender}
-          />
-        </div>
-      </details>
+                    setError(
+                      "יש למלא ולשמור את הפרטים להשלמה לפני האישור הסופי."
+                    );
+                  else
+                    setError(
+                      "האישור לא נשמר. המידע השמור נשאר במפה ואפשר לנסות שוב."
+                    );
+                }
+              }}
+            >
+              {finalize.isPending ? "שמירת האישור…" : "סיימתי ואישרתי את המפה"}
+            </button>
+          </>
+        )}
+      </section>
     </div>
   );
 }

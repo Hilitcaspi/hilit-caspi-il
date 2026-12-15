@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   Compass,
   Heart,
@@ -7,6 +8,7 @@ import {
   Leaf,
   MapPin,
   ArrowUpLeft,
+  Pencil,
 } from "lucide-react";
 import {
   CLICK_MAP_AREAS,
@@ -37,7 +39,6 @@ export function clickMapDate(
     timeStyle: "short",
   }).format(date);
 }
-
 export function clickMapErrorCode(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null || !("data" in error))
     return undefined;
@@ -46,7 +47,6 @@ export function clickMapErrorCode(error: unknown): string | undefined {
     return undefined;
   return typeof data.code === "string" ? data.code : undefined;
 }
-
 const areaIcons = {
   direction: Heart,
   communication: MessageCircle,
@@ -76,63 +76,107 @@ export function ClickMapSource({
     </span>
   );
 }
-
+export type ClickMapEditableSection =
+  | "intro"
+  | "relationship"
+  | "priorities"
+  | "flexibility"
+  | "watchFor"
+  | `compass:${keyof typeof CLICK_MAP_AREAS}`;
+export type ClickMapEditingControls = {
+  activeSection: ClickMapEditableSection | null;
+  onEdit: (section: ClickMapEditableSection) => void;
+  renderEditor: (section: ClickMapEditableSection) => ReactNode;
+  disabled?: boolean;
+};
+function EditButton({
+  section,
+  label,
+  editing,
+}: {
+  section: ClickMapEditableSection;
+  label: string;
+  editing?: ClickMapEditingControls;
+}) {
+  if (!editing || editing.activeSection === section) return null;
+  return (
+    <button
+      type="button"
+      aria-label={`עריכת ${label}`}
+      disabled={editing.disabled || editing.activeSection !== null}
+      onClick={() => editing.onEdit(section)}
+      className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[#665a77] hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#191265] disabled:opacity-40"
+    >
+      <Pencil size={13} aria-hidden="true" /> עריכה
+    </button>
+  );
+}
 function Points({
   title,
   subtitle,
   points,
   tone,
-  ownerVersion = false,
+  section,
+  editing,
+  showSources,
 }: {
   title: string;
   subtitle: string;
   points: ClickMapPoint[];
   tone: "yellow" | "lavender" | "white";
-  ownerVersion?: boolean;
+  section: "priorities" | "flexibility" | "watchFor";
+  editing?: ClickMapEditingControls;
+  showSources: boolean;
 }) {
-  if (!points.length) return null;
+  if (!points.length && !editing) return null;
   return (
     <section className="min-w-0" aria-label={title}>
-      <div className="mb-4 flex items-start gap-3">
-        <span
-          aria-hidden="true"
-          className={`mt-1 h-3 w-3 shrink-0 rounded-full ${tone === "yellow" ? "bg-[#ffe27c]" : tone === "lavender" ? "bg-[#c5b3db]" : "border border-[#191265]/40"}`}
-        />
-        <div>
-          <h2 className="text-xl font-medium tracking-tight">{title}</h2>
-          <p className="mt-1 text-sm leading-6 text-[#665a77]">{subtitle}</p>
+      <div className="mb-4 flex items-start justify-between gap-2">
+        <div className="flex items-start gap-3">
+          <span
+            aria-hidden="true"
+            className={`mt-2 h-3 w-3 shrink-0 rounded-full ${tone === "yellow" ? "bg-[#ffe27c]" : tone === "lavender" ? "bg-[#c5b3db]" : "border border-[#191265]/40"}`}
+          />
+          <div>
+            <h2 className="text-xl font-medium tracking-tight">{title}</h2>
+            <p className="mt-1 text-sm leading-6 text-[#665a77]">{subtitle}</p>
+          </div>
         </div>
+        <EditButton section={section} label={title} editing={editing} />
       </div>
-      <ul className="grid min-w-0 gap-3 sm:grid-cols-2">
-        {points.map((point, index) => (
-          <li
-            key={index}
-            className={`relative min-w-0 rounded-2xl border border-[#191265]/10 p-5 ${tone === "lavender" ? "bg-[#f3eef8]" : "bg-white/80"}`}
-          >
-            <h3 className="break-words text-base font-medium leading-7">
-              {point.title}
-            </h3>
-            {point.detail && (
-              <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7 text-[#534965]">
-                {point.detail}
-              </p>
-            )}
-            <div className="mt-3 border-t border-[#191265]/10 pt-3">
-              {ownerVersion ? (
-                <span className="text-xs text-[#665a77]">
-                  הגרסה האישית שלך · אחרי דיוק
-                </span>
-              ) : (
-                <ClickMapSource source={point.source} />
+      {editing?.activeSection === section ? (
+        editing.renderEditor(section)
+      ) : points.length ? (
+        <ul className="grid min-w-0 gap-3 sm:grid-cols-2">
+          {points.map((point, index) => (
+            <li
+              key={index}
+              className={`relative min-w-0 rounded-2xl border border-[#191265]/10 p-5 ${tone === "lavender" ? "bg-[#f3eef8]" : "bg-white/80"}`}
+            >
+              <h3 className="break-words text-base font-medium leading-7">
+                {point.title}
+              </h3>
+              {point.detail && (
+                <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-7 text-[#534965]">
+                  {point.detail}
+                </p>
               )}
-            </div>
-          </li>
-        ))}
-      </ul>
+              {showSources && (
+                <div className="mt-3 border-t border-[#191265]/10 pt-3">
+                  <ClickMapSource source={point.source} />
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm leading-7 text-[#665a77]">
+          אפשר להוסיף כאן את הפרטים שלך.
+        </p>
+      )}
     </section>
   );
 }
-
 export type ClickMapViewProps = {
   document: ClickMapDocument;
   firstName: string;
@@ -142,8 +186,8 @@ export type ClickMapViewProps = {
   ownerVersion?: boolean;
   openAnswers?: { question: string; answer: string }[];
   hideOpenQuestions?: boolean;
+  editing?: ClickMapEditingControls;
 };
-
 export default function ClickMapView({
   document,
   firstName,
@@ -153,6 +197,7 @@ export default function ClickMapView({
   ownerVersion = false,
   openAnswers = [],
   hideOpenQuestions = false,
+  editing,
 }: ClickMapViewProps) {
   return (
     <article
@@ -161,21 +206,17 @@ export default function ClickMapView({
       className="mx-auto w-full max-w-5xl min-w-0 bg-[#fbf8f2] text-[#191265]"
       aria-label="מפת הקליק האישית"
     >
-      <header className="relative overflow-hidden rounded-3xl border border-[#191265]/10 bg-[#f3eef8] px-5 py-8 sm:px-10 sm:py-11">
+      <header className="relative overflow-hidden rounded-3xl border border-[#191265]/10 bg-[#f3eef8] px-5 py-7 sm:px-10 sm:py-10">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -left-12 -top-16 h-52 w-52 rounded-full border border-[#191265]/10"
         />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -left-4 -top-8 h-36 w-36 rounded-full border border-[#191265]/10"
-        />
-        <div className="relative max-w-2xl">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-medium tracking-wide">
+        <div className="relative">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
             <span>קליק אישי · הילית כספי</span>
             {ownerVersion && (
               <span className="rounded-full bg-[#ffe27c] px-3 py-1">
-                הגרסה שלך · אחרי דיוק אישי
+                כולל העדכונים שלך
               </span>
             )}
             {preview && (
@@ -192,177 +233,157 @@ export default function ClickMapView({
             מפת הקליק האישית שלך
           </h1>
           <p className="mt-3 text-sm leading-7 text-[#665a77]">
-            {firstName ? `${firstName}, ` : ""}מה חשוב לך, מה אפשר לבחון יחד ומה
-            עוד נרצה לדייק.
+            {firstName ? `${firstName}, ` : ""}זה הסיכום מהפגישה שלנו: הזוגיות
+            שחשובה לך והדברים שאקח בחשבון בחיפוש.
           </p>
-          {document.intro && (
-            <p className="mt-5 whitespace-pre-wrap break-words text-base leading-8">
-              {document.intro}
-            </p>
+          <div className="mt-4 flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              {editing?.activeSection === "intro"
+                ? editing.renderEditor("intro")
+                : document.intro && (
+                    <p className="whitespace-pre-wrap break-words text-base leading-8">
+                      {document.intro}
+                    </p>
+                  )}
+            </div>
+            <EditButton
+              section="intro"
+              label="הסיכום האישי"
+              editing={editing}
+            />
+          </div>
+          {!ownerVersion && (
+            <p className="mt-4 text-sm font-medium">בחום, הילית</p>
           )}
-          <p className="mt-5 text-sm font-medium">
-            {ownerVersion
-              ? "מבוסס על מפת הילית, עם העריכה והתשובות שלך"
-              : "בחום, הילית"}
-          </p>
         </div>
       </header>
-
-      <div className="space-y-9 px-1 py-8 sm:space-y-11 sm:py-10">
-        {document.relationship && (
+      <div className="space-y-8 px-1 py-7 sm:space-y-10 sm:py-9">
+        {(document.relationship || editing) && (
           <section
-            className="min-w-0 border-r-4 border-[#ffe27c] pr-5"
+            className="min-w-0 border-r-4 border-[#ffe27c] pr-4"
             aria-label="הזוגיות הרצויה"
           >
-            <p className="text-xs font-medium text-[#665a77]">הכיוון שלנו</p>
-            <h2 className="mt-2 text-xl font-medium">
-              הזוגיות {gender === "female" ? "שאת רוצה" : "שאתה רוצה"} לבנות
-            </h2>
-            <p className="mt-3 max-w-3xl whitespace-pre-wrap break-words text-base leading-8">
-              {document.relationship}
-            </p>
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="text-xl font-medium">
+                הזוגיות {gender === "female" ? "שאת רוצה" : "שאתה רוצה"} לבנות
+              </h2>
+              <EditButton
+                section="relationship"
+                label="הזוגיות הרצויה"
+                editing={editing}
+              />
+            </div>
+            {editing?.activeSection === "relationship" ? (
+              editing.renderEditor("relationship")
+            ) : (
+              <p className="mt-3 max-w-3xl whitespace-pre-wrap break-words text-base leading-8">
+                {document.relationship}
+              </p>
+            )}
           </section>
         )}
-
         <section aria-label="מצפן הקשר בשישה תחומים" className="min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-medium text-[#665a77]">
-                שישה תחומים, תמונה אחת
-              </p>
-              <h2 className="mt-2 flex items-center gap-2 text-2xl font-medium">
-                <Compass size={23} aria-hidden="true" /> מצפן הקשר שלך
-              </h2>
-            </div>
-            <span className="rounded-full border border-[#191265]/15 px-3 py-2 text-xs">
-              כיוונים לשיחה, לא ציונים
-            </span>
-          </div>
+          <h2 className="flex items-center gap-2 text-2xl font-medium">
+            <Compass size={23} aria-hidden="true" /> מצפן הקשר שלך
+          </h2>
           <p className="mt-3 text-sm leading-7 text-[#665a77]">
-            כל תחום מציין מה חשוב בחיפוש, היכן יש גמישות ומה עדיין פתוח לבירור.
+            הדברים שסיכמנו בפגישה, לפי שישה תחומים. מידע חסר אפשר להשלים ישירות
+            בכל סעיף.
           </p>
-          <div className="relative mt-6">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-4 left-1/2 w-px bg-[#191265]/15 sm:hidden"
-            />
-            <svg
-              aria-hidden="true"
-              focusable="false"
-              className="pointer-events-none absolute inset-0 hidden h-full w-full text-[#191265]/15 sm:block"
-              viewBox="0 0 600 400"
-              preserveAspectRatio="none"
-            >
-              <path
-                d="M100 90 L300 200 L500 90 M100 310 L300 200 L500 310 M300 90 L300 310"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.4"
-              />
-              <circle
-                cx="300"
-                cy="200"
-                r="7"
-                fill="#ffe27c"
-                stroke="currentColor"
-              />
-            </svg>
-            <ul className="relative grid min-w-0 grid-cols-2 gap-x-3 gap-y-5 sm:grid-cols-3 sm:gap-x-5 sm:gap-y-8">
-              {Object.entries(CLICK_MAP_AREAS).map(([area, label]) => {
-                const item = document.compass.find(
-                  point => point.area === area
-                );
-                const Icon = areaIcons[area as keyof typeof areaIcons];
-                const kind = item?.kind ?? "clarify";
-                return (
-                  <li
-                    key={area}
-                    className="relative min-w-0 rounded-2xl border border-[#191265]/15 bg-white p-3.5 sm:p-5"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="absolute -bottom-1 right-1/2 h-2 w-2 rounded-full border border-[#191265]/30 bg-[#fbf8f2]"
-                    />
-                    <Icon
-                      size={20}
-                      strokeWidth={1.5}
-                      aria-hidden="true"
-                      className="mb-3 text-[#7c6896]"
-                    />
-                    <h3 className="text-sm font-medium leading-6 sm:text-base">
-                      {label}
-                    </h3>
-                    <span
-                      className={`mt-2 inline-block rounded-lg px-2 py-1 text-[11px] font-medium leading-5 ${kindStyles[kind]}`}
-                    >
-                      {CLICK_MAP_KINDS[kind]}
-                    </span>
-                    <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-[#534965]">
-                      {item?.summary || "עדיין לא סוכם בתחום הזה."}
-                    </p>
-                    <div className="mt-3">
-                      {ownerVersion ? (
-                        <span className="text-xs text-[#665a77]">
-                          הגרסה האישית שלך · אחרי דיוק
-                        </span>
-                      ) : (
-                        <ClickMapSource source={item?.source ?? "open"} />
-                      )}
+          <ul className="mt-5 grid min-w-0 grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:grid-cols-3 sm:gap-5">
+            {Object.entries(CLICK_MAP_AREAS).map(([area, label]) => {
+              const item = document.compass.find(point => point.area === area);
+              const Icon = areaIcons[area as keyof typeof areaIcons];
+              const kind = item?.kind ?? "clarify";
+              const key = `compass:${area}` as ClickMapEditableSection;
+              return (
+                <li
+                  key={area}
+                  className={`min-w-0 rounded-2xl border border-[#191265]/15 bg-white p-3.5 sm:p-5 ${editing?.activeSection === key ? "min-[360px]:col-span-2 sm:col-span-3" : ""}`}
+                >
+                  <div className="flex items-start justify-between gap-1">
+                    <div>
+                      <Icon
+                        size={20}
+                        strokeWidth={1.5}
+                        aria-hidden="true"
+                        className="mb-2 text-[#7c6896]"
+                      />
+                      <h3 className="text-sm font-medium leading-6 sm:text-base">
+                        {label}
+                      </h3>
                     </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+                    <EditButton section={key} label={label} editing={editing} />
+                  </div>
+                  {editing?.activeSection === key ? (
+                    editing.renderEditor(key)
+                  ) : (
+                    <>
+                      <span
+                        className={`mt-2 inline-block rounded-lg px-2 py-1 text-[11px] font-medium leading-5 ${kindStyles[kind]}`}
+                      >
+                        {CLICK_MAP_KINDS[kind]}
+                      </span>
+                      <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-[#534965]">
+                        {item?.summary ||
+                          "אפשר להשלים כאן מה חשוב לך בתחום הזה."}
+                      </p>
+                      {preview && (
+                        <div className="mt-3">
+                          <ClickMapSource source={item?.source ?? "open"} />
+                        </div>
+                      )}
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         </section>
-
         <Points
           title="מה חשוב בחיפוש"
-          subtitle="הדברים המרכזיים שילוו את בחירת ההצעות."
+          subtitle="הדברים המרכזיים שאקח בחשבון בבחירת ההצעות."
           points={document.priorities}
           tone="yellow"
-          ownerVersion={ownerVersion}
+          section="priorities"
+          editing={editing}
+          showSources={preview}
         />
         <Points
           title="הגמישות שסיכמנו"
-          subtitle={
-            ownerVersion
-              ? "הגמישות בניסוח שלך, כדי שההעדפות יהיו ברורות."
-              : "רק מה שסוכם בינינו; כל גמישות נוספת דורשת בירור איתך."
-          }
+          subtitle="ההעדפות שסיכמנו שאפשר להיות גמישים בהן."
           points={document.flexibility}
           tone="lavender"
-          ownerVersion={ownerVersion}
+          section="flexibility"
+          editing={editing}
+          showSources={preview}
         />
         <Points
           title="לשים לב בתחילת ההיכרות"
-          subtitle="נקודות לשיחה ולהתבוננות, לא מסקנות על אדם אחר."
+          subtitle="הנקודות האישיות שעלו בפגישה ורלוונטיות להיכרות הבאה שלך."
           points={document.watchFor}
           tone="white"
-          ownerVersion={ownerVersion}
+          section="watchFor"
+          editing={editing}
+          showSources={preview}
         />
-
         {additions?.trim() && (
           <section
             className="rounded-2xl border-r-4 border-[#ffe27c] bg-white/80 p-5 sm:p-7"
             aria-label="הנקודות שלך במפה"
           >
-            <h2 className="text-xl font-medium">הנקודות שלך במפה</h2>
-            <p className="mt-2 text-xs leading-6 text-[#665a77]">
-              המילים שלך · תוספות שנשמרו לצד המפה, ולא סיכום של הילית.
-            </p>
+            <h2 className="text-xl font-medium">התוספות שלך</h2>
             <blockquote className="mt-3 whitespace-pre-wrap break-words text-sm leading-7">
               {additions}
             </blockquote>
           </section>
         )}
-
         {!hideOpenQuestions && document.openQuestions.length > 0 && (
           <section
             className="rounded-2xl bg-[#f3eef8] p-5 sm:p-7"
-            aria-label="שאלות פתוחות"
+            aria-label="פרטים להשלמה שלך"
           >
-            <h2 className="text-xl font-medium">שאלות להשלמה שלך</h2>
+            <h2 className="text-xl font-medium">ההשלמות שלך במפה</h2>
             <ul className="mt-4 space-y-3">
               {document.openQuestions.map((question, index) => (
                 <li key={index} className="text-sm leading-7">
@@ -379,23 +400,16 @@ export default function ClickMapView({
                   <p className="mt-2 whitespace-pre-wrap break-words rounded-xl bg-white/80 p-3">
                     {openAnswers
                       .find(item => item.question === question)
-                      ?.answer?.trim() || "טרם נשמרה תשובה"}
+                      ?.answer?.trim() || "להשלמה שלך במפה"}
                   </p>
                 </li>
               ))}
             </ul>
-            <div className="mt-4">
-              <ClickMapSource source="open" />
-            </div>
           </section>
         )}
-
         <footer className="border-t border-[#191265]/15 pt-5 text-xs leading-7 text-[#665a77]">
-          זו מפה אישית לחיפוש ולהיכרות, לא אבחון או הבטחה להתאמה.{" "}
-          {ownerVersion
-            ? "זו הגרסה שדייקת בעצמך; סיכום הילית המקורי נשמר בנפרד."
-            : "אמירה מהשיחה, התרשמות לדיוק ונושא פתוח מסומנים בנפרד."}{" "}
-          המפה אינה משנה את הפרופיל או את שאלון המאגר.
+          מפה אישית לחיפוש ולהיכרות. העדכונים כאן נשמרים במפה ואינם משנים
+          אוטומטית את פרופיל המאגר.
         </footer>
       </div>
     </article>

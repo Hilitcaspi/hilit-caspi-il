@@ -498,6 +498,7 @@ describe("staff documents, saved snapshot, links and compare-and-swap", () => {
       publishedAt: null,
       preparation: null,
       refinement: null,
+      completion: null,
       response: null,
       link: { active: false, expiresAt: null, url: null },
     });
@@ -731,6 +732,7 @@ describe("public projection, token security and independent preparation/feedback
         updatedAt: now - 10,
       },
       refinement: null,
+      completion: null,
       response: {
         status: "clarify",
         text: "Synthetic question",
@@ -995,6 +997,7 @@ describe("public open revalidates after the profile lookup yields", () => {
           updatedAt: now,
         },
         refinement: null,
+        completion: null,
         response: {
           status: "clarify",
           text: "Latest feedback",
@@ -1703,20 +1706,20 @@ describe("partial preparation contributions and exact observed-state CAS", () =>
       expect(mocks.getDb).not.toHaveBeenCalled();
     }
   );
-  it("stable publication during preparation does not rotate bearer or discard contribution", async () => {
+  it("publication change during preparation conflicts without discarding the new publication", async () => {
     const h = harness({ row: mapRow() });
     h.beforeUpdate(() => {
       h.row().published_revision = 2;
     });
-    expect(
-      await h.publicCaller.savePreparation({
+    await expect(
+      h.publicCaller.savePreparation({
         token,
         answers: { additions: "Independent contribution" },
       })
-    ).toEqual({ saved: true, updatedAt: now });
-    expect(JSON.parse(h.row().preparation_json)).toEqual({
-      additions: "Independent contribution",
-    });
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(h.row().published_revision).toBe(2);
+    expect(h.row().preparation_json).toBeNull();
+    expect(h.writes).toHaveLength(0);
   });
 });
 

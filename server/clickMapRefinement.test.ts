@@ -382,6 +382,10 @@ describe("owner refinement persistence and exact projections", () => {
     });
     expect(JSON.parse(h.row().preparation_json)).toEqual({
       _refinement: refinement,
+      _refinementPublication: {
+        hash: hash(JSON.stringify(document)),
+        publishedAt: now - 1000,
+      },
     });
     expect(h.row().preparation_at).toBe(now);
     expect(h.writes).toHaveLength(1);
@@ -436,6 +440,10 @@ describe("owner refinement persistence and exact projections", () => {
     expect(JSON.parse(h.row().preparation_json)).toEqual({
       ...answers,
       _refinement: refinement,
+      _refinementPublication: {
+        hash: hash(JSON.stringify(document)),
+        publishedAt: now - 1000,
+      },
     });
     expect(
       await h.publicCaller.savePreparation({
@@ -449,6 +457,10 @@ describe("owner refinement persistence and exact projections", () => {
       additions: "New",
       family: "",
       _refinement: refinement,
+      _refinementPublication: {
+        hash: hash(JSON.stringify(document)),
+        publishedAt: now - 1000,
+      },
     });
     const loaded = await h.publicCaller.open({ token });
     expect(loaded.preparation).toEqual({

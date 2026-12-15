@@ -4,6 +4,7 @@ import ProfileMatchingDifficultyControl from "@/components/ProfileMatchingDiffic
 import PersonalMatchmakingPurchases from "@/components/PersonalMatchmakingPurchases";
 import PersonalMatchmakingBadge from "@/components/PersonalMatchmakingBadge";
 import InactiveProfilesSearch from "@/components/InactiveProfilesSearch";
+import ClickMapActivity from "@/components/ClickMapActivity";
 import type { WaitingQueueSortOrder } from "@shared/unmatchedQueuePresentation";
 /**
  * CRM Matchmaking   admin page for managing the singles database and matches
@@ -1847,6 +1848,7 @@ export default function CRMMatchmaking() {
       </div>
 
       <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-4">
+        <ClickMapActivity />
         {/* Stats */}
         <div className="grid grid-cols-2 gap-2 mb-4 sm:grid-cols-4">
           {[

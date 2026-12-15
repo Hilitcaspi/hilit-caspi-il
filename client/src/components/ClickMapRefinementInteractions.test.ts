@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   refinement: vi.fn(),
   preparation: vi.fn(),
   respond: vi.fn(),
+  finalize: vi.fn(),
   download: vi.fn(),
   print: vi.fn(),
 }));
@@ -42,6 +43,9 @@ vi.mock("@/lib/trpc", () => ({
           mutateAsync: mocks.preparation,
           isPending: false,
         }),
+      },
+      finalize: {
+        useMutation: () => ({ mutateAsync: mocks.finalize, isPending: false }),
       },
       respond: {
         useMutation: () => ({ mutateAsync: mocks.respond, isPending: false }),
@@ -171,7 +175,9 @@ const render = async (element: React.ReactElement) => {
 };
 const button = (text: string, scope: ParentNode = host): HTMLButtonElement => {
   const result = [...scope.querySelectorAll("button")].find(
-    item => item.textContent?.trim() === text
+    item =>
+      item.textContent?.trim() === text ||
+      item.getAttribute("aria-label") === text
   );
   expect(result, `button: ${text}`).toBeTruthy();
   return result!;
@@ -187,7 +193,10 @@ const field = (text: string, scope: ParentNode = host): HTMLTextAreaElement => {
       .forEach(control => control.remove());
     return labelOnly.textContent?.trim() === text;
   });
-  const result = label?.querySelector("textarea");
+  const result =
+    [...scope.querySelectorAll("textarea")].find(
+      item => item.getAttribute("aria-label") === text
+    ) ?? label?.querySelector("textarea");
   expect(result, `textarea label: ${text}`).toBeTruthy();
   return result!;
 };
@@ -209,7 +218,7 @@ const submit = async (form: HTMLFormElement) => {
 };
 const ownerForm = () =>
   host.querySelector<HTMLFormElement>(
-    'form[aria-label="עריכת המפה ותשובות לשאלות פתוחות"]'
+    'form[aria-label="עריכת סעיף במפה"], form[aria-label="השלמת פרטים במפה"]'
   )!;
 const preparationForm = () =>
   host.querySelector<HTMLFormElement>(
@@ -237,6 +246,7 @@ const workspace = (
     gender: "female",
     preparationUpdatedAt: 100,
     onSaved: vi.fn(),
+    onFinalized: vi.fn(),
     onReload: vi.fn(),
     ...props,
   });
@@ -246,145 +256,229 @@ const assertOriginalUnchanged = (
 ) => expect(JSON.stringify(published)).toBe(serialized);
 
 // Real components and real DOM events; only RPC boundaries and native file/dialog helpers are mocked.
-describe("owner refinement editing, saving and reloading", () => {
-  it("saves a complete independently edited owner document, calls onSaved with that full document, and reloads it without mutating the original", async () => {
+describe("owner per-section refinement editing, saving and reloading", () => {
+  it.each([
+    ["הסיכום האישי", "intro"],
+    ["הזוגיות הרצויה", "relationship"],
+  ] as const)(
+    "saves and reloads %s alone with the full document and answers intact",
+    async (label, key) => {
+      const published = makePublished();
+      const original = JSON.stringify(published);
+      const onSaved = vi.fn();
+      mocks.refinement.mockResolvedValue({ saved: true, updatedAt: 101 });
+      await render(workspace(published, { onSaved }));
+      expect(
+        host.querySelector('form[aria-label="עריכת סעיף במפה"]')
+      ).toBeNull();
+      await click(`עריכת ${label}`);
+      expect(
+        host.querySelectorAll('form[aria-label="עריכת סעיף במפה"]')
+      ).toHaveLength(1);
+      expect(button("עריכת כיוון הקשר").disabled).toBe(true);
+      await input(field(label), `  SYNTHETIC_OWNER_${key}  `);
+      await submit(ownerForm());
+      const document = { ...published, [key]: `SYNTHETIC_OWNER_${key}` };
+      const openAnswers = questions.map(question => ({ question, answer: "" }));
+      expect(mocks.refinement).toHaveBeenCalledTimes(1);
+      expect(mocks.refinement).toHaveBeenCalledWith({
+        token,
+        publishedRevision: 3,
+        expectedUpdatedAt: 100,
+        document,
+        openAnswers,
+      });
+      const saved = { baseRevision: 3, document, openAnswers, updatedAt: 101 };
+      expect(onSaved).toHaveBeenCalledTimes(1);
+      expect(onSaved).toHaveBeenCalledWith(saved);
+      expect(onSaved.mock.calls[0][0].document).not.toBe(published);
+      expect(
+        host.querySelector('form[aria-label="עריכת סעיף במפה"]')
+      ).toBeNull();
+      await render(
+        workspace(
+          published,
+          { refinement: saved, preparationUpdatedAt: 101 },
+          "reloaded"
+        )
+      );
+      const map = host.querySelector('article[aria-label="מפת הקליק האישית"]')!;
+      expect(map.textContent).toContain(`SYNTHETIC_OWNER_${key}`);
+      expect(map.textContent).not.toContain(published[key]);
+      await click(`עריכת ${label}`);
+      expect(field(label).value).toBe(`SYNTHETIC_OWNER_${key}`);
+      assertOriginalUnchanged(published, original);
+    }
+  );
+
+  it.each([
+    ["מה חשוב בחיפוש", "priorities"],
+    ["הגמישות שסיכמנו", "flexibility"],
+    ["לשים לב בתחילת ההיכרות", "watchFor"],
+  ] as const)(
+    "edits, adds, removes, saves and reloads %s without touching other sections",
+    async (label, key) => {
+      const published = makePublished();
+      const original = JSON.stringify(published);
+      const onSaved = vi.fn();
+      mocks.refinement.mockResolvedValue({ saved: true, updatedAt: 101 });
+      await render(workspace(published, { onSaved }));
+      await click(`עריכת ${label}`);
+      await input(field(`${label}: כותרת 1`), "SYNTHETIC_EDITED_TITLE");
+      await input(field(`${label}: פירוט 1`), "SYNTHETIC_EDITED_DETAIL");
+      await click("הוספת נקודה");
+      await input(field(`${label}: כותרת 2`), "SYNTHETIC_EXTRA_TITLE");
+      await input(field(`${label}: פירוט 2`), "SYNTHETIC_EXTRA_DETAIL");
+      await click(`הסרת נקודה 1 מתוך ${label}`);
+      expect(field(`${label}: כותרת 1`).value).toBe("SYNTHETIC_EXTRA_TITLE");
+      await submit(ownerForm());
+      const expected = {
+        ...published,
+        [key]: [
+          {
+            title: "SYNTHETIC_EXTRA_TITLE",
+            detail: "SYNTHETIC_EXTRA_DETAIL",
+            source: "said",
+          },
+        ],
+      };
+      expect(mocks.refinement.mock.calls[0][0]).toEqual({
+        token,
+        publishedRevision: 3,
+        expectedUpdatedAt: 100,
+        document: expected,
+        openAnswers: questions.map(question => ({ question, answer: "" })),
+      });
+      const saved = onSaved.mock.calls[0][0] as SavedClickMapRefinement;
+      await render(
+        workspace(
+          published,
+          { refinement: saved, preparationUpdatedAt: 101 },
+          "list-reload"
+        )
+      );
+      expect(
+        host.querySelector('article[aria-label="מפת הקליק האישית"]')!
+          .textContent
+      ).toContain("SYNTHETIC_EXTRA_TITLE");
+      await click(`עריכת ${label}`);
+      expect(field(`${label}: פירוט 1`).value).toBe("SYNTHETIC_EXTRA_DETAIL");
+      assertOriginalUnchanged(published, original);
+    }
+  );
+
+  it.each([
+    ["כיוון הקשר", "direction", "flexible", "said"],
+    ["תקשורת וקרבה", "communication", "anchor", "open"],
+    ["שגרה וקצב", "routine", "flexible", "open"],
+    ["משפחה וילדים", "family", "anchor", "open"],
+    ["אורח חיים", "lifestyle", "clarify", "open"],
+    ["מרחק ומפגשים", "distance", "flexible", "open"],
+  ] as const)(
+    "edits and reloads compass %s inline, preserving source and other sections",
+    async (label, area, kind, source) => {
+      const published = makePublished();
+      const original = JSON.stringify(published);
+      const onSaved = vi.fn();
+      mocks.refinement.mockResolvedValue({ saved: true, updatedAt: 101 });
+      await render(workspace(published, { onSaved }));
+      await click(`עריכת ${label}`);
+      await input(field(label), `SYNTHETIC_OWNER_${area}`);
+      const select = host.querySelector<HTMLSelectElement>(
+        `select[aria-label="משמעות בחיפוש: ${label}"]`
+      )!;
+      await act(async () => {
+        select.value = kind;
+        select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+      });
+      await submit(ownerForm());
+      const expectedCompass =
+        area === "direction"
+          ? [{ area, summary: `SYNTHETIC_OWNER_${area}`, kind, source }]
+          : [
+              ...published.compass,
+              { area, summary: `SYNTHETIC_OWNER_${area}`, kind, source },
+            ];
+      expect(mocks.refinement.mock.calls[0][0].document).toEqual({
+        ...published,
+        compass: expectedCompass,
+      });
+      const saved = onSaved.mock.calls[0][0] as SavedClickMapRefinement;
+      await render(
+        workspace(
+          published,
+          { refinement: saved, preparationUpdatedAt: 101 },
+          "compass-reload"
+        )
+      );
+      expect(
+        host.querySelector('article[aria-label="מפת הקליק האישית"]')!
+          .textContent
+      ).toContain(`SYNTHETIC_OWNER_${area}`);
+      await click(`עריכת ${label}`);
+      expect(field(label).value).toBe(`SYNTHETIC_OWNER_${area}`);
+      assertOriginalUnchanged(published, original);
+    }
+  );
+
+  it.each([
+    ["הסיכום האישי", "הסיכום האישי"],
+    ["הזוגיות הרצויה", "הזוגיות הרצויה"],
+    ["מה חשוב בחיפוש", "מה חשוב בחיפוש: כותרת 1"],
+    ["הגמישות שסיכמנו", "הגמישות שסיכמנו: פירוט 1"],
+    ["לשים לב בתחילת ההיכרות", "לשים לב בתחילת ההיכרות: פירוט 1"],
+    ["כיוון הקשר", "כיוון הקשר"],
+  ])(
+    "cancels %s without saving, mutating inputs, or discarding a separate unsaved answer",
+    async (label, fieldLabel) => {
+      const published = makePublished();
+      const original = JSON.stringify(published);
+      const onSaved = vi.fn();
+      await render(workspace(published, { onSaved }));
+      await input(field(questions[0]), "SYNTHETIC_KEEP_UNSAVED_ANSWER");
+      await click(`עריכת ${label}`);
+      const old = field(fieldLabel).value;
+      await input(field(fieldLabel), "SYNTHETIC_CANCEL_THIS");
+      await click("ביטול");
+      expect(
+        host.querySelector('form[aria-label="עריכת סעיף במפה"]')
+      ).toBeNull();
+      expect(field(questions[0]).value).toBe("SYNTHETIC_KEEP_UNSAVED_ANSWER");
+      await click(`עריכת ${label}`);
+      expect(field(fieldLabel).value).toBe(old);
+      expect(mocks.refinement).not.toHaveBeenCalled();
+      expect(onSaved).not.toHaveBeenCalled();
+      assertOriginalUnchanged(published, original);
+    }
+  );
+
+  it("clears an entire list and persists the empty list without silently restoring staff content", async () => {
     const published = makePublished();
-    const original = JSON.stringify(published);
     const onSaved = vi.fn();
     mocks.refinement.mockResolvedValue({ saved: true, updatedAt: 101 });
     await render(workspace(published, { onSaved }));
-    expect(button("שמירת הדיוקים והתשובות").disabled).toBe(true);
-    expect(mocks.refinement).not.toHaveBeenCalled();
-    await click("עריכה ודיוק המפה");
-    await input(field("הפתיחה בניסוח שלך"), "SYNTHETIC_OWNER_INTRO");
-    await input(
-      field("הזוגיות שחשוב לי לבנות"),
-      "SYNTHETIC_OWNER_RELATIONSHIP"
-    );
-    for (const section of [
-      "מה חשוב בחיפוש",
-      "הגמישות שלי",
-      "לשים לב בתחילת ההיכרות",
-    ]) {
-      await input(
-        field(`${section} · כותרת 1`),
-        `SYNTHETIC_OWNER_TITLE_${section}`
-      );
-      await input(
-        field(`${section} · פירוט 1`),
-        `SYNTHETIC_OWNER_DETAIL_${section}`
-      );
-    }
-    await click("הוספת נקודה · מה חשוב בחיפוש");
-    await input(field("מה חשוב בחיפוש · כותרת 2"), "SYNTHETIC_OWNER_EXTRA");
-    await input(
-      field("מה חשוב בחיפוש · פירוט 2"),
-      "SYNTHETIC_OWNER_EXTRA_DETAIL"
-    );
-    await click(
-      "הסרת נקודה",
-      host.querySelector('section[aria-label="דיוק הגמישות שלי"]')!
-    );
-    const compassDetails = [...host.querySelectorAll("details")].find(
-      item =>
-        item.querySelector("summary")?.textContent === "דיוק ששת תחומי הקשר"
-    )!;
-    compassDetails.open = true;
-    await input(field("כיוון הקשר · הניסוח שלך"), "SYNTHETIC_OWNER_DIRECTION");
-    const directionKind = [...compassDetails.querySelectorAll("label")]
-      .find(item => item.textContent?.startsWith("כיוון הקשר · משמעות בחיפוש"))!
-      .querySelector("select")!;
-    await act(async () => {
-      directionKind.value = "flexible";
-      directionKind.dispatchEvent(
-        new dom.window.Event("change", { bubbles: true })
-      );
-    });
-    await input(field(questions[0]), "SYNTHETIC_OWNER_ANSWER");
-    const expected: ClickMapDocument = {
-      ...published,
-      intro: "SYNTHETIC_OWNER_INTRO",
-      relationship: "SYNTHETIC_OWNER_RELATIONSHIP",
-      priorities: [
-        {
-          title: "SYNTHETIC_OWNER_TITLE_מה חשוב בחיפוש",
-          detail: "SYNTHETIC_OWNER_DETAIL_מה חשוב בחיפוש",
-          source: "said",
-        },
-        {
-          title: "SYNTHETIC_OWNER_EXTRA",
-          detail: "SYNTHETIC_OWNER_EXTRA_DETAIL",
-          source: "said",
-        },
-      ],
-      flexibility: [],
-      watchFor: [
-        {
-          title: "SYNTHETIC_OWNER_TITLE_לשים לב בתחילת ההיכרות",
-          detail: "SYNTHETIC_OWNER_DETAIL_לשים לב בתחילת ההיכרות",
-          source: "impression",
-        },
-      ],
-      compass: [
-        {
-          area: "direction",
-          summary: "SYNTHETIC_OWNER_DIRECTION",
-          kind: "flexible",
-          source: "said",
-        },
-      ],
-    };
-    const openAnswers = questions.map((question, index) => ({
-      question,
-      answer: index === 0 ? "SYNTHETIC_OWNER_ANSWER" : "",
-    }));
+    await click("עריכת הגמישות שסיכמנו");
+    await click("הסרת נקודה 1 מתוך הגמישות שסיכמנו");
     await submit(ownerForm());
-    expect(mocks.refinement).toHaveBeenCalledTimes(1);
-    expect(mocks.refinement).toHaveBeenCalledWith({
-      token,
-      publishedRevision: 3,
-      expectedUpdatedAt: 100,
-      document: expected,
-      openAnswers,
-    });
-    const saved = {
-      baseRevision: 3,
-      document: expected,
-      openAnswers,
-      updatedAt: 101,
-    };
-    expect(onSaved).toHaveBeenCalledTimes(1);
-    expect(onSaved).toHaveBeenCalledWith(saved);
-    expect(onSaved.mock.calls[0][0].document).not.toBe(published);
-    expect(button("שמירת הדיוקים והתשובות").disabled).toBe(true);
-    assertOriginalUnchanged(published, original);
+    expect(mocks.refinement.mock.calls[0][0].document.flexibility).toEqual([]);
     await render(
       workspace(
         published,
-        { refinement: saved, preparationUpdatedAt: 101 },
-        "reloaded"
+        { refinement: onSaved.mock.calls[0][0], preparationUpdatedAt: 101 },
+        "clear-list"
       )
     );
-    const primaryMap = host.querySelector(
-      'article[aria-label="מפת הקליק האישית"]'
-    )!;
-    expect(primaryMap.textContent).toContain("SYNTHETIC_OWNER_INTRO");
-    expect(primaryMap.textContent).toContain("SYNTHETIC_OWNER_EXTRA");
-    expect(primaryMap.textContent).not.toContain("SYNTHETIC_STAFF_INTRO");
-    expect(field(questions[0]).value).toBe("SYNTHETIC_OWNER_ANSWER");
-    await click("עריכה ודיוק המפה");
-    expect(field("הזוגיות שחשוב לי לבנות").value).toBe(expected.relationship);
-    expect(field("כיוון הקשר · הניסוח שלך").value).toBe(
-      "SYNTHETIC_OWNER_DIRECTION"
-    );
     expect(
-      host.querySelector('section[aria-label="דיוק הגמישות שלי"] textarea')
+      host.querySelector('article[aria-label="מפת הקליק האישית"]')!.textContent
+    ).not.toContain("SYNTHETIC_FLEXIBILITY");
+    await click("עריכת הגמישות שסיכמנו");
+    expect(
+      host.querySelector('form[aria-label="עריכת סעיף במפה"] textarea')
     ).toBeNull();
-    assertOriginalUnchanged(published, original);
   });
 
   it.each(questions)(
-    "answers and explicitly clears %s with a persistent save/reload",
+    "saves, collapses, reopens and explicitly clears %s across reloads",
     async question => {
       const published = makePublished();
       const original = JSON.stringify(published);
@@ -396,13 +490,17 @@ describe("owner refinement editing, saving and reloading", () => {
       await input(field(question), `  SYNTHETIC_ANSWER_${question}  `);
       await submit(ownerForm());
       const saved = onSaved.mock.calls[0][0] as SavedClickMapRefinement;
+      expect(saved.document).toEqual(published);
       expect(saved.openAnswers).toEqual(
         questions.map(value => ({
           question: value,
           answer: value === question ? `SYNTHETIC_ANSWER_${question}` : "",
         }))
       );
-      expect(saved.document).toEqual(published);
+      expect(
+        host.querySelector(`textarea[aria-label="${question}"]`)
+      ).toBeNull();
+      expect(host.textContent).toContain(`SYNTHETIC_ANSWER_${question}`);
       await render(
         workspace(
           published,
@@ -410,6 +508,10 @@ describe("owner refinement editing, saving and reloading", () => {
           "answered"
         )
       );
+      expect(
+        host.querySelector(`textarea[aria-label="${question}"]`)
+      ).toBeNull();
+      await click(`עריכת תשובה: ${question}`);
       expect(field(question).value).toBe(`SYNTHETIC_ANSWER_${question}`);
       await input(field(question), "");
       await submit(ownerForm());
@@ -420,25 +522,27 @@ describe("owner refinement editing, saving and reloading", () => {
         document: published,
         openAnswers: questions.map(value => ({ question: value, answer: "" })),
       });
-      const cleared = onSaved.mock.calls[1][0] as SavedClickMapRefinement;
       await render(
         workspace(
           published,
-          { refinement: cleared, preparationUpdatedAt: 102 },
+          { refinement: onSaved.mock.calls[1][0], preparationUpdatedAt: 102 },
           "cleared"
         )
       );
       expect(field(question).value).toBe("");
-      expect(button("שמירת הדיוקים והתשובות").disabled).toBe(true);
+      expect(button("שמירת ההשלמות").disabled).toBe(true);
       assertOriginalUnchanged(published, original);
     }
   );
 
-  it("keeps every existing answer when changing just one question", async () => {
+  it("keeps every existing answer and saved owner section when changing just one question", async () => {
     const published = makePublished();
     const refinement: SavedClickMapRefinement = {
       baseRevision: 3,
-      document: structuredClone(published),
+      document: {
+        ...structuredClone(published),
+        intro: "SYNTHETIC_PRIOR_OWNER_INTRO",
+      },
       openAnswers: questions.map(question => ({
         question,
         answer: `SYNTHETIC_EXISTING_${question}`,
@@ -448,6 +552,7 @@ describe("owner refinement editing, saving and reloading", () => {
     const original = JSON.stringify(refinement);
     mocks.refinement.mockResolvedValue({ saved: true, updatedAt: 101 });
     await render(workspace(published, { refinement }));
+    await click(`עריכת תשובה: ${questions[1]}`);
     await input(field(questions[1]), "SYNTHETIC_CHANGED_SECOND");
     await submit(ownerForm());
     expect(mocks.refinement.mock.calls[0][0].openAnswers).toEqual([
@@ -455,27 +560,54 @@ describe("owner refinement editing, saving and reloading", () => {
       { question: questions[1], answer: "SYNTHETIC_CHANGED_SECOND" },
       refinement.openAnswers[2],
     ]);
+    expect(mocks.refinement.mock.calls[0][0].document).toEqual(
+      refinement.document
+    );
     expect(JSON.stringify(refinement)).toBe(original);
   });
 
-  it("preserves edited summary and all answers after ordinary failure and retries the original CAS", async () => {
+  it("saves an open section together with already typed answers and collapses both after success", async () => {
+    const published = makePublished();
+    const onSaved = vi.fn();
+    mocks.refinement.mockResolvedValue({ saved: true, updatedAt: 101 });
+    await render(workspace(published, { onSaved }));
+    for (const question of questions)
+      await input(field(question), `SYNTHETIC_LOCAL_${question}`);
+    await click("עריכת הסיכום האישי");
+    await input(field("הסיכום האישי"), "SYNTHETIC_WITH_ANSWERS");
+    await click("שמירת הסעיף");
+    expect(mocks.refinement.mock.calls[0][0]).toEqual({
+      token,
+      publishedRevision: 3,
+      expectedUpdatedAt: 100,
+      document: { ...published, intro: "SYNTHETIC_WITH_ANSWERS" },
+      openAnswers: questions.map(question => ({
+        question,
+        answer: `SYNTHETIC_LOCAL_${question}`,
+      })),
+    });
+    expect(host.querySelectorAll("textarea")).toHaveLength(0);
+    expect(host.querySelector('form[aria-label="עריכת סעיף במפה"]')).toBeNull();
+  });
+
+  it("retains edited section and all answers after ordinary failure and retries the identical original CAS", async () => {
     const onSaved = vi.fn();
     mocks.refinement
       .mockRejectedValueOnce(new Error("SYNTHETIC_NETWORK_FAILURE"))
       .mockResolvedValueOnce({ saved: true, updatedAt: 101 });
     await render(workspace(makePublished(), { onSaved }));
-    await click("עריכה ודיוק המפה");
-    await input(field("הפתיחה בניסוח שלך"), "SYNTHETIC_UNSAVED_INTRO");
     for (const question of questions)
       await input(field(question), `SYNTHETIC_LOCAL_${question}`);
+    await click("עריכת הסיכום האישי");
+    await input(field("הסיכום האישי"), "SYNTHETIC_UNSAVED_INTRO");
     await submit(ownerForm());
-    expect(field("הפתיחה בניסוח שלך").value).toBe("SYNTHETIC_UNSAVED_INTRO");
+    expect(field("הסיכום האישי").value).toBe("SYNTHETIC_UNSAVED_INTRO");
     for (const question of questions)
       expect(field(question).value).toBe(`SYNTHETIC_LOCAL_${question}`);
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
       "הטקסט שלך נשאר כאן"
     );
-    expect(button("שמירת הדיוקים והתשובות").disabled).toBe(false);
+    expect(button("שמירת הסעיף").closest("fieldset")!.disabled).toBe(false);
     expect(onSaved).not.toHaveBeenCalled();
     await submit(ownerForm());
     expect(mocks.refinement).toHaveBeenCalledTimes(2);
@@ -485,23 +617,22 @@ describe("owner refinement editing, saving and reloading", () => {
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
-  it("preserves local text on CONFLICT, blocks blind retries even after more edits, and reloads only after confirmation", async () => {
+  it("retains section and answer text on CONFLICT, blocks blind retries, and reloads only after confirmation", async () => {
     const onReload = vi.fn();
     const onSaved = vi.fn();
     const confirm = vi.spyOn(dom.window, "confirm").mockReturnValue(false);
     mocks.refinement.mockRejectedValue({ data: { code: "CONFLICT" } });
     await render(workspace(makePublished(), { onSaved, onReload }));
-    await click("עריכה ודיוק המפה");
-    await input(field("הפתיחה בניסוח שלך"), "SYNTHETIC_CONFLICT_INTRO");
     await input(field(questions[0]), "SYNTHETIC_CONFLICT_ANSWER");
+    await click("עריכת הסיכום האישי");
+    await input(field("הסיכום האישי"), "SYNTHETIC_CONFLICT_INTRO");
     await submit(ownerForm());
-    expect(field("הפתיחה בניסוח שלך").value).toBe("SYNTHETIC_CONFLICT_INTRO");
+    expect(field("הסיכום האישי").value).toBe("SYNTHETIC_CONFLICT_INTRO");
     expect(field(questions[0]).value).toBe("SYNTHETIC_CONFLICT_ANSWER");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
       "הטקסט שלך נשאר כאן ולא נשמר"
     );
-    expect(button("שמירת הדיוקים והתשובות").disabled).toBe(true);
-    await input(field(questions[1]), "SYNTHETIC_MORE_LOCAL_TEXT");
+    expect(button("שמירת הסעיף").closest("fieldset")!.disabled).toBe(true);
     await submit(ownerForm());
     expect(mocks.refinement).toHaveBeenCalledTimes(1);
     expect(onSaved).not.toHaveBeenCalled();
@@ -513,7 +644,7 @@ describe("owner refinement editing, saving and reloading", () => {
     expect(onReload).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a new publication rather than a stale owner map and carries answers only for exact matching questions, never by position", async () => {
+  it("uses a new publication instead of stale owner text and carries answers by exact question only", async () => {
     const published = {
       ...makePublished(),
       intro: "SYNTHETIC_NEW_PUBLICATION",
@@ -538,19 +669,17 @@ describe("owner refinement editing, saving and reloading", () => {
     const onSaved = vi.fn();
     mocks.refinement.mockResolvedValue({ saved: true, updatedAt: 101 });
     await render(workspace(published, { refinement: stale, onSaved }));
-    expect(host.textContent).toContain("הילית פרסמה גרסה חדשה");
-    const primaryMap = ownerForm().previousElementSibling!;
-    expect(primaryMap.matches('article[aria-label="מפת הקליק האישית"]')).toBe(
-      true
-    );
+    expect(host.textContent).toContain("פורסם סיכום מעודכן");
+    const primaryMap = host.querySelector(
+      'article[aria-label="מפת הקליק האישית"]'
+    )!;
     expect(primaryMap.textContent).toContain("SYNTHETIC_NEW_PUBLICATION");
     expect(primaryMap.textContent).not.toContain("SYNTHETIC_STALE_OWNER_INTRO");
-    expect(field(questions[2]).value).toBe(`SYNTHETIC_OLD_${questions[2]}`);
+    expect(host.textContent).toContain(`SYNTHETIC_OLD_${questions[2]}`);
     expect(field("SYNTHETIC_NEW_QUESTION").value).toBe("");
     expect(field(`${questions[0]}?`).value).toBe("");
+    await click(`עריכת תשובה: ${questions[1]}`);
     expect(field(questions[1]).value).toBe(`SYNTHETIC_OLD_${questions[1]}`);
-    await click("עריכה ודיוק המפה");
-    expect(field("הפתיחה בניסוח שלך").value).toBe("SYNTHETIC_NEW_PUBLICATION");
     await input(field("SYNTHETIC_NEW_QUESTION"), "SYNTHETIC_NEW_ANSWER");
     await submit(ownerForm());
     expect(onSaved.mock.calls[0][0].document).toEqual(published);
@@ -573,8 +702,8 @@ describe("real public root shared contribution clock and saved product", () => {
     await mountPublic(data);
     await input(additionsField(), "SYNTHETIC_LOCAL_ADDITION");
     await input(field(questions[0]), "SYNTHETIC_NEW_OPEN_ANSWER");
-    await click("עריכה ודיוק המפה");
-    await input(field("הפתיחה בניסוח שלך"), "SYNTHETIC_REFINED_INTRO");
+    await click("עריכת הסיכום האישי");
+    await input(field("הסיכום האישי"), "SYNTHETIC_REFINED_INTRO");
     await submit(ownerForm());
     expect(mocks.refinement.mock.calls[0][0].expectedUpdatedAt).toBe(100);
     expect(additionsField().value).toBe("SYNTHETIC_LOCAL_ADDITION");
@@ -586,7 +715,10 @@ describe("real public root shared contribution clock and saved product", () => {
       expectedUpdatedAt: 101,
       answers: { additions: "SYNTHETIC_LOCAL_ADDITION" },
     });
-    expect(field(questions[0]).value).toBe("SYNTHETIC_NEW_OPEN_ANSWER");
+    expect(
+      host.querySelector(`textarea[aria-label="${questions[0]}"]`)
+    ).toBeNull();
+    expect(host.textContent).toContain("SYNTHETIC_NEW_OPEN_ANSWER");
     await click("הורדת המפה (Word)");
     const options = mocks.download.mock.calls[0][0];
     expect(options.preparation).toEqual({
@@ -614,19 +746,14 @@ describe("real public root shared contribution clock and saved product", () => {
     await mountPublic(data);
     for (const question of questions)
       await input(field(question), `SYNTHETIC_LOCAL_${question}`);
-    await click("עריכה ודיוק המפה");
-    await input(
-      field("הזוגיות שחשוב לי לבנות"),
-      "SYNTHETIC_OWNER_RELATIONSHIP"
-    );
+    await click("עריכת הזוגיות הרצויה");
+    await input(field("הזוגיות הרצויה"), "SYNTHETIC_OWNER_RELATIONSHIP");
     await input(additionsField(), "SYNTHETIC_PREP_FIRST");
     await submit(preparationForm());
     expect(mocks.preparation.mock.calls[0][0].expectedUpdatedAt).toBe(100);
     for (const question of questions)
       expect(field(question).value).toBe(`SYNTHETIC_LOCAL_${question}`);
-    expect(field("הזוגיות שחשוב לי לבנות").value).toBe(
-      "SYNTHETIC_OWNER_RELATIONSHIP"
-    );
+    expect(field("הזוגיות הרצויה").value).toBe("SYNTHETIC_OWNER_RELATIONSHIP");
     expect(button("הורדת המפה (Word)").disabled).toBe(true);
     await submit(ownerForm());
     expect(mocks.refinement).toHaveBeenCalledTimes(1);
@@ -697,6 +824,7 @@ describe("real public root shared contribution clock and saved product", () => {
       profileContext: data.profileContext,
       document: data.published,
       publishedRevision: 3,
+      completion: null,
       preparation: {
         ...data.preparation.answers,
         additions: "SYNTHETIC_SAVED_NEW_ADDITION",
@@ -767,9 +895,7 @@ describe("profile hierarchy and private photo rendering", () => {
     const exportSection = host.querySelector(
       'section[aria-label="הורדת התוצר והדפסה"]'
     )!;
-    const owner = host.querySelector(
-      'section[aria-label="דיוק עצמי של המפה"]'
-    )!;
+    const owner = host.querySelector('article[aria-label="מפת הקליק האישית"]')!;
     expect(
       profile.compareDocumentPosition(exportSection) &
         dom.window.Node.DOCUMENT_POSITION_FOLLOWING

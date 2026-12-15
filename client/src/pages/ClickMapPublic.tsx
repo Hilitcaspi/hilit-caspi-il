@@ -31,6 +31,7 @@ import ClickMapOwnerWorkspace, {
 } from "@/components/ClickMapOwnerWorkspace";
 import ClickMapPrintProduct from "@/components/ClickMapPrintProduct";
 import { printClickMapProduct } from "@/lib/printClickMap";
+import type { ClickMapCompletion } from "@shared/clickMapCompletion";
 
 type DateValue = string | number | Date | null;
 type SavedResponse = ClickMapResponse & {
@@ -45,6 +46,7 @@ type PublicMap = {
   publishedAt: DateValue;
   preparation: { answers: ClickMapPreparation; updatedAt: DateValue } | null;
   refinement?: SavedClickMapRefinement | null;
+  completion?: ClickMapCompletion | null;
   response: SavedResponse | null;
   expiresAt: DateValue;
 };
@@ -246,7 +248,7 @@ export function ClickMapPreparationForm({
       </h2>
       <p className="mt-2 text-sm leading-7 text-[#665a77]">
         {mode === "before"
-          ? "אפשר לענות כאן בתוך המפה וללחוץ על שמירת התשובות. אפשר לחזור ולערוך; את ההמשך נשלים יחד בפגישה."
+          ? "אפשר לענות כאן בתוך המפה וללחוץ על שמירת התשובות לקראת הפגישה."
           : "מה עוד חשוב לך שיהיה במפה? אפשר להוסיף דוגמה או נקודה שלא קיבלה מקום, ולהמשיך בתרגילים בקצב שלך."}
       </p>
       {updatedAt && (
@@ -270,7 +272,7 @@ export function ClickMapPreparationForm({
             )}
             <details className="rounded-xl border border-[#191265]/10 bg-[#f3eef8]/60 px-4">
               <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">
-                שש שאלות שנשלים יחד בפגישה · אפשר להתחיל כאן
+                שישה נושאים לפגישה · אפשר לענות כאן מראש
               </summary>
               <div className="space-y-5 pb-5 pt-2">
                 {CLICK_MAP_QUESTIONS.filter(
@@ -415,8 +417,8 @@ export function ClickMapResponseForm({
     <section className={clickMapPanel} aria-label="תגובה למפה">
       <h2 className="text-xl font-medium">זה מרגיש מדויק לך?</h2>
       <p className="mt-2 text-sm leading-7 text-[#665a77]">
-        התגובה כאן מתייחסת לסיכום המקורי של הילית. עריכה עצמית ותשובות נשמרות
-        באזור הדיוק למעלה. התגובה תישמר לצד גרסה {publishedRevision}.
+        התגובה תישמר לצד גרסה {publishedRevision}. שינוי בנוסח נעשה ישירות בסעיף
+        המתאים במפה.
       </p>
       {savedResponse && (
         <div
@@ -683,7 +685,13 @@ function ClickMapPublicDocument() {
           if (answers && updatedAt !== undefined)
             setData(current =>
               current
-                ? { ...current, preparation: { answers, updatedAt } }
+                ? {
+                    ...current,
+                    preparation: { answers, updatedAt },
+                    completion: current.completion
+                      ? { ...current.completion, isCurrent: false }
+                      : null,
+                  }
                 : current
             );
         }}
@@ -764,6 +772,7 @@ function ClickMapPublicDocument() {
                           publishedRevision: data.publishedRevision,
                           preparation: data.preparation?.answers,
                           refinement: data.refinement,
+                          completion: data.completion,
                         });
                       } catch {
                         setExportError(
@@ -826,6 +835,8 @@ function ClickMapPublicDocument() {
                       firstName={data.profile.firstName}
                       gender={data.profile.gender}
                       refinement={data.refinement}
+                      completion={data.completion}
+                      otherDirty={preparationDirty}
                       preparationUpdatedAt={preparationTimestamp(
                         data.preparation?.updatedAt
                       )}
@@ -838,9 +849,26 @@ function ClickMapPublicDocument() {
                             ? {
                                 ...current,
                                 refinement,
+                                completion: current.completion
+                                  ? { ...current.completion, isCurrent: false }
+                                  : null,
                                 preparation: {
                                   answers: current.preparation?.answers ?? {},
                                   updatedAt: refinement.updatedAt,
+                                },
+                              }
+                            : current
+                        )
+                      }
+                      onFinalized={(completion, updatedAt) =>
+                        setData(current =>
+                          current
+                            ? {
+                                ...current,
+                                completion,
+                                preparation: {
+                                  answers: current.preparation?.answers ?? {},
+                                  updatedAt,
                                 },
                               }
                             : current
@@ -853,20 +881,6 @@ function ClickMapPublicDocument() {
                     {clickMapDate(data.publishedAt)} · שעון ישראל
                   </p>
                   {preparation}
-                  {data.publishedRevision !== null && (
-                    <details className={clickMapPanel}>
-                      <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium">
-                        תגובה לסיכום המקורי של הילית · אפשרות נוספת
-                      </summary>
-                      <ClickMapResponseForm
-                        key={`response-${attempt}-${data.publishedRevision}`}
-                        token={token}
-                        publishedRevision={data.publishedRevision}
-                        initial={data.response}
-                        onReload={reload}
-                      />
-                    </details>
-                  )}
                 </>
               ) : (
                 <>
@@ -884,12 +898,11 @@ function ClickMapPublicDocument() {
                           ? "כבר יש כאן את המידע שסיפרת בפרופיל. "
                           : "נתחיל ממה שכבר סיפרת, ונוסיף את מה שחשוב לך עכשיו. "}
                       כמה שאלות קצרות יעזרו לנו להכיר את מה שלא רואים בפרופיל;
-                      את השאר נשלים יחד בפגישה.
+                      אפשר לענות עליהן כאן לקראת הפגישה.
                     </p>
                     <p className="mt-3 max-w-2xl text-sm leading-7">
                       אחריה תופיע כאן המפה האישית שלך, עם מקום לנקודות שלך
-                      ולעריכה ודיוק בעצמך, בלי צורך בפגישה נוספת. אותו עמוד,
-                      לאורך הדרך.
+                      ולעריכה בכל סעיף. בסיום יש לשמור ולאשר את הנוסח הסופי.
                     </p>
                     <p className="mt-3 rounded-xl bg-white/70 p-3 text-sm leading-7">
                       {CLICK_MAP_PROFILE_PENDING_NOTE}
@@ -912,6 +925,7 @@ function ClickMapPublicDocument() {
                   publishedRevision={data.publishedRevision}
                   preparation={data.preparation?.answers}
                   refinement={data.refinement}
+                  completion={data.completion}
                 />
               </div>
               <p className="border-t border-[#191265]/10 pt-4 text-xs leading-7 text-[#665a77]">

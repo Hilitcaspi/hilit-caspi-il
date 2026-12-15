@@ -69,6 +69,7 @@ vi.mock("@/lib/trpc", () => ({
           "savePreparation",
           "saveRefinement",
           "respond",
+          "finalize",
         ].map(name => [
           name,
           {
@@ -168,10 +169,8 @@ describe("click map real viewer rendering", () => {
       expect(html).toContain(area);
     for (const label of [
       "חשוב בחיפוש",
-      "נברר יחד",
-      "מהשיחה שלנו",
-      "ההתרשמות שלי, לדיוק שלך",
-      "עוד נשאר לברר",
+      "להשלמה שלך",
+      "ההשלמות שלך במפה",
       "הגמישות שסיכמנו",
     ])
       expect(html).toContain(label);
@@ -189,6 +188,18 @@ describe("click map real viewer rendering", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
     expect(html).not.toMatch(/\bMBTI\b|\b\d+%|<img|<button/);
+    expect(html).not.toMatch(/נברר יחד|עוד נשאר לברר|ההתרשמות שלי, לדיוק שלך/);
+    expect(html).not.toContain("מהשיחה שלנו");
+    const preview = render(
+      createElement(ClickMapView, {
+        document: synthetic,
+        firstName: "SYNTHETIC_NAME",
+        gender: "female",
+        preview: true,
+      })
+    );
+    expect(preview).toContain("מהשיחה שלנו");
+    expect(preview).toContain("התרשמות מהפגישה");
   });
   it("labels preview explicitly and renders unsummarized domains as open rather than inferred", () => {
     const html = render(
@@ -200,7 +211,7 @@ describe("click map real viewer rendering", () => {
       })
     );
     expect(html).toContain("תצוגה מקדימה · לא פורסם");
-    expect(html.match(/עדיין לא סוכם בתחום הזה/g)).toHaveLength(6);
+    expect(html.match(/אפשר להשלים כאן מה חשוב לך בתחום הזה/g)).toHaveLength(6);
     expect(html).not.toContain("הגמישות שסיכמנו");
   });
 });
@@ -218,7 +229,7 @@ describe("public preparation and explicit response rendering", () => {
     expect(
       html.slice(0, html.indexOf("<details")).match(/<textarea/g)
     ).toHaveLength(4);
-    expect(html).toContain("שש שאלות שנשלים יחד בפגישה");
+    expect(html).toContain("שישה נושאים לפגישה · אפשר לענות כאן מראש");
     expect(html).toContain("תרגולים קטנים לבחירה · לא חובה");
     expect(html).toContain('disabled=""');
     expect(mocks.mutate).not.toHaveBeenCalled();
@@ -389,7 +400,7 @@ describe("personal page profile and contribution hierarchy", () => {
     expect(html).toContain("SYNTHETIC_FAMILY");
     expect(html).toContain("זו אינה תשובה מלאה");
     expect(html).toContain("נקודת פתיחה מתוך הפרופיל שלך");
-    expect(html).toContain("שש שאלות שנשלים יחד");
+    expect(html).toContain("שישה נושאים לפגישה · אפשר לענות כאן מראש");
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
   it("keeps explicitly saved empty strings and saved nuance instead of replacing them with profile enums", () => {
@@ -469,7 +480,7 @@ describe("personal page profile and contribution hierarchy", () => {
       })
     );
     expect(html).toContain("הנקודות שלך במפה");
-    expect(html).toContain("ולא סיכום של הילית");
+    expect(html).toContain("התוספות שלך");
     expect(html).toContain("SYNTHETIC_OWNER_WORDS");
     expect(html).toContain("&lt;script&gt;");
     expect(JSON.stringify(synthetic)).toBe(before);

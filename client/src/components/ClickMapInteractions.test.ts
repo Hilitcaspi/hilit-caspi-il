@@ -8,18 +8,13 @@ import ClickMapPublic, {
   ClickMapPreparationForm,
 } from "../pages/ClickMapPublic";
 
-// Optional DOM dependency kept outside production packages. To run in this
-// sandbox: CLICK_MAP_TEST_DOM=/tmp/clickmap-dom-test/node_modules/jsdom/lib/api.js
-// pnpm exec vitest run --config client/src/components/ClickMapFrontend.vitest.config.ts
+// These regressions must execute with a real DOM, never silently skip.
+// CLICK_MAP_TEST_DOM may point to an external jsdom installation.
 const require = createRequire(import.meta.url);
-let DOM: any;
-try {
-  DOM = require(process.env.CLICK_MAP_TEST_DOM || "jsdom").JSDOM;
-} catch {
-  /* Static render tests still run without an optional DOM. */
-}
+const DOM = require(process.env.CLICK_MAP_TEST_DOM || "jsdom").JSDOM;
 const mocks = vi.hoisted(() => ({
   respond: vi.fn(),
+  finalize: vi.fn(),
   open: vi.fn(),
   preparation: vi.fn(),
   refinement: vi.fn(),
@@ -48,6 +43,9 @@ vi.mock("@/lib/trpc", () => ({
       },
       respond: {
         useMutation: () => ({ mutateAsync: mocks.respond, isPending: false }),
+      },
+      finalize: {
+        useMutation: () => ({ mutateAsync: mocks.finalize, isPending: false }),
       },
       open: {
         useMutation: () => ({ mutateAsync: mocks.open, isPending: false }),
@@ -122,7 +120,6 @@ const submit = async () => {
 };
 
 beforeEach(() => {
-  if (!DOM) return;
   vi.clearAllMocks();
   dom = new DOM(
     "<!doctype html><html><body><div id='test'></div></body></html>",
@@ -184,142 +181,139 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-describe.skipIf(!DOM)(
-  "real DOM contribution and staff interaction regressions",
-  () => {
-    it("sends only edited additions with CAS, keeps earlier preparation, and advances timestamp on a second save", async () => {
-      const onSaved = vi.fn();
-      mocks.preparation
-        .mockResolvedValueOnce({ saved: true, updatedAt: 101 })
-        .mockResolvedValueOnce({ saved: true, updatedAt: 102 });
-      await mount(
-        createElement(ClickMapPreparationForm, {
-          token,
-          mode: "after",
-          initial: {
-            answers: { relationship: "SYNTHETIC_KEEP", additions: "old" },
-            updatedAt: 100,
-          },
-          onSaved,
-        })
-      );
-      await input(host.querySelector("textarea")!, "SYNTHETIC_NEW");
-      await submit();
-      expect(mocks.preparation).toHaveBeenNthCalledWith(1, {
+describe("real DOM contribution and staff interaction regressions", () => {
+  it("sends only edited additions with CAS, keeps earlier preparation, and advances timestamp on a second save", async () => {
+    const onSaved = vi.fn();
+    mocks.preparation
+      .mockResolvedValueOnce({ saved: true, updatedAt: 101 })
+      .mockResolvedValueOnce({ saved: true, updatedAt: 102 });
+    await mount(
+      createElement(ClickMapPreparationForm, {
         token,
-        answers: { additions: "SYNTHETIC_NEW" },
-        expectedUpdatedAt: 100,
-      });
-      expect(onSaved).toHaveBeenLastCalledWith(
-        { relationship: "SYNTHETIC_KEEP", additions: "SYNTHETIC_NEW" },
-        101
-      );
-      await input(host.querySelector("textarea")!, "SYNTHETIC_SECOND");
-      await submit();
-      expect(mocks.preparation).toHaveBeenNthCalledWith(2, {
+        mode: "after",
+        initial: {
+          answers: { relationship: "SYNTHETIC_KEEP", additions: "old" },
+          updatedAt: 100,
+        },
+        onSaved,
+      })
+    );
+    await input(host.querySelector("textarea")!, "SYNTHETIC_NEW");
+    await submit();
+    expect(mocks.preparation).toHaveBeenNthCalledWith(1, {
+      token,
+      answers: { additions: "SYNTHETIC_NEW" },
+      expectedUpdatedAt: 100,
+    });
+    expect(onSaved).toHaveBeenLastCalledWith(
+      { relationship: "SYNTHETIC_KEEP", additions: "SYNTHETIC_NEW" },
+      101
+    );
+    await input(host.querySelector("textarea")!, "SYNTHETIC_SECOND");
+    await submit();
+    expect(mocks.preparation).toHaveBeenNthCalledWith(2, {
+      token,
+      answers: { additions: "SYNTHETIC_SECOND" },
+      expectedUpdatedAt: 101,
+    });
+  });
+  it("preserves owner words after CAS conflict and prevents a blind second save", async () => {
+    mocks.preparation.mockRejectedValue({ data: { code: "CONFLICT" } });
+    await mount(
+      createElement(ClickMapPreparationForm, {
         token,
-        answers: { additions: "SYNTHETIC_SECOND" },
-        expectedUpdatedAt: 101,
-      });
-    });
-    it("preserves owner words after CAS conflict and prevents a blind second save", async () => {
-      mocks.preparation.mockRejectedValue({ data: { code: "CONFLICT" } });
-      await mount(
-        createElement(ClickMapPreparationForm, {
-          token,
-          mode: "after",
-          initial: { answers: { relationship: "keep" }, updatedAt: 100 },
-          onSaved: vi.fn(),
-        })
-      );
-      await input(host.querySelector("textarea")!, "SYNTHETIC_LOCAL");
-      await submit();
-      expect(host.querySelector("textarea")!.value).toBe("SYNTHETIC_LOCAL");
-      expect(host.textContent).toContain("הטקסט שלך נשאר כאן ולא נשמר");
-      await submit();
-      expect(mocks.preparation).toHaveBeenCalledTimes(1);
-    });
-    it("preserves text after ordinary failure and allows retry with the original CAS", async () => {
-      mocks.preparation
-        .mockRejectedValueOnce(new Error("synthetic network"))
-        .mockResolvedValueOnce({ saved: true, updatedAt: 101 });
-      await mount(
-        createElement(ClickMapPreparationForm, {
-          token,
-          mode: "after",
-          initial: null,
-          onSaved: vi.fn(),
-        })
-      );
-      await input(host.querySelector("textarea")!, "SYNTHETIC_RETRY");
-      await submit();
-      expect(host.querySelector("textarea")!.value).toBe("SYNTHETIC_RETRY");
-      await submit();
-      expect(mocks.preparation).toHaveBeenLastCalledWith({
+        mode: "after",
+        initial: { answers: { relationship: "keep" }, updatedAt: 100 },
+        onSaved: vi.fn(),
+      })
+    );
+    await input(host.querySelector("textarea")!, "SYNTHETIC_LOCAL");
+    await submit();
+    expect(host.querySelector("textarea")!.value).toBe("SYNTHETIC_LOCAL");
+    expect(host.textContent).toContain("הטקסט שלך נשאר כאן ולא נשמר");
+    await submit();
+    expect(mocks.preparation).toHaveBeenCalledTimes(1);
+  });
+  it("preserves text after ordinary failure and allows retry with the original CAS", async () => {
+    mocks.preparation
+      .mockRejectedValueOnce(new Error("synthetic network"))
+      .mockResolvedValueOnce({ saved: true, updatedAt: 101 });
+    await mount(
+      createElement(ClickMapPreparationForm, {
         token,
-        answers: { additions: "SYNTHETIC_RETRY" },
-        expectedUpdatedAt: null,
-      });
+        mode: "after",
+        initial: null,
+        onSaved: vi.fn(),
+      })
+    );
+    await input(host.querySelector("textarea")!, "SYNTHETIC_RETRY");
+    await submit();
+    expect(host.querySelector("textarea")!.value).toBe("SYNTHETIC_RETRY");
+    await submit();
+    expect(mocks.preparation).toHaveBeenLastCalledWith({
+      token,
+      answers: { additions: "SYNTHETIC_RETRY" },
+      expectedUpdatedAt: null,
     });
-    it("incorporates written additions only after a staff click, labels the source, and does not save or publish", async () => {
-      await mount(createElement(ClickMapEditor));
-      expect(
-        [...host.querySelectorAll("textarea")].some(field =>
-          field.value.includes("SYNTHETIC_ADDITION")
+  });
+  it("incorporates written additions only after a staff click, labels the source, and does not save or publish", async () => {
+    await mount(createElement(ClickMapEditor));
+    expect(
+      [...host.querySelectorAll("textarea")].some(field =>
+        field.value.includes("SYNTHETIC_ADDITION")
+      )
+    ).toBe(false);
+    await click("שילוב בטיוטה · מה חשוב בחיפוש");
+    expect(
+      [...host.querySelectorAll("textarea")].some(field =>
+        field.value.includes("תוספת בכתב של SYNTHETIC_NAME")
+      )
+    ).toBe(true);
+    expect(
+      [...host.querySelectorAll("textarea")].some(field =>
+        field.value.includes(
+          "המילים שלך · תוספת שנכתבה בעמוד האישי:\nSYNTHETIC_ADDITION"
         )
-      ).toBe(false);
-      await click("שילוב בטיוטה · מה חשוב בחיפוש");
-      expect(
-        [...host.querySelectorAll("textarea")].some(field =>
-          field.value.includes("תוספת בכתב של SYNTHETIC_NAME")
-        )
-      ).toBe(true);
-      expect(
-        [...host.querySelectorAll("textarea")].some(field =>
-          field.value.includes(
-            "המילים שלך · תוספת שנכתבה בעמוד האישי:\nSYNTHETIC_ADDITION"
-          )
-        )
-      ).toBe(true);
-      expect(mocks.save).not.toHaveBeenCalled();
-      expect(mocks.publish).not.toHaveBeenCalled();
-      expect(mocks.createLink).not.toHaveBeenCalled();
+      )
+    ).toBe(true);
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(mocks.publish).not.toHaveBeenCalled();
+    expect(mocks.createLink).not.toHaveBeenCalled();
+  });
+  it("publishes with null token while retaining existing link and never rotates automatically", async () => {
+    mocks.publish.mockResolvedValue({
+      token: null,
+      revision: 3,
+      expiresAt: 1800000000000,
     });
-    it("publishes with null token while retaining existing link and never rotates automatically", async () => {
-      mocks.publish.mockResolvedValue({
-        token: null,
-        revision: 3,
-        expiresAt: 1800000000000,
-      });
-      await mount(createElement(ClickMapEditor));
-      await click("פרסום עדכון למפה");
-      expect(host.textContent).toContain("הקישור לא יוחלף");
-      expect(mocks.publish).not.toHaveBeenCalled();
-      await click("אישור פרסום המפה");
-      expect(mocks.publish).toHaveBeenCalledWith({
-        singleId: 7,
-        expectedRevision: 3,
-      });
-      expect(
-        host.querySelector<HTMLInputElement>("input[readonly]")!.value
-      ).toBe(`https://hilitcaspi.com/click-map#${token}`);
-      expect(mocks.createLink).not.toHaveBeenCalled();
-      expect(host.textContent).toContain("הקישור הפעיל נשמר ולא הוחלף");
+    await mount(createElement(ClickMapEditor));
+    await click("פרסום עדכון למפה");
+    expect(host.textContent).toContain("הקישור לא יוחלף");
+    expect(mocks.publish).not.toHaveBeenCalled();
+    await click("אישור פרסום המפה");
+    expect(mocks.publish).toHaveBeenCalledWith({
+      singleId: 7,
+      expectedRevision: 3,
     });
-    it("offers SMS manual copy fallback without creating a link or sending anything", async () => {
-      await mount(createElement(ClickMapEditor));
-      await click("העתקת SMS לפני הפגישה");
-      expect(host.textContent).toContain("ההעתקה האוטומטית אינה זמינה");
-      expect(
-        host.querySelector<HTMLTextAreaElement>("textarea[readonly]")!.value
-      ).toContain(`https://hilitcaspi.com/click-map#${token}`);
-      expect(mocks.createLink).not.toHaveBeenCalled();
-      expect(mocks.publish).not.toHaveBeenCalled();
-    });
-  }
-);
+    expect(host.querySelector<HTMLInputElement>("input[readonly]")!.value).toBe(
+      `https://hilitcaspi.com/click-map#${token}`
+    );
+    expect(mocks.createLink).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("הקישור הפעיל נשמר ולא הוחלף");
+  });
+  it("offers SMS manual copy fallback without creating a link or sending anything", async () => {
+    await mount(createElement(ClickMapEditor));
+    await click("העתקת SMS לפני הפגישה");
+    expect(host.textContent).toContain("ההעתקה האוטומטית אינה זמינה");
+    expect(
+      host.querySelector<HTMLTextAreaElement>("textarea[readonly]")!.value
+    ).toContain(`https://hilitcaspi.com/click-map#${token}`);
+    expect(mocks.createLink).not.toHaveBeenCalled();
+    expect(mocks.publish).not.toHaveBeenCalled();
+  });
+});
 
-describe.skipIf(!DOM)("full personal page phases and fragment identity", () => {
+describe("full personal page phases and fragment identity", () => {
   const publicData = (published: boolean) => ({
     profile: { firstName: "SYNTHETIC_PERSON", gender: "female" },
     profileContext: {
@@ -367,7 +361,7 @@ describe.skipIf(!DOM)("full personal page phases and fragment identity", () => {
     expect(mocks.preparation).not.toHaveBeenCalled();
     expect(host.innerHTML).not.toContain(token);
   });
-  it("renders after view with open questions, saved owner words, optional exercises, and explicit response choice only", async () => {
+  it("renders one after-publication map with self-completed required questions and explicit final approval, not legacy response radios", async () => {
     dom.window.location.hash = token;
     mocks.open.mockResolvedValue(publicData(true));
     await mount(createElement(ClickMapPublic));
@@ -385,13 +379,27 @@ describe.skipIf(!DOM)("full personal page phases and fragment identity", () => {
     expect(
       host.querySelector('form[aria-label="שאלות הכנה אישיות"]')
     ).toBeNull();
-    expect(host.querySelectorAll('input[type="radio"]')).toHaveLength(3);
+    expect(host.querySelectorAll('input[type="radio"]')).toHaveLength(0);
+    expect(host.querySelector('section[aria-label="תגובה למפה"]')).toBeNull();
     expect(
-      [...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')].every(
-        radio => !radio.checked
-      )
-    ).toBe(true);
+      visible.querySelectorAll('article[aria-label="מפת הקליק האישית"]')
+    ).toHaveLength(1);
+    expect(
+      visible.querySelector('textarea[aria-label="SYNTHETIC_OPEN"]')
+    ).not.toBeNull();
+    expect(visible.textContent).toContain(
+      "המידע הבא לא קיבל מענה בפגישה. יש למלא אותו כאן"
+    );
+    expect(visible.textContent).not.toMatch(
+      /נברר יחד|עוד נשאר לברר|המפה המקורית|המשך ליווי/
+    );
+    const final = [...host.querySelectorAll("button")].find(
+      item => item.textContent === "סיימתי ואישרתי את המפה"
+    )!;
+    expect(final.disabled).toBe(true);
     expect(mocks.preparation).not.toHaveBeenCalled();
+    expect(mocks.finalize).not.toHaveBeenCalled();
+    expect(mocks.respond).not.toHaveBeenCalled();
   });
   it("unmounts the previous owner on fragment changes and rejects a late response for that owner", async () => {
     let resolveOld: (value: any) => void = () => {};

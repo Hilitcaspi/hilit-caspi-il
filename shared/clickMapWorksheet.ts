@@ -235,8 +235,8 @@ export async function buildClickMapWorksheet({
   children.push(
     paragraph(
       profileContext
-        ? "נפתח במה שכבר ידוע מהפרופיל שלך, כדי שלא יהיה צורך להתחיל מחדש. אפשר לדייק את המידע בזמן השיחה. ארבע השאלות הראשונות הן להכנה לפני הפגישה; את שש השאלות הבאות נשלים יחד. אין צורך לענות על הכול עכשיו."
-        : "זהו דף כללי למילוי, ללא מידע אישי מהפרופיל. נפתח בפרטים שחשוב להכיר, ונשלים אותם יחד. ארבע השאלות הראשונות הן להכנה לפני הפגישה; את שש השאלות הבאות נשלים יחד. אין צורך לענות על הכול עכשיו."
+        ? "הפרטים שכבר מילאת בפרופיל מופיעים כאן, כדי שלא יהיה צורך להתחיל מחדש. אפשר לערוך ולהשלים את התשובות שלך. ארבע השאלות הראשונות הן להכנה לפני הפגישה; שש השאלות הבאות מיועדות לפגישה שנקבעה. אין צורך לענות על הכול עכשיו."
+        : "זהו דף כללי למילוי, ללא מידע אישי מהפרופיל. אפשר למלא את הפרטים שחשוב להכיר. ארבע השאלות הראשונות הן להכנה לפני הפגישה; שש השאלות הבאות מיועדות לפגישה שנקבעה. אין צורך לענות על הכול עכשיו."
     )
   );
   children.push(
@@ -246,7 +246,7 @@ export async function buildClickMapWorksheet({
   );
 
   children.push(
-    heading(profileContext ? "מה כבר ידוע מהפרופיל שלך" : "פרטים להשלמה יחד")
+    heading(profileContext ? "מה כבר ידוע מהפרופיל שלך" : "פרטים להשלמה שלך")
   );
   if (profileContext) {
     const facts = profileContext.facts.filter(fact => documentText(fact.value));
@@ -307,7 +307,9 @@ export async function buildClickMapWorksheet({
       children.push(paragraph("", { spacing: { after: 30, line: 80 } }));
     } else {
       children.push(
-        note("אין פרטים זמינים מהפרופיל בדף זה. נשלים ונדייק אותם יחד.")
+        note(
+          "אין פרטים זמינים מהפרופיל בדף זה. אפשר להוסיף את הפרטים שלך בתשובות בהמשך."
+        )
       );
     }
     if (profileContext.dna) {
@@ -352,7 +354,7 @@ export async function buildClickMapWorksheet({
       heading(
         phase === "before"
           ? "לפני שניפגש | ארבע שאלות להכנה"
-          : "נשלים יחד בפגישה | שש שאלות"
+          : "לפגישה שנקבעה | שש שאלות"
       )
     );
     children.push(
@@ -386,7 +388,8 @@ export async function buildClickMapWorksheet({
             question.id === "pace")
         ) {
           const known = documentText(profileContext.knownAnswers[question.id]);
-          if (known) children.push(note(`מהפרופיל, לדיוק יחד: ${known}`, true));
+          if (known)
+            children.push(note(`מהפרופיל, לעיון ולעדכון שלך: ${known}`, true));
         }
         children.push(
           new AnswerControl(question.id, question.title, answers?.[question.id])

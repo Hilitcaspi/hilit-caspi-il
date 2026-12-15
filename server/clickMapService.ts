@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { clickMaps, type ClickMapRow } from "../drizzle/clickMapSchema";
 import { singles } from "../drizzle/schema";
@@ -18,6 +18,13 @@ import {
   type ClickMapResponse,
 } from "../shared/clickMap";
 import { clickMapRefinementSchema } from "../shared/clickMapRefinement";
+import {
+  clickMapFinalizeInputSchema,
+  clickMapMarkReviewedInputSchema,
+  clickMapTimestampSchema,
+  type ClickMapActivityItem,
+  type ClickMapCompletion,
+} from "../shared/clickMapCompletion";
 import { getDb } from "./db";
 import {
   buildClickMapProfileContext,
@@ -29,8 +36,24 @@ const LINK_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
 type Db = NonNullable<Awaited<ReturnType<typeof getDb>>>;
 // Private storage envelope only: public preparation.answers remains the plain
 // preparation contract and never exposes internal keys.
+const publicationBindingSchema = z
+  .object({
+    hash: z.string().regex(/^[a-f0-9]{64}$/),
+    publishedAt: clickMapTimestampSchema.nullable(),
+  })
+  .strict();
+const storedCompletionSchema = publicationBindingSchema
+  .extend({
+    publishedRevision: clickMapRevisionSchema.min(1),
+    confirmedAt: clickMapTimestampSchema,
+    baseUpdatedAt: clickMapTimestampSchema.nullable(),
+    reviewedAt: clickMapTimestampSchema.nullable(),
+  })
+  .strict();
 const storedPreparationSchema = clickMapPreparationSchema.extend({
   _refinement: clickMapRefinementSchema.optional(),
+  _refinementPublication: publicationBindingSchema.optional(),
+  _completion: storedCompletionSchema.optional(),
 });
 const saveRefinementInputSchema = clickMapRefinementSchema
   .omit({ baseRevision: true })
@@ -169,12 +192,59 @@ function decoded<T>(value: string, schema: { parse(value: unknown): T }): T {
     unavailable();
   }
 }
+type CompletionRow = Pick<
+  ClickMapRow,
+  | "preparationJson"
+  | "preparationAt"
+  | "publishedJson"
+  | "publishedRevision"
+  | "publishedAt"
+>;
+function storedPreparation(row: CompletionRow | undefined) {
+  return row?.preparationJson != null && row.preparationAt != null
+    ? decoded(row.preparationJson, storedPreparationSchema)
+    : null;
+}
+function publicationBinding(row: CompletionRow) {
+  return {
+    hash: createHash("sha256").update(row.publishedJson!).digest("hex"),
+    publishedAt: row.publishedAt,
+  };
+}
+function matchesPublication(
+  row: CompletionRow,
+  binding: z.infer<typeof publicationBindingSchema> | undefined
+) {
+  return (
+    row.publishedJson != null &&
+    binding != null &&
+    binding.hash === publicationBinding(row).hash &&
+    binding.publishedAt === row.publishedAt
+  );
+}
+function completionFor(
+  row: CompletionRow | undefined
+): ClickMapCompletion | null {
+  const completion = storedPreparation(row)?._completion;
+  if (!row || !completion) return null;
+  return {
+    publishedRevision: completion.publishedRevision,
+    confirmedAt: completion.confirmedAt,
+    isCurrent:
+      completion.confirmedAt === row.preparationAt &&
+      completion.publishedRevision === row.publishedRevision &&
+      matchesPublication(row, completion),
+    reviewedAt: completion.reviewedAt,
+  };
+}
+function nextContributionAt(row: Pick<ClickMapRow, "preparationAt">) {
+  if ((row.preparationAt ?? 0) >= Number.MAX_SAFE_INTEGER) conflict();
+  return Math.max(Date.now(), (row.preparationAt ?? 0) + 1);
+}
 function content(row: ClickMapRow | undefined) {
-  const stored =
-    row?.preparationJson != null && row.preparationAt != null
-      ? decoded(row.preparationJson, storedPreparationSchema)
-      : null;
-  const { _refinement, ...answers } = stored ?? {};
+  const stored = storedPreparation(row);
+  const { _refinement, _refinementPublication, _completion, ...answers } =
+    stored ?? {};
   return {
     published:
       row?.publishedJson != null
@@ -193,6 +263,7 @@ function content(row: ClickMapRow | undefined) {
       _refinement != null
         ? { ..._refinement, updatedAt: row!.preparationAt! }
         : null,
+    completion: completionFor(row),
     response:
       row?.responseJson != null &&
       row.responseRevision != null &&
@@ -285,6 +356,29 @@ function publicWriteGuard(row: ClickMapRow, hash: string) {
     isNull(clickMaps.revokedAt),
     gt(clickMaps.expiresAt, Date.now()),
     eligibilityGuard(row.singleId)
+  );
+}
+function contributionGuard(row: CompletionRow) {
+  return and(
+    row.preparationJson == null
+      ? isNull(clickMaps.preparationJson)
+      : sql`binary ${clickMaps.preparationJson} = binary ${row.preparationJson}`,
+    row.preparationAt == null
+      ? isNull(clickMaps.preparationAt)
+      : eq(clickMaps.preparationAt, row.preparationAt)
+  );
+}
+function publicationGuard(row: CompletionRow) {
+  return and(
+    row.publishedRevision == null
+      ? isNull(clickMaps.publishedRevision)
+      : eq(clickMaps.publishedRevision, row.publishedRevision),
+    row.publishedJson == null
+      ? isNull(clickMaps.publishedJson)
+      : sql`binary ${clickMaps.publishedJson} = binary ${row.publishedJson}`,
+    row.publishedAt == null
+      ? isNull(clickMaps.publishedAt)
+      : eq(clickMaps.publishedAt, row.publishedAt)
   );
 }
 /** A stale staff action must not resurrect a concurrently revoked link, replace
@@ -384,7 +478,7 @@ async function publishClickMapImpl(input: {
       code: "PRECONDITION_FAILED",
       message: "יש למלא את הזוגיות הרצויה ודבר מרכזי לחיפוש לפני הפרסום",
     });
-  const now = Date.now();
+  const now = Math.max(Date.now(), (row.publishedAt ?? 0) + 1);
   // Publishing does not replace any active bearer, including random legacy
   // links which cannot be recovered. Only explicit createLink rotates those.
   const link = active(row, now)
@@ -412,6 +506,7 @@ async function publishClickMapImpl(input: {
         eq(clickMaps.singleId, input.singleId),
         eq(clickMaps.revision, expectedRevision),
         linkStateGuard(row),
+        publicationGuard(row),
         eligibilityGuard(input.singleId)
       )
     );
@@ -538,7 +633,7 @@ async function saveClickMapPreparationImpl(input: {
     ...savedAnswers,
     ...contributions,
   });
-  const now = Math.max(Date.now(), (row.preparationAt ?? 0) + 1);
+  const now = nextContributionAt(row);
   const result = await db
     .update(clickMaps)
     .set({
@@ -549,12 +644,8 @@ async function saveClickMapPreparationImpl(input: {
     .where(
       and(
         publicWriteGuard(row, hash),
-        row.preparationJson == null
-          ? isNull(clickMaps.preparationJson)
-          : sql`binary ${clickMaps.preparationJson} = binary ${row.preparationJson}`,
-        row.preparationAt == null
-          ? isNull(clickMaps.preparationAt)
-          : eq(clickMaps.preparationAt, row.preparationAt)
+        contributionGuard(row),
+        publicationGuard(row)
       )
     );
   if (!changed(result)) {
@@ -607,8 +698,9 @@ async function saveClickMapRefinementImpl(
       document: validated.document,
       openAnswers: validated.openAnswers,
     },
+    _refinementPublication: publicationBinding(row),
   });
-  const now = Math.max(Date.now(), (row.preparationAt ?? 0) + 1);
+  const now = nextContributionAt(row);
   const result = await db
     .update(clickMaps)
     .set({
@@ -619,14 +711,8 @@ async function saveClickMapRefinementImpl(
     .where(
       and(
         publicWriteGuard(row, hash),
-        row.preparationJson == null
-          ? isNull(clickMaps.preparationJson)
-          : sql`binary ${clickMaps.preparationJson} = binary ${row.preparationJson}`,
-        row.preparationAt == null
-          ? isNull(clickMaps.preparationAt)
-          : eq(clickMaps.preparationAt, row.preparationAt),
-        eq(clickMaps.publishedRevision, validated.publishedRevision),
-        sql`binary ${clickMaps.publishedJson} = binary ${row.publishedJson}`
+        contributionGuard(row),
+        publicationGuard(row)
       )
     );
   if (!changed(result)) {
@@ -634,6 +720,252 @@ async function saveClickMapRefinementImpl(
     conflict();
   }
   return { saved: true as const, updatedAt: now };
+}
+
+function finalizationMatches(
+  row: ClickMapRow,
+  input: z.infer<typeof clickMapFinalizeInputSchema>
+) {
+  const completion = completionFor(row);
+  const stored = storedPreparation(row)?._completion;
+  return (
+    completion?.isCurrent &&
+    completion.publishedRevision === input.publishedRevision &&
+    (input.expectedUpdatedAt === stored?.baseUpdatedAt ||
+      input.expectedUpdatedAt === row.preparationAt)
+  );
+}
+async function confirmedResult(
+  db: Db,
+  row: ClickMapRow,
+  hash: string,
+  input: z.infer<typeof clickMapFinalizeInputSchema>
+) {
+  // An idempotent retry is read-only, but must still recheck bearer, eligibility,
+  // publication and the exact contribution after the profile lookup yielded.
+  const [current] = await db
+    .select()
+    .from(clickMaps)
+    .where(
+      and(
+        publicWriteGuard(row, hash),
+        contributionGuard(row),
+        publicationGuard(row)
+      )
+    )
+    .limit(1);
+  if (!current || !finalizationMatches(current, input)) {
+    await requirePublic(db, input.token);
+    conflict();
+  }
+  if (!active(current, Date.now())) invalidLink();
+  return {
+    saved: true as const,
+    updatedAt: current.preparationAt!,
+    completion: completionFor(current)!,
+  };
+}
+async function finalizeClickMapImpl(
+  input: z.infer<typeof clickMapFinalizeInputSchema>
+) {
+  const validated = clickMapFinalizeInputSchema.parse(input);
+  const db = await requireDb();
+  const { row, hash } = await requirePublic(db, validated.token);
+  if (finalizationMatches(row, validated))
+    return confirmedResult(db, row, hash, validated);
+  if (
+    row.publishedJson == null ||
+    row.publishedRevision !== validated.publishedRevision ||
+    row.preparationAt !== validated.expectedUpdatedAt
+  )
+    conflict();
+  const document = decoded(row.publishedJson, clickMapDocumentSchema);
+  const stored = storedPreparation(row) ?? {};
+  const refinement = stored._refinement;
+  if (
+    document.openQuestions.length > 0 &&
+    (refinement?.baseRevision !== row.publishedRevision ||
+      !matchesPublication(row, stored._refinementPublication) ||
+      refinement.document.openQuestions.length !==
+        document.openQuestions.length ||
+      refinement.document.openQuestions.some(
+        (question, i) => question !== document.openQuestions[i]
+      ) ||
+      !document.openQuestions.every(question =>
+        refinement.openAnswers.some(
+          answer =>
+            answer.question === question && answer.answer.trim().length > 0
+        )
+      ))
+  ) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "יש למלא ולשמור את התשובות לכל השאלות הנדרשות לפני האישור הסופי",
+    });
+  }
+  const now = nextContributionAt(row);
+  const merged = storedPreparationSchema.parse({
+    ...stored,
+    _completion: {
+      ...publicationBinding(row),
+      publishedRevision: validated.publishedRevision,
+      confirmedAt: now,
+      baseUpdatedAt: row.preparationAt,
+      reviewedAt: null,
+    },
+  });
+  const result = await db
+    .update(clickMaps)
+    .set({
+      preparationJson: JSON.stringify(merged),
+      preparationAt: now,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        publicWriteGuard(row, hash),
+        contributionGuard(row),
+        publicationGuard(row)
+      )
+    );
+  if (!changed(result)) {
+    // Double-clicks on the same snapshot converge on the single saved event;
+    // a competing content save/publication is never treated as success.
+    const latest = await requirePublic(db, validated.token);
+    if (finalizationMatches(latest.row, validated))
+      return confirmedResult(db, latest.row, latest.hash, validated);
+    conflict();
+  }
+  return {
+    saved: true as const,
+    updatedAt: now,
+    completion: {
+      publishedRevision: validated.publishedRevision,
+      confirmedAt: now,
+      isCurrent: true,
+      reviewedAt: null,
+    } satisfies ClickMapCompletion,
+  };
+}
+
+async function clickMapActivityImpl(_input: void) {
+  const db = await requireDb();
+  // One bounded joined read. Private documents are used only to derive state;
+  // the projection below never returns documents, contacts or bearer material.
+  const rows = await db
+    .select({
+      singleId: clickMaps.singleId,
+      firstName: singles.firstName,
+      updatedAt: clickMaps.updatedAt,
+      publishedRevision: clickMaps.publishedRevision,
+      publishedJson: clickMaps.publishedJson,
+      publishedAt: clickMaps.publishedAt,
+      preparationJson: clickMaps.preparationJson,
+      preparationAt: clickMaps.preparationAt,
+    })
+    .from(clickMaps)
+    .innerJoin(singles, eq(singles.id, clickMaps.singleId))
+    .where(
+      and(
+        eq(singles.isSeed, false),
+        or(eq(singles.market, "il"), isNull(singles.market)),
+        eq(singles.isPersonalMatchmaking, true),
+        isNotNull(clickMaps.publishedJson),
+        isNotNull(clickMaps.publishedRevision)
+      )
+    )
+    .orderBy(desc(clickMaps.updatedAt), desc(clickMaps.singleId))
+    .limit(100);
+  const items: ClickMapActivityItem[] = rows.map(row => {
+    const completion = completionFor(row);
+    return {
+      singleId: row.singleId,
+      firstName: row.firstName,
+      updatedAt: row.updatedAt,
+      publishedRevision: row.publishedRevision,
+      status: completion?.isCurrent
+        ? "finalized"
+        : row.preparationAt != null
+          ? "edited"
+          : "awaiting",
+      completion,
+    };
+  });
+  return {
+    items,
+    unreadCount: items.filter(
+      item => item.completion?.isCurrent && item.completion.reviewedAt == null
+    ).length,
+  };
+}
+
+async function markClickMapReviewedImpl(
+  input: z.infer<typeof clickMapMarkReviewedInputSchema>
+) {
+  const validated = clickMapMarkReviewedInputSchema.parse(input);
+  const db = await requireDb();
+  await requireProfile(db, validated.singleId);
+  const row = await findMap(db, validated.singleId);
+  const completion = completionFor(row);
+  if (
+    !row ||
+    !completion?.isCurrent ||
+    completion.confirmedAt !== validated.confirmedAt
+  )
+    conflict();
+  const guard = and(
+    eq(clickMaps.singleId, validated.singleId),
+    eligibilityGuard(validated.singleId),
+    contributionGuard(row),
+    publicationGuard(row)
+  );
+  if (completion.reviewedAt != null) {
+    const [current] = await db.select().from(clickMaps).where(guard).limit(1);
+    if (!current) conflict();
+    return { reviewed: true as const };
+  }
+  const stored = storedPreparation(row)!;
+  const merged = storedPreparationSchema.parse({
+    ...stored,
+    _completion: {
+      ...stored._completion!,
+      reviewedAt: Math.max(Date.now(), completion.confirmedAt),
+    },
+  });
+  // No owner clock or updated_at change: review is an acknowledgement of the
+  // exact event, never an owner contribution or an invalidation of approval.
+  const result = await db
+    .update(clickMaps)
+    .set({
+      preparationJson: JSON.stringify(merged),
+    })
+    .where(guard);
+  if (!changed(result)) {
+    await requireProfile(db, validated.singleId);
+    const latestRow = await findMap(db, validated.singleId);
+    const latest = completionFor(latestRow);
+    if (
+      !latestRow ||
+      !latest?.isCurrent ||
+      latest.confirmedAt !== validated.confirmedAt ||
+      latest.reviewedAt == null
+    )
+      conflict();
+    const [current] = await db
+      .select()
+      .from(clickMaps)
+      .where(
+        and(
+          eq(clickMaps.singleId, validated.singleId),
+          eligibilityGuard(validated.singleId),
+          contributionGuard(latestRow),
+          publicationGuard(latestRow)
+        )
+      )
+      .limit(1);
+    if (!current) conflict();
+  }
+  return { reviewed: true as const };
 }
 
 async function respondToClickMapImpl(input: {
@@ -681,4 +1013,7 @@ export const saveClickMapPreparation = privateOperation(
 export const saveClickMapRefinement = privateOperation(
   saveClickMapRefinementImpl
 );
+export const finalizeClickMap = privateOperation(finalizeClickMapImpl);
+export const clickMapActivity = privateOperation(clickMapActivityImpl);
+export const markClickMapReviewed = privateOperation(markClickMapReviewedImpl);
 export const respondToClickMap = privateOperation(respondToClickMapImpl);

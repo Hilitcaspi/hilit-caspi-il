@@ -8,10 +8,17 @@ import {
   clickMapTokenSchema,
 } from "../shared/clickMap";
 import { clickMapRefinementSchema } from "../shared/clickMapRefinement";
+import {
+  clickMapFinalizeInputSchema,
+  clickMapMarkReviewedInputSchema,
+} from "../shared/clickMapCompletion";
 import { publicProcedure, router, teamProcedure } from "./_core/trpc";
 import {
+  clickMapActivity,
   createClickMapLink,
+  finalizeClickMap,
   getClickMap,
+  markClickMapReviewed,
   openClickMap,
   publishClickMap,
   respondToClickMap,
@@ -44,6 +51,10 @@ const singleInput = z.object({ singleId: singleIdSchema }).strict();
 const tokenInput = z.object({ token: clickMapTokenSchema }).strict();
 
 export const clickMapRouter = router({
+  activity: staffProcedure.query(() => clickMapActivity()),
+  markReviewed: staffProcedure
+    .input(clickMapMarkReviewedInputSchema)
+    .mutation(({ input }) => markClickMapReviewed(input)),
   get: staffProcedure
     .input(singleInput)
     .query(({ input }) => getClickMap(input)),
@@ -116,6 +127,9 @@ export const clickMapRouter = router({
         .strict()
     )
     .mutation(({ input }) => saveClickMapRefinement(input)),
+  finalize: privateProcedure
+    .input(clickMapFinalizeInputSchema)
+    .mutation(({ input }) => finalizeClickMap(input)),
   respond: privateProcedure
     .input(
       z

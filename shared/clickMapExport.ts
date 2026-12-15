@@ -10,6 +10,7 @@ import {
   type ClickMapProfileContext,
 } from "./clickMap";
 import type { ClickMapRefinement } from "./clickMapRefinement";
+import type { ClickMapCompletion } from "./clickMapCompletion";
 import type { FileChild, IParagraphOptions, IRunOptions } from "docx";
 
 export type ClickMapExportOptions = {
@@ -20,6 +21,7 @@ export type ClickMapExportOptions = {
   preparation?: ClickMapPreparation;
   refinement?: (ClickMapRefinement & { updatedAt?: number }) | null;
   publishedRevision?: number | null;
+  completion?: ClickMapCompletion | null;
 };
 
 const BRAND = {
@@ -56,6 +58,7 @@ export async function buildClickMapExport({
   preparation,
   refinement,
   publishedRevision,
+  completion,
 }: ClickMapExportOptions): Promise<Uint8Array> {
   const {
     AlignmentType,
@@ -139,7 +142,7 @@ export async function buildClickMapExport({
       ],
     });
   // Explicit paragraphs preserve multiline answers and allow them to flow across pages.
-  const text = (value: string | undefined, empty = "לא נכתב תוכן בחלק הזה.") =>
+  const text = (value: string | undefined, empty = "פרטים להשלמה שלך.") =>
     (documentText(value) || empty).split("\n").map(line => paragraph(line));
   const name = documentText(firstName);
   const children: FileChild[] = [
@@ -168,42 +171,30 @@ export async function buildClickMapExport({
   ];
   if (name) children.push(paragraph(`המפה האישית של ${name}`));
   if (map) {
-    children.push(
-      label(
-        effectiveRefinement
-          ? `גרסה אישית בעריכה עצמית${name ? ` · ${name}` : " · במילים שלך"}`
-          : "המפה המקורית שפורסמה על ידי הילית"
-      )
-    );
-    if (publishedRevision != null)
+    children.push(label("סיכום הפגישה והעדכונים שלך"));
+    if (
+      completion?.isCurrent &&
+      completion.publishedRevision === publishedRevision
+    ) {
       children.push(
         note(
-          `גרסת הפרסום${effectiveRefinement ? " שעליה מבוסס הדיוק האישי" : ""}: ${publishedRevision}`
-        )
-      );
-    if (effectiveRefinement) {
-      children.push(
-        note(
-          "הטקסט במפה זו כולל את הדיוקים והתשובות שלך. זו אינה גרסה חדשה שנכתבה או אושרה על ידי הילית; הסיכום המקורי שלה נשמר בנפרד."
-        )
-      );
-    } else if (refinement) {
-      children.push(
-        note(
-          "נשמר דיוק אישי לגרסת פרסום אחרת. הוא אינו משולב בקובץ הזה; מוצגת המפה המפורסמת הנוכחית."
+          `הנוסח הסופי אושר: ${new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", dateStyle: "medium", timeStyle: "short" }).format(new Date(completion.confirmedAt))}`
         )
       );
     }
     children.push(
       note(
-        "תמונה אישית לשיחה ולחיפוש: מה חשוב לך, מה אפשר לבחון ומה עוד פתוח לבירור."
+        completion?.isCurrent &&
+          completion.publishedRevision === publishedRevision
+          ? "סיכום הפגישה והעדכונים ששמרת ואישרת במפה האישית שלך."
+          : "זה הסיכום מהפגישה שלנו. ריכזתי את מה שסיפרת במפה האישית שלך, לצד העדכונים שלך. פרטים חסרים מיועדים להשלמה שלך ישירות במפה. לאחר בדיקת הסיכום ושמירת העדכונים בעמוד האישי, יש לתת אישור סופי שהמפה מדויקת לך."
       )
     );
   } else {
     children.push(label("הכנה אישית לפני הפגישה · המפה טרם פורסמה"));
     children.push(
       note(
-        "אלו הפרטים והתשובות האישיות הזמינים כעת להכנה לפני הפגישה, ולא סיכום של הילית. אפשר למלא רק מה שנוח לך ולהשלים יחד בשיחה."
+        "אלו הפרטים והתשובות האישיות הזמינים כעת להכנה לפני הפגישה, ולא סיכום פגישה. אפשר למלא רק מה שנוח לך לקראת הפגישה שנקבעה."
       )
     );
   }
@@ -243,38 +234,31 @@ export async function buildClickMapExport({
   }
 
   if (map) {
-    children.push(
-      heading(effectiveRefinement ? "הפתיחה בגרסה האישית" : "הפתיחה מהילית")
-    );
+    children.push(heading("פתיחה אישית"));
     children.push(...text(map.intro));
     children.push(
       heading(`הזוגיות ${gender === "female" ? "שאת רוצה" : "שאתה רוצה"} לבנות`)
     );
     children.push(...text(map.relationship));
     const sourceNote = (source: ClickMapPoint["source"]) =>
-      note(
-        effectiveRefinement
-          ? `סימון מקור בגרסה האישית: ${{ said: "דברים שנאמרו בשיחה", impression: "התרשמות לדיוק", open: "נושא פתוח לבירור" }[source]}`
-          : `מקור הנקודה: ${CLICK_MAP_SOURCES[source]}`
-      );
+      note(CLICK_MAP_SOURCES[source]);
     children.push(heading("מצפן הקשר שלך · שישה תחומים"));
     children.push(
-      note("כיוונים לשיחה, לא ציונים. תחום שלא סוכם נשאר פתוח לבירור.")
+      note(
+        "כיוונים לחיפוש, לא ציונים. תחום שחסרים בו פרטים מיועד להשלמה שלך במפה."
+      )
     );
     for (const [area, title] of Object.entries(CLICK_MAP_AREAS)) {
       const item = map.compass.find(point => point.area === area);
       children.push(
         label(`${title} · ${CLICK_MAP_KINDS[item?.kind ?? "clarify"]}`)
       );
-      children.push(...text(item?.summary, "עדיין לא סוכם בתחום הזה."));
+      children.push(...text(item?.summary, "פרטים להשלמה שלך במפה."));
       children.push(sourceNote(item?.source ?? "open"));
     }
     for (const [key, title] of [
       ["priorities", "מה חשוב בחיפוש"],
-      [
-        "flexibility",
-        effectiveRefinement ? "הגמישות בגרסה האישית" : "הגמישות שסיכמנו",
-      ],
+      ["flexibility", "הגמישות בחיפוש"],
       ["watchFor", "לשים לב בתחילת ההיכרות"],
     ] as const) {
       children.push(heading(title));
@@ -287,16 +271,20 @@ export async function buildClickMapExport({
         );
       }
     }
-    children.push(heading("שאלות פתוחות והתשובות האישיות שלך"));
-    children.push(note("התשובות במילים שלך, ולא סיכום או אישור של הילית."));
+    children.push(heading("פרטים להשלמה שלך"));
+    children.push(
+      note(
+        "אפשר להשלים את התשובות בעצמך ישירות במפה ולשמור, ואז לתת אישור סופי למפה."
+      )
+    );
     if (!map.openQuestions.length)
-      children.push(note("אין שאלות פתוחות בגרסה הזו."));
+      children.push(note("לא נרשמו פרטים נוספים להשלמה בחלק הזה."));
     map.openQuestions.forEach((question, index) => {
       const answer = effectiveRefinement?.openAnswers.find(
         item => item.question === question
       )?.answer;
       children.push(label(`${index + 1}. ${question}`));
-      children.push(...text(answer, "טרם נשמרה תשובה לשאלה זו."));
+      children.push(...text(answer, "פרטים להשלמה שלך · טרם נשמרה תשובה."));
     });
   }
 
@@ -305,7 +293,7 @@ export async function buildClickMapExport({
   );
   children.push(
     note(
-      "המילים שלך · תשובות אישיות, לא סיכום של הילית. תשובה ריקה נשארת ריקה ואינה מוחלפת במידע מהפרופיל."
+      "התשובות שלך במילים שלך. תשובה ריקה נשארת ריקה ואינה מוחלפת במידע מהפרופיל."
     )
   );
   for (const question of CLICK_MAP_QUESTIONS) {
@@ -314,12 +302,10 @@ export async function buildClickMapExport({
         map && question.id === "knowMe" ? "מה חשוב להכיר עליך?" : question.title
       )
     );
-    children.push(...text(preparation?.[question.id], "טרם נענתה."));
+    children.push(...text(preparation?.[question.id], "פרטים להשלמה שלך."));
   }
   children.push(heading("התרגולים האישיים · לבחירה"));
-  children.push(
-    note("המילים שלך · תרגול אישי, לא שאלות חובה ולא סיכום של הילית.")
-  );
+  children.push(note("תרגול אישי במילים שלך · לבחירה, לא חובה."));
   for (const exercise of CLICK_MAP_EXERCISES) {
     children.push(label(exercise.title));
     children.push(...text(preparation?.[exercise.id], "לא מולא · לא חובה."));
@@ -328,14 +314,14 @@ export async function buildClickMapExport({
   children.push(...text(preparation?.additions, "לא נשמרו תוספות אישיות."));
   children.push(
     note(
-      "זו מפה אישית לשיחה ולחיפוש, לא אבחון או הבטחה להתאמה. הורדת הקובץ אינה משנה את הפרופיל, את המפה השמורה או את שאלון המאגר. עריכה בקובץ אינה מסתנכרנת אוטומטית לעמוד האישי."
+      "זו מפה אישית לחיפוש, לא אבחון או הבטחה להתאמה. הורדת הקובץ אינה משנה את הפרופיל, את המפה השמורה או את שאלון המאגר. עריכה בקובץ אינה מסתנכרנת אוטומטית לעמוד האישי. כדי לשמור עדכונים ולתת אישור סופי, יש לערוך ולשמור ישירות במפה שבעמוד האישי."
     )
   );
 
   const output = new Document({
     title: "מפת הקליק האישית שלך",
     subject: map ? "המפה האישית והתשובות שנשמרו" : "הכנה אישית לפני הפגישה",
-    creator: "Hilit Caspi",
+    creator: "מפת הקליק האישית שלך",
     description: "ייצוא אישי של מפת הקליק, התשובות והתרגולים.",
     keywords: "",
     styles: {
@@ -379,7 +365,7 @@ export async function buildClickMapExport({
                   },
                 },
                 children: [
-                  run("הילית כספי | Hilit Caspi · עמוד ", {
+                  run("מפת הקליק האישית שלך · עמוד ", {
                     size: 18,
                     sizeComplexScript: 18,
                   }),

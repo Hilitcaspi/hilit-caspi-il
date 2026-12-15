@@ -7,7 +7,8 @@ import {
   type ClickMapProfileContext,
 } from "@shared/clickMap";
 import type { SavedClickMapRefinement } from "./ClickMapOwnerWorkspace";
-import ClickMapView from "./ClickMapView";
+import ClickMapView, { clickMapDate } from "./ClickMapView";
+import type { ClickMapCompletion } from "@shared/clickMapCompletion";
 
 export default function ClickMapPrintProduct({
   firstName,
@@ -17,6 +18,7 @@ export default function ClickMapPrintProduct({
   publishedRevision,
   preparation,
   refinement,
+  completion,
 }: {
   firstName: string;
   gender: "male" | "female";
@@ -25,6 +27,7 @@ export default function ClickMapPrintProduct({
   publishedRevision: number | null;
   preparation?: ClickMapPreparation;
   refinement?: SavedClickMapRefinement | null;
+  completion?: ClickMapCompletion | null;
 }) {
   const current =
     refinement?.baseRevision === publishedRevision ? refinement : null;
@@ -35,6 +38,9 @@ export default function ClickMapPrintProduct({
         <h1>
           {firstName ? `מפת הקליק של ${firstName}` : "מפת הקליק האישית שלך"}
         </h1>
+        {completion?.isCurrent && (
+          <p>הנוסח הסופי אושר: {clickMapDate(completion.confirmedAt)}</p>
+        )}
       </header>
       {profileContext && (
         <section>
