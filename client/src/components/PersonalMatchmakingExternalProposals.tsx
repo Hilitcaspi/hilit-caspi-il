@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Plus, Pencil, UserRound, CalendarClock } from "lucide-react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
@@ -23,6 +23,7 @@ export default function PersonalMatchmakingExternalProposals({ purchaseId, propo
   requiresReview: boolean;
   onSaved: () => void;
 }) {
+  const instanceId = useId();
   const [draft, setDraft] = useState<ExternalPersonalProposalInput | null>(null);
   const [saveError, setSaveError] = useState("");
   const saving = useRef(false);
@@ -35,7 +36,7 @@ export default function PersonalMatchmakingExternalProposals({ purchaseId, propo
     onError: error => {
       saving.current = false;
       const message = error.message || "התיעוד לא נשמר. אפשר לנסות שוב.";
-      setSaveError(message); toast.error(message);
+      setSaveError(`${message} הטיוטה נשארת כאן ללא שינוי.`); toast.error(message);
     },
   });
   const startNew = () => {
@@ -45,7 +46,7 @@ export default function PersonalMatchmakingExternalProposals({ purchaseId, propo
   };
   const edit = (row: ExternalPersonalProposalView) => {
     setSaveError("");
-    setDraft({ purchaseId, id: row.id, expectedRevision: row.revision, candidateName: row.candidateName,
+    setDraft({ purchaseId: row.purchaseId, id: row.id, expectedRevision: row.revision, candidateName: row.candidateName,
       phone: row.phone, matchDate: row.matchDate, compatibilityNotes: row.compatibilityNotes,
       outcome: row.outcome, notes: row.notes, status: row.status, followUpDate: row.followUpDate });
   };
@@ -54,24 +55,28 @@ export default function PersonalMatchmakingExternalProposals({ purchaseId, propo
   };
   const prefix = `external-${purchaseId}`;
   const counted = draft && draft.status !== "draft" && draft.status !== "void";
-  const meetingHasOccurred = meetingAt !== null && meetingAt <= Date.now();
-  const minimumDate = meetingAt ? new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(meetingAt)) : undefined;
+  const meetingHasOccurred = meetingAt !== null && Number.isFinite(meetingAt) && meetingAt <= Date.now();
+  const minimumDate = meetingAt !== null && Number.isFinite(meetingAt) ? new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(meetingAt)) : undefined;
   const validCount = !counted || Boolean(meetingHasOccurred && draft?.matchDate && draft.matchDate >= (minimumDate ?? "") && draft.matchDate <= todayInIsrael());
-  const sorted = [...proposals].sort((a, b) => b.matchDate.localeCompare(a.matchDate) || b.createdAt - a.createdAt);
+  const sorted = proposals.filter(row => row.purchaseId === purchaseId).sort((a, b) => b.matchDate.localeCompare(a.matchDate) || b.createdAt - a.createdAt);
+  const counts = { draft: sorted.filter(row => row.status === "draft").length,
+    offered: sorted.filter(row => row.status !== "draft" && row.status !== "void").length,
+    void: sorted.filter(row => row.status === "void").length };
 
-  return <div className="mt-4 border-t border-violet-100 pt-3" aria-label={`התאמות מחוץ למאגר לרכישה ${purchaseId}`}>
+  return <div dir="rtl" className="mt-3 min-w-0 border-t border-violet-100 pt-3" aria-label="התאמות מחוץ למאגר">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h4 className="flex items-center gap-1.5 text-sm font-bold text-[#191265]"><UserRound size={16} /> התאמות מחוץ למאגר</h4>
+      <h4 className="flex items-center gap-1.5 text-sm font-bold text-[#191265]"><UserRound size={16} aria-hidden="true" /> התאמות מחוץ למאגר</h4>
       <button type="button" onClick={startNew} disabled={Boolean(draft) || save.isPending || requiresReview}
         className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-violet-100 px-3 py-2 text-xs font-bold text-violet-900 disabled:opacity-40">
-        <Plus size={15} /> תיעוד התאמת קליק מחוץ למאגר
+        <Plus size={15} aria-hidden="true" /> תיעוד התאמת קליק מחוץ למאגר
       </button>
     </div>
-    <p className="mt-2 text-xs leading-6 text-[#766a82]">תיעוד פנימי בלבד, ללא שליחת הודעות. התאמה שהוצעה בפועל לאחר הפגישה נספרת במסלול, גם אם לא נוצר קשר. טיוטה אינה נספרת.</p>
+    <p className="mt-1 text-xs leading-5 text-[#766a82]">תיעוד בלבד, ללא שליחה. טיוטה אינה נספרת בקליק.</p>
+    <div aria-label="סיכום תיעוד מחוץ למאגר" className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-bold"><span className="rounded-full bg-violet-100 px-2 py-1 text-violet-900">פוטנציאל / טיוטה {counts.draft}</span><span className="rounded-full bg-emerald-50 px-2 py-1 text-emerald-900">הוצעו {counts.offered}</span><span className="rounded-full bg-gray-100 px-2 py-1 text-gray-600">ארכיון / בוטלו {counts.void}</span></div>
     {requiresReview && <p className="mt-2 text-xs text-amber-800">אפשר לתעד לאחר השלמת בדיקת הרכישה.</p>}
     {draft && <form aria-label={draft.expectedRevision ? "עריכת התאמה חיצונית" : "תיעוד התאמה חיצונית"}
-      className="mt-3 rounded-xl border border-violet-200 bg-[#fbf8ff] p-3 sm:p-4"
-      onSubmit={event => { event.preventDefault(); if (!save.isPending && !saving.current && validCount) { saving.current = true; setSaveError(""); save.mutate(draft); } }}>
+      className="mt-3 min-w-0 rounded-xl border border-violet-200 bg-[#fbf8ff] p-3"
+      onSubmit={event => { event.preventDefault(); if (!save.isPending && !saving.current && !requiresReview && draft.purchaseId === purchaseId && validCount) { saving.current = true; setSaveError(""); save.mutate(draft); } }}>
       <h5 className="mb-3 text-sm font-bold text-[#191265]">{draft.expectedRevision ? "עדכון התיעוד" : "תיעוד התאמה חדשה"}</h5>
       <fieldset disabled={save.isPending} className="min-w-0 space-y-3">
         <label className="flex min-h-11 items-center gap-2 text-xs font-bold leading-6 text-[#191265]">
@@ -90,7 +95,7 @@ export default function PersonalMatchmakingExternalProposals({ purchaseId, propo
           </label>
         </div>
         <details className="rounded-lg border border-violet-100 p-3 text-xs text-[#655774]">
-          <summary className="min-h-8 cursor-pointer font-bold">אפשרויות מעקב מתקדמות</summary>
+          <summary className="flex min-h-11 cursor-pointer items-center font-bold">אפשרויות מעקב מתקדמות</summary>
           <label className={labelClass} htmlFor={`${prefix}-status`}>סטטוס ההתאמה
             <select id={`${prefix}-status`} value={draft.status} onChange={e => change("status", e.target.value as ExternalPersonalProposalInput["status"])} className={fieldClass}>
               {Object.entries(externalProposalStatusLabels).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
@@ -119,29 +124,27 @@ export default function PersonalMatchmakingExternalProposals({ purchaseId, propo
         <p className="text-xs leading-6 text-[#766a82]">{draft.status === "draft" ? "נשמרת טיוטה בלבד, ללא שינוי במונה." : draft.status === "void" ? "התיעוד נשמר בהיסטוריה אך לא ייספר במסלול." : "השמירה מאשרת לצורכי המעקב שההתאמה כבר הוצעה בתאריך שנבחר. אין צורך בהצלחת הקשר כדי שתיספר."}</p>
         {saveError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-xs leading-6 text-rose-800">{saveError}</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="submit" disabled={!validCount} className="min-h-11 rounded-lg bg-[#191265] px-4 py-2 text-xs font-bold text-white disabled:opacity-40">{save.isPending ? "השמירה מתבצעת..." : counted ? "סימון כהתאמת קליק" : "שמירת תיעוד ההתאמה"}</button>
+          <button type="submit" disabled={!validCount || requiresReview || draft.purchaseId !== purchaseId} className="min-h-11 rounded-lg bg-[#191265] px-4 py-2 text-xs font-bold text-white disabled:opacity-40">{save.isPending ? "השמירה מתבצעת..." : counted ? "סימון כהתאמת קליק" : "שמירת תיעוד ההתאמה"}</button>
           <button type="button" onClick={() => { setDraft(null); setSaveError(""); }} className="min-h-11 rounded-lg border border-violet-200 bg-white px-4 py-2 text-xs font-bold text-[#191265]">סגירה ללא שמירה</button>
         </div>
       </fieldset>
     </form>}
-    {sorted.length > 0 && <ul className="mt-3 space-y-2" aria-label="היסטוריית התאמות מחוץ למאגר">
-      {sorted.map(row => <li key={row.id} className={`min-w-0 rounded-xl border p-3 ${row.status === "void" ? "border-gray-200 bg-gray-50" : "border-violet-100 bg-violet-50/50"}`}>
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 flex-1"><p className="break-words text-sm font-bold text-[#191265]">{row.candidateName}</p><p className="mt-1 text-xs text-[#766a82]">מחוץ למאגר · {displayDate(row.matchDate)}</p></div>
-          <button type="button" aria-label={`עריכת התאמה עם ${row.candidateName}`} onClick={() => edit(row)} disabled={Boolean(draft) || save.isPending || requiresReview} className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-violet-200 bg-white px-3 py-2 text-xs font-bold text-[#191265] disabled:opacity-40"><Pencil size={13} /> עריכה</button>
+    {sorted.length > 0 && <details className="group mt-1"><summary aria-controls={`${instanceId}-history`} className="flex min-h-11 cursor-pointer items-center text-xs font-bold text-[#191265]">היסטוריית התאמות מחוץ למאגר ({sorted.length})</summary><ul id={`${instanceId}-history`} className="mt-1 space-y-2" aria-label="היסטוריית התאמות מחוץ למאגר">
+      {sorted.map(row => <li key={row.id} className={`min-w-0 rounded-xl border p-2.5 ${row.status === "void" ? "border-gray-200 bg-gray-50" : "border-violet-100 bg-violet-50/50"}`}>
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white"><UserRound size={22} aria-hidden="true" className="text-violet-400" /></span>
+          <div className="min-w-0 flex-1"><p className="break-words text-sm font-bold text-[#191265]">{row.candidateName}</p><p className="mt-0.5 text-[11px] leading-5 text-[#766a82]">מחוץ למאגר · {displayDate(row.matchDate)}</p></div>
         </div>
-        <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-          <span className="rounded-full bg-white px-2 py-1 text-violet-900">{externalProposalStatusLabels[row.status]}</span>
-          <span className="rounded-full bg-white px-2 py-1 text-[#655774]">{externalProposalOutcomeLabels[row.outcome]}</span>
-          <span className={`rounded-full px-2 py-1 font-bold ${row.countsTowardTarget ? "bg-emerald-100 text-emerald-900" : "bg-gray-100 text-gray-600"}`}>{row.countsTowardTarget ? "נספרת במסלול" : "לא נספרת במסלול"}</span>
-        </div>
-        {row.followUpDate && <p className={`mt-2 flex items-center gap-1 text-xs ${row.followUpDate <= todayInIsrael() && row.status !== "closed" && row.status !== "void" ? "font-bold text-amber-900" : "text-[#766a82]"}`}><CalendarClock size={13} /> מעקב: {displayDate(row.followUpDate)}</p>}
-        <details className="mt-2 text-xs text-[#655774]"><summary className="cursor-pointer">פרטי התיעוד</summary>
+        <p className={`mt-1 text-[11px] font-bold leading-5 ${row.countsTowardTarget ? "text-emerald-800" : "text-[#655774]"}`}>{externalProposalStatusLabels[row.status]} · {row.countsTowardTarget ? "נספרת בקליק" : "לא נספרת בקליק"}</p>
+        {row.followUpDate && <p className={`mt-1 flex items-center gap-1 text-[11px] ${row.followUpDate <= todayInIsrael() && row.status !== "closed" && row.status !== "void" ? "font-bold text-amber-900" : "text-[#766a82]"}`}><CalendarClock size={13} aria-hidden="true" /> מעקב: {displayDate(row.followUpDate)}</p>}
+        <details className="mt-1 text-xs text-[#655774]"><summary className="flex min-h-11 cursor-pointer items-center font-bold">פרטי התיעוד ועריכה</summary>
+          <p className="mt-1">תוצאה: {externalProposalOutcomeLabels[row.outcome]}</p>
           {row.phone && <p dir="ltr" className="mt-2 break-all text-right">{row.phone}</p>}
           {row.compatibilityNotes && <p className="mt-2 whitespace-pre-wrap break-words leading-6"><strong>טיב ההתאמה: </strong>{row.compatibilityNotes}</p>}
           {row.notes && <p className="mt-2 whitespace-pre-wrap break-words leading-6"><strong>הערות: </strong>{row.notes}</p>}
+          <button type="button" aria-label={`עריכת התאמה עם ${row.candidateName}`} onClick={() => edit(row)} disabled={Boolean(draft) || save.isPending || requiresReview} className="mt-2 inline-flex min-h-11 items-center gap-1 rounded-lg border border-violet-200 bg-white px-3 py-2 text-xs font-bold text-[#191265] disabled:opacity-40"><Pencil size={13} aria-hidden="true" /> {row.status === "void" ? "עריכה ושחזור" : "עריכה"}</button>
         </details>
       </li>)}
-    </ul>}
+    </ul></details>}
   </div>;
 }

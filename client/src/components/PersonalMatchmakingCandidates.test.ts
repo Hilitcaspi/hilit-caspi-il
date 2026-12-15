@@ -7,6 +7,8 @@ import PersonalMatchmakingPurchases from "./PersonalMatchmakingPurchases";
 import PersonalMatchmakingExternalProposals from "./PersonalMatchmakingExternalProposals";
 import ClickPotentialQuickSave from "./ClickPotentialQuickSave";
 
+vi.mock("./ClickMapQuickShare", () => ({ default: () => null }));
+
 const mocks = vi.hoisted(() => ({
   auth: {} as any,
   candidatesData: {} as any,
@@ -161,11 +163,9 @@ describe("saved database potentials: real DOM, staff authorization and no dispat
     expect(host.querySelector("form")).toBeNull(); expect(host.querySelector('input[type="number"]')).toBeNull();
     expect(host.querySelector("a")).toBeNull(); expect(mocks.toastSuccess).toHaveBeenCalledWith(expect.stringContaining("לא נשלחה הודעה"));
   });
-  it("direct actual proposal requires selection, purchase and explicit manual confirmation", async () => {
+  it("direct actual proposal resolves the sole eligible cycle but requires person selection and explicit manual confirmation", async () => {
     await render(workspace()); await click("תיעוד התאמת קליק מהמאגר"); await choose();
-    expect(host.querySelector<HTMLSelectElement>("select")!.value).toBe("");
-    expect(button("סימון כהתאמת קליק").disabled).toBe(true);
-    await setValue(host.querySelector("select")!, "41");
+    expect(host.querySelector("select")).toBeNull();
     expect(button("סימון כהתאמת קליק").disabled).toBe(true);
     await checkbox(); expect(button("סימון כהתאמת קליק").disabled).toBe(false);
     await submit(); expect(mocks.saveCandidate.mock.calls[0][0]).toMatchObject({ status: "offered", purchaseId: 41, candidateSingleId: candidateId });
@@ -174,8 +174,9 @@ describe("saved database potentials: real DOM, staff authorization and no dispat
   it("keeps completed targets available and clamps no UI maximum", async () => {
     mocks.candidatesData.purchases = [makePurchase({ status: "completed", deliveredPersonalCount: 7, remainingPersonalCount: 0 })];
     await render(workspace()); expect(host.textContent).toContain("אפשר לתעד התאמות נוספות");
-    await click("תיעוד התאמת קליק מהמאגר"); await choose(); await setValue(host.querySelector("select")!, "41"); await checkbox(); await submit();
+    await click("תיעוד התאמת קליק מהמאגר"); await choose(); expect(host.querySelector("select")).toBeNull(); await checkbox(); await submit();
     expect(mocks.saveCandidate).toHaveBeenCalledOnce();
+    expect(mocks.saveCandidate.mock.calls[0][0].purchaseId).toBe(41);
   });
   it("permits potentials with no eligible meeting/purchase and explains blocked counting", async () => {
     mocks.candidatesData.purchases = [makePurchase({ meetingAt: null })];
@@ -186,7 +187,7 @@ describe("saved database potentials: real DOM, staff authorization and no dispat
     expect(mocks.saveCandidate.mock.calls[0][0]).toMatchObject({ status: "potential", purchaseId: null, matchDate: null });
   });
   it("enforces Israel calendar date lower and upper boundaries", async () => {
-    await render(workspace()); await click("תיעוד התאמת קליק מהמאגר"); await choose(); await setValue(host.querySelector("select")!, "41"); await checkbox();
+    await render(workspace()); await click("תיעוד התאמת קליק מהמאגר"); await choose(); expect(host.querySelector("select")).toBeNull(); await checkbox();
     const date = host.querySelector<HTMLInputElement>('input[type="date"]')!;
     expect(date.min).toMatch(/^\d{4}-\d{2}-\d{2}$/); expect(date.max).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     await setValue(date, "2000-01-01"); await submit(); expect(mocks.saveCandidate).not.toHaveBeenCalled();
@@ -198,8 +199,8 @@ describe("saved database potentials: real DOM, staff authorization and no dispat
   });
   it("transitions a saved potential to offered using its original revision", async () => {
     mocks.candidatesData.items = [makeCandidate()]; await render(workspace()); await click("סימון כהתאמת קליק");
-    expect(host.querySelector("textarea")!.value).toBe("הערה שמורה"); await setValue(host.querySelector("select")!, "41"); await checkbox(); await submit();
-    expect(mocks.saveCandidate.mock.calls[0][0]).toMatchObject({ id: makeCandidate().id, expectedRevision: 3, status: "offered" });
+    expect(host.querySelector("textarea")!.value).toBe("הערה שמורה"); expect(host.querySelector("select")).toBeNull(); await checkbox(); await submit();
+    expect(mocks.saveCandidate.mock.calls[0][0]).toMatchObject({ id: makeCandidate().id, expectedRevision: 3, status: "offered", purchaseId: 41 });
   });
   it("preserves name, notes and original CAS revision through a conflict and data refresh", async () => {
     mocks.candidatesData.items = [makeCandidate()];
@@ -242,6 +243,7 @@ describe("purchase integration and external manual count tracking", () => {
   it("purchase rows retain meeting accordion/map links and completed-owner workspace without numeric proposal UI", async () => {
     mocks.purchasesData.items = [makeListPurchase({ status: "completed" })];
     await render(createElement(PersonalMatchmakingPurchases, { onFindMatch: vi.fn() }));
+    await click("רכישות קליק אישי");
     expect(host.querySelector('details[data-personal-meeting-editor="41"]')!.hasAttribute("open")).toBe(false);
     expect(host.querySelector('a[href="/crm/click-map/7"]')).toBeTruthy();
     expect(button("תיעוד התאמת קליק מהמאגר").disabled).toBe(false);
@@ -252,11 +254,13 @@ describe("purchase integration and external manual count tracking", () => {
     mocks.candidatesData.items = [makeCandidate()];
     const onViewProfile = vi.fn();
     await render(createElement(PersonalMatchmakingPurchases, { onFindMatch: vi.fn(), onViewProfile }));
+    await click("רכישות קליק אישי");
     await click("פתיחת פרופיל"); expect(onViewProfile).toHaveBeenCalledWith(candidateId);
   });
   it("refreshes eligible purchase/count data after saving the meeting", async () => {
     mocks.setMeeting.mockResolvedValue({ success: true });
     await render(createElement(PersonalMatchmakingPurchases, { onFindMatch: vi.fn() }));
+    await click("רכישות קליק אישי");
     await click("שמירת פגישה בפועל");
     expect(mocks.setMeeting).toHaveBeenCalledWith({ purchaseId: 41, meetingAt: expect.any(Number) });
     expect(mocks.purchaseInvalidate).toHaveBeenCalled();
@@ -292,6 +296,7 @@ describe("purchase integration and external manual count tracking", () => {
   });
   it("external success invalidates both purchase list and owner potential counts through the integrated row", async () => {
     await render(createElement(PersonalMatchmakingPurchases, { onFindMatch: vi.fn() }));
+    await click("רכישות קליק אישי");
     await click("תיעוד התאמת קליק מחוץ למאגר"); await setValue(host.querySelector<HTMLInputElement>('[id="external-41-name"]')!, name); await checkbox(); await submit();
     expect(mocks.purchaseInvalidate).toHaveBeenCalled(); expect(mocks.candidateInvalidate).toHaveBeenCalledWith({ singleId: owner });
   });

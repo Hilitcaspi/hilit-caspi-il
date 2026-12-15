@@ -7,6 +7,8 @@ import PersonalMatchmakingCandidates from "@/components/PersonalMatchmakingCandi
 import ClickPotentialQuickSave from "@/components/ClickPotentialQuickSave";
 import InactiveProfilesSearch from "@/components/InactiveProfilesSearch";
 import ClickMapActivity from "@/components/ClickMapActivity";
+import ClickMapQuickShare from "@/components/ClickMapQuickShare";
+import ClickCandidatesDisclosure from "@/components/ClickCandidatesDisclosure";
 import type { WaitingQueueSortOrder } from "@shared/unmatchedQueuePresentation";
 /**
  * CRM Matchmaking   admin page for managing the singles database and matches
@@ -2099,6 +2101,7 @@ export default function CRMMatchmaking() {
                       <HeartHandshake size={14} aria-hidden="true" />{single.isPersonalMatchmaking ? "הסרה מקליק אישי" : "העברה לקליק אישי"}
                     </button>
                     {single.isPersonalMatchmaking && <a href={`/crm/click-map/${single.id}`} onClick={e => e.stopPropagation()} className="inline-flex min-h-11 items-center rounded-full border border-violet-300 bg-[#f3eef8] px-3 py-1.5 text-xs font-bold text-[#191265] hover:bg-violet-100" title="שאלות הכנה, מפה אישית ואישור הסיכום">מפת קליק</a>}
+                    {single.isPersonalMatchmaking && <ClickMapQuickShare key={`profile-click-share-${single.id}`} singleId={single.id} />}
                     <button type="button" onClick={(e) => { e.stopPropagation(); setVipWeekly.mutate({ id: single.id, enabled: !(single as any).isVipWeekly }); }} disabled={setVipWeekly.isPending} className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold transition-all ${(single as any).isVipWeekly ? "bg-yellow-200 text-yellow-900" : "bg-gray-100 text-gray-500 hover:bg-yellow-100 hover:text-yellow-800"}`} title={(single as any).isVipWeekly ? "הסר מהתאמות VIP" : "העבר להתאמות VIP"}>
                       <Sun size={12} fill="currentColor" />{(single as any).isVipWeekly ? "VIP" : "VIP"}
                     </button>
@@ -3330,7 +3333,7 @@ export default function CRMMatchmaking() {
               const profile = profileById.get(singleId);
               if (!profile) { toast.error("הפרופיל עדיין לא נטען. רענני את הדאשבורד כדי לחפש עבורו התאמה."); return; }
               openAdvancedForUnmatched({ ...profile, ...asMatchProfile(profile) });
-            }} /><p className="rounded-xl bg-white p-3 text-xs leading-6 text-[#655774]">סימוני צוות ידניים מופיעים בהמשך. המספר בתת־הטאב מתייחס לסימונים האלה; כל הרכישות המאומתות מופיעות למעלה גם כשפרופיל עדיין חסר.</p></>}
+            }} /><p className="px-1 text-[11px] leading-5 text-[#766a82]">מספר הטאב מתייחס לפרופילים המסומנים בקליק. רכישות ופרופילים שטרם הושלמו זמינים באזור המקופל למעלה.</p></>}
             {unmatchedSearchIsDebouncing || unmatchedQueueIsRefreshing ? <div className="rounded-xl bg-white p-8 text-center text-[#191265]">{unmatchedNameSearch.trim() ? "מחפשת לפי שם..." : "טוענת את תור הממתינים..."}</div> : unmatchedView === "nonresponse" ? <ResponseFollowupSection profiles={typedSingles} summaries={responseSummaries} loading={responsesLoading} error={responsesError} refresh={() => void refetchResponses()} onPhoto={setLightboxUrl} searchQuery={debouncedUnmatchedNameSearch} /> : <>
 
             <div className="bg-white rounded-xl p-3 shadow-sm flex items-center justify-between">
@@ -3378,8 +3381,13 @@ export default function CRMMatchmaking() {
                 const isPersonalQueue = unmatchedView === "personalMatchmaking";
                 const isVipQueue = unmatchedView === "vipWeekly";
                 const isVipQueueMember = s.isVipWeekly === true || s.isCoachingClient === true || s.isNotBasic === true;
-                return <section key={s.id} data-waiting-member={s.id} className={`rounded-xl shadow-sm overflow-hidden ${profile.isCoachingClient ? "bg-pink-50 border border-pink-200" : "bg-white border border-orange-100"}`}>
-                  <div className="p-4">
+                const staffActions = <>
+                  <ProfileMatchingDifficultyControl profile={profile} compact />
+                  <button type="button" onClick={() => setPersonalMatchmaking.mutate({ id: s.id, enabled: !s.isPersonalMatchmaking })} disabled={setPersonalMatchmaking.isPending} className={`min-h-10 rounded-lg px-3 py-2 text-xs font-bold ${s.isPersonalMatchmaking ? "bg-violet-200 text-violet-900" : "border border-violet-200 text-violet-800"}`}><HeartHandshake size={14} className="inline ml-1" />{s.isPersonalMatchmaking ? "הסר סימון קליק אישי" : "לקליק אישי"}</button>
+                  <button type="button" onClick={() => setVipWeekly.mutate({ id: s.id, enabled: !s.isVipWeekly })} disabled={setVipWeekly.isPending} className={`min-h-10 rounded-lg px-3 py-2 text-xs font-bold ${s.isVipWeekly ? "bg-yellow-200 text-yellow-900" : "border border-yellow-300 text-yellow-900"}`}><Sun size={14} className="inline ml-1" fill="currentColor" />{s.isVipWeekly ? "הסר מ־VIP" : "ל־VIP שבועי"}</button>
+                </>;
+                return <section key={s.id} data-waiting-member={s.id} className={`rounded-xl shadow-sm overflow-hidden ${profile.isCoachingClient ? "bg-pink-50 border border-pink-200" : isPersonalQueue ? "bg-[#fdfbff] border border-violet-200" : "bg-white border border-orange-100"}`}>
+                  <div className={isPersonalQueue ? "p-3" : "p-4"}>
                     <div className="flex flex-col sm:flex-row items-start gap-3">
                       <ProfilePhoto profile={profile} onPhoto={setLightboxUrl} size="comparison" />
                       <div className="flex-1 min-w-0">
@@ -3400,22 +3408,21 @@ export default function CRMMatchmaking() {
                         {full && missing.length > 0 && <p className="text-xs text-red-700 mt-2">פרטים חסרים: {missing.join(", ")}</p>}
                         {!full && <p className="text-xs text-[#727272] mt-2">{singlesLoading ? "טוענת את פרטי הפרופיל המלאים..." : "פרטי הפרופיל המלאים לא נטענו. לחצי רענן כדי לנסות שוב."}</p>}
                       </div>
-                      <div className="flex flex-wrap gap-2 shrink-0">
-                        <ProfileMatchingDifficultyControl profile={profile} compact />
+                      <div className="flex w-full min-w-0 flex-wrap gap-2 sm:w-auto sm:max-w-[25rem] sm:shrink-0">
                         {(isPersonalQueue || profile.isPersonalMatchmaking) && <a href={`/crm/click-map/${s.id}`} onClick={event => event.stopPropagation()} className="inline-flex min-h-11 items-center justify-center rounded-lg border border-violet-300 bg-[#f3eef8] px-3 py-2 text-xs font-bold text-[#191265] hover:bg-violet-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#191265]" title="פתיחת מפת הקליק בסביבת הצוות">מפת קליק</a>}
-                        <button type="button" onClick={() => setPersonalMatchmaking.mutate({ id: s.id, enabled: !s.isPersonalMatchmaking })} disabled={setPersonalMatchmaking.isPending} className={`rounded-lg px-3 py-2 text-xs font-bold ${s.isPersonalMatchmaking ? "bg-violet-200 text-violet-900" : "border border-violet-200 text-violet-800"}`}><HeartHandshake size={14} className="inline ml-1" />{s.isPersonalMatchmaking ? "הסר סימון קליק אישי" : "לקליק אישי"}</button>
-                        <button type="button" onClick={() => setVipWeekly.mutate({ id: s.id, enabled: !s.isVipWeekly })} disabled={setVipWeekly.isPending} className={`rounded-lg px-3 py-2 text-xs font-bold ${s.isVipWeekly ? "bg-yellow-200 text-yellow-900" : "border border-yellow-300 text-yellow-900"}`}><Sun size={14} className="inline ml-1" fill="currentColor" />{s.isVipWeekly ? "הסר מ־VIP" : "ל־VIP שבועי"}</button>
+                        {(isPersonalQueue || profile.isPersonalMatchmaking) && <ClickMapQuickShare key={`waiting-click-share-${s.id}`} singleId={s.id} />}
+                        {isPersonalQueue ? <details className="group min-w-0 rounded-lg border border-violet-200 bg-white"><summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-[#191265] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300 [&::-webkit-details-marker]:hidden"><span>פעולות צוות</span><ChevronDown size={13} aria-hidden="true" className="shrink-0 transition-transform group-open:rotate-180" /></summary><div className="flex flex-wrap gap-2 border-t border-violet-100 p-2">{staffActions}</div></details> : staffActions}
                         <button type="button" disabled={!full} aria-expanded={isExpanded} onClick={() => setWaitingExpandedId(isExpanded ? null : s.id)} className="rounded-lg border border-[#191265]/20 px-3 py-2 text-xs font-bold text-[#191265] disabled:opacity-40">{isExpanded ? "סגור פרופיל" : "פרופיל מלא והיסטוריה"}</button>
                         <button type="button" onClick={() => openAdvancedForUnmatched(profile)} disabled={s.hasBlockingProposal || !s.photoUrl || !full} className="rounded-lg bg-[#191265] px-3 py-2 text-xs font-bold text-white disabled:opacity-40">חיפוש מתקדם להתאמה</button>
                       </div>
                     </div>
                     {s.hasBlockingProposal && <div className="mt-3 rounded-lg bg-yellow-50 text-yellow-900 p-3 text-xs">קיימת התאמה פתוחה שמונעת שליחה חדשה. <button type="button" onClick={() => { setMatchSearch(s.firstName); setMatchSubTab(s.blockingMatchStatus === "matched" ? "mutual_yes" : "proposed"); setActiveTab("matches"); }} className="underline font-bold">פתחי את ההתאמה לטיפול</button></div>}
+                    {(isPersonalQueue || profile.isPersonalMatchmaking) && <ClickCandidatesDisclosure key={`waiting-click-notebook-${s.id}`} singleId={s.id} firstName={s.firstName} onViewProfile={id => { setSinglesSearch(""); setHideProposed(false); setShowOnlyUpdatedThisMonth(false); setSelectedSingle(id); if (profileById.has(id)) { setActiveTab("singles"); } else { setSavedInactiveProfileId(id); setActiveTab("inactive"); } }} />}
                     {isExpanded && <div className="mt-4 border-t border-[#e9e8e8] pt-4">
                       {(isPersonalQueue || profile.isPersonalMatchmaking) && <a href={`/crm/click-map/${s.id}`} onClick={event => event.stopPropagation()} className="mb-3 inline-flex min-h-11 items-center justify-center rounded-lg border border-violet-300 bg-[#f3eef8] px-3 py-2 text-xs font-bold text-[#191265] hover:bg-violet-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#191265]" title="פתיחת מפת הקליק מתוך הפרופיל">מפת קליק</a>}
                       <WaitingMemberProfile profile={profile} history={sentHistory} databasePurchasedAt={s.databasePurchasedAt} onPhoto={setLightboxUrl} onEdit={() => setEditingSingleId(s.id)} onDeactivate={() => { if (window.confirm(`להעביר את ${s.firstName} ללא פעילים? הפרופיל לא יקבל התאמות חדשות.`)) toggleActive.mutate({ singleId: s.id, isActive: false }); }} deactivatePending={toggleActive.isPending} onClosed={refreshAfterProfileClosure}>
                         <AdminNotesField singleId={s.id} />
                       </WaitingMemberProfile>
-                      {(isPersonalQueue || profile.isPersonalMatchmaking) && <PersonalMatchmakingCandidates key={`waiting-click-candidates-${s.id}`} singleId={s.id} firstName={s.firstName} onViewProfile={id => { setSinglesSearch(""); setHideProposed(false); setShowOnlyUpdatedThisMonth(false); setSelectedSingle(id); if (profileById.has(id)) { setActiveTab("singles"); } else { setSavedInactiveProfileId(id); setActiveTab("inactive"); } }} />}
                     </div>}
                   </div>
                 </section>;

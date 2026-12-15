@@ -95,10 +95,19 @@ function friendlyHistoryStatus(status: string): string {
   return HISTORY_STATUS_LABELS[normalized] || (status.trim() ? `סטטוס: ${status}` : "סטטוס לא ידוע");
 }
 
-function HistoryItemCard({ item }: { item: MatchHistoryItem }) {
+function HistoryItemCard({ item, compact = false }: { item: MatchHistoryItem; compact?: boolean }) {
   const sentAt = formatDateTime(item.sentAt);
   const score = typeof item.score === "number" && Number.isFinite(item.score) ? Math.round(item.score) : null;
   const legacyEvidence = item.sourceLabel === LEGACY_PERSONAL_EVIDENCE_SOURCE_LABEL;
+
+  if (compact) return <li className="min-w-0 rounded-xl border border-violet-100 bg-white px-3 py-2">
+    <div className="flex min-w-0 items-center gap-2.5">
+      {item.opponentPhotoUrl && <img src={item.opponentPhotoUrl} alt="" loading="lazy" referrerPolicy="no-referrer" className="size-9 shrink-0 rounded-full object-cover" />}
+      <div className="min-w-0 flex-1"><p className="break-words text-sm font-bold text-[#191265]">{item.opponentName || "פרופיל ללא שם"}</p><p className="mt-0.5 text-[11px] leading-5 text-[#766a82]">{sentAt ? `${legacyEvidence ? "תועדה חשיפה או תגובה" : "נשלחה"}: ${sentAt}` : "מועד שליחה לא ידוע"}</p>{/Boost|בוסט/i.test(item.sourceLabel) && <span className="rounded-full bg-fuchsia-50 px-2 py-0.5 text-[10px] font-semibold text-fuchsia-800">התאמת בוסט</span>}</div>
+      <span className="shrink-0 rounded-full bg-[#f3eef8] px-2 py-1 text-[11px] font-semibold text-[#191265]">{friendlyHistoryStatus(item.status)}</span>
+    </div>
+    {(item.sourceLabel || score != null) && <details className="group mt-1 text-[11px] text-[#655f73]"><summary className="flex min-h-9 cursor-pointer list-none items-center justify-between gap-2 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300 [&::-webkit-details-marker]:hidden"><span>פרטי ההתאמה</span><ChevronDown size={13} aria-hidden="true" className="shrink-0 transition-transform group-open:rotate-180" /></summary><p className="flex flex-wrap gap-x-3 gap-y-1 pb-1">{item.sourceLabel && <span>מקור התיעוד: {item.sourceLabel}</span>}{score != null && <span>ציון: {score}</span>}</p></details>}
+  </li>;
 
   return (
     <li className="rounded-xl border border-[#191265]/10 bg-white p-3 shadow-sm">
@@ -286,7 +295,7 @@ export default function WaitingMemberProfile({
                 <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden="true" />
               </summary>
               <ul className="mt-3 space-y-2" aria-label="רשימת היסטוריית התאמות">
-                {historicalMatches.map(item => <HistoryItemCard key={item.matchId} item={item} />)}
+                {historicalMatches.map(item => <HistoryItemCard key={item.matchId} item={item} compact={profile.isPersonalMatchmaking === true} />)}
               </ul>
             </details>
           )}
