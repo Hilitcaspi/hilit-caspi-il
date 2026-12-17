@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { buildDnaJoinReturnHref } from "../shared/dnaResultNavigation";
+import ts from "typescript";
 
 const quiz = readFileSync(new URL("../client/src/pages/DnaQuiz.tsx", import.meta.url), "utf8");
 const card = readFileSync(new URL("../client/src/components/DnaResultProfileCard.tsx", import.meta.url), "utf8");
@@ -23,7 +24,18 @@ describe("DNA result navigation", () => {
     expect(quiz).toContain("buildNovemberDnaResultHref(novemberContext)");
     expect(quiz).toContain('type: "DNA_RESULT"');
     expect(quiz).toContain("window.location.origin");
-    expect(quiz).toContain('returnTo !== "join" && <DnaResultProfileCard');
+    const source = ts.createSourceFile("DnaQuiz.tsx", quiz, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const exampleGuards: ts.BinaryExpression[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+          /returnTo\s*!==\s*["']join["']/.test(node.left.getText(source)) &&
+          node.right.getText(source).includes("<DnaResultProfileCard")) {
+        exampleGuards.push(node);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    expect(exampleGuards).toHaveLength(1);
     expect(quiz).toContain('registration_recovery_prefill');
   });
   it("links to the existing meeting and keeps the WhatsApp redirect", () => {

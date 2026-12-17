@@ -772,7 +772,7 @@ export default function DnaQuiz() {
   // ── Result ──────────────────────────────────────────────────────────────────
   if (phase === "result" && info && dnaType) {
     return (
-      <div className="min-h-screen bg-[#f0eadc] font-rubik" dir="rtl">
+      <div className="min-h-screen bg-[#fbf8f2] font-rubik" dir="rtl">
         {/* 2-Part Flow Progress Banner */}
         <div className="bg-[#ffe27c] py-3 px-4">
           <div className="max-w-2xl mx-auto">
@@ -875,27 +875,20 @@ export default function DnaQuiz() {
             <p className="text-[#191265]/80 leading-relaxed text-right">{matchText}</p>
           </motion.div>
 
-          {returnTo !== "join" && <DnaResultProfileCard
-            name={captureForm.name}
-            gender={gender}
-            resultLabel={label}
-            href={novemberResultHref}
-            onContinue={() => novemberResultHref ? trackDatabaseCta("profile_card") : continueToGenericJoin("profile_card")}
-          />}
-
-          {/* CTA - Join database */}
+          {/* Main offer: the database. Embedded returns never enter a sales branch. */}
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.5 }}
-            className="bg-gradient-to-br from-[#191265] to-[#1800ad] rounded-3xl p-8 text-center text-white"
+            data-testid={returnTo === "join" ? "dna-result-join-return" : "dna-result-database-offer"}
+            aria-labelledby="dna-database-offer-title"
+            className="rounded-3xl bg-[#191265] p-6 text-right text-white shadow-md sm:p-8"
           >
-            <div className="text-4xl mb-4">💛</div>
-            {novemberResultHref ? (
+            {returnTo !== "join" && novemberResultHref ? (
               // The campaign helper owns the allowlist, campaign window and fixed
               // first-party destination. This CTA never grants a price or access.
               <>
-                <h3 className="font-black text-xl mb-3">
+                <h3 id="dna-database-offer-title" className="font-black text-xl mb-3">
                   הצעד הבא שלך לזוגיות מתחיל כאן
                 </h3>
                 <p className="text-white/75 text-sm leading-relaxed mb-6">
@@ -913,7 +906,7 @@ export default function DnaQuiz() {
             ) : returnTo === "join" ? (
               // Embedded mode: user came from /join form, return with DNA result
               <>
-                <h3 className="font-black text-xl mb-3">
+                <h3 id="dna-database-offer-title" className="font-black text-xl mb-3">
                   מעולה! ה-DNA הזוגי שלך זוהה
                 </h3>
                 <p className="text-white/75 text-sm leading-relaxed mb-6">
@@ -940,52 +933,93 @@ export default function DnaQuiz() {
                 </button>
               </>
             ) : (
-              // Normal mode: show payment CTA
+              // Generic result: one clear database product, with no guaranteed supply.
               <>
-                <h3 className="font-black text-xl mb-3">
-                  עכשיו שפיצחנו את ה-DNA שלך - בואו נמצא את {gender === "female" ? "הגבר" : "האישה"} שמתאים לך בדיוק
+                <p className="mb-2 text-xs font-bold text-[#ffe27c]">הצעד הבא: הצטרפות למאגר</p>
+                <h3 id="dna-database-offer-title" className="mb-3 text-2xl font-black leading-snug sm:text-3xl">
+                  הכירו דרך מאגר השידוכים שלי
                 </h3>
-                <p className="text-white/75 text-sm leading-relaxed mb-4">
-                  מתוך ניסיון בליווי רווקים ורווקות, הקמתי מאגר שידוכים דיסקרטי ואקסקלוסיבי.
-                  גברים ונשים איכותיים פונים אליי מדי יום. ברגע שמצטרפים למאגר - הפרופיל שלכם
-                  (כולל תוצאות האבחון הזה) נשמר אצלי, ואני אצור איתכם קשר ברגע שתהיה התאמה מתאימה.
-                  <br /><br />
-                  <strong className="text-white">אין החלקות שמאלה וימינה. ההתאמות מבוססות על חישובים מתקדמים ופסיכולוגיה חיובית, ועוברות אישור אישי של הילית לפני כל הצעה.</strong>
-                  <br /><br />
-                  כל הצעת התאמה נשלחת לשני הצדדים לאישור. רק אם שניכם מאשרים, נשלחים פרטי הקשר ואפשר להתחיל להכיר.
+                <p className="text-sm leading-7 text-white/85">
+                  זהו מאגר פרופילים של רווקים ורווקות שמחפשים קשר רציני. מצטרפים כדי לקבל הצעות היכרות רלוונטיות, בלי להחליק בין פרופילים.
                 </p>
-                {/* 2-step process explanation */}
-                <div className="bg-white/10 rounded-2xl p-4 mb-5 text-right">
-                  <p className="text-[#ffe27c] font-bold text-sm mb-3">📋 תהליך הרישום - 2 שלבים:</p>
-                  <div className="space-y-2">
-                    <div className="flex items-start gap-2">
-                      <div className="w-5 h-5 rounded-full bg-[#ffe27c] text-[#191265] text-xs font-black flex items-center justify-center flex-shrink-0 mt-0.5">1</div>
-                      <div>
-                        <p className="text-white text-sm font-bold">אבחון DNA ✓ הושלם</p>
-                        <p className="text-white/60 text-xs">השאלון החינמי הושלם. הצטרפות למאגר היא הצעד הבא.</p>
-                      </div>
-                    </div>
-                    <div className="flex items-start gap-2">
-                      <div className="w-5 h-5 rounded-full bg-white/20 border border-white/40 text-white text-xs font-black flex items-center justify-center flex-shrink-0 mt-0.5">2</div>
-                      <div>
-                        <p className="text-white text-sm font-bold">שאלון מדעי ואישיות</p>
-                        <p className="text-white/60 text-xs">אחרי הרישום יישלח אליכם קישור לשאלון מעמיק שמאפשר לי לבחור התאמות מדויקות יותר. כדאי למלא בסביבה שקטה, במשך כ־15 דקות.</p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                <div className="text-[#ffe27c] font-black text-lg mb-1">דמי רצינות ורישום: ₪299 (חד-פעמי)</div>
-                <p className="text-white/50 text-xs mb-6">כל שאלון עובר בעיניי אישית לפני שמוזן למאגר</p>
+                <ol className="my-5 space-y-3 text-sm leading-6">
+                  {[
+                    "ממלאים פרופיל והעדפות, ומשלימים שאלון מדעי אחרי הרישום. תוצאת ה-DNA שלכם ממשיכה איתכם.",
+                    "טכנולוגיית ההתאמה מסייעת בחיפוש, ואני, הילית, בודקת אישית את ההתאמות לפני שנשלחות אליכם הצעות רלוונטיות.",
+                    "פרטי הקשר נמסרים רק אחרי אישור הדדי של שני הצדדים.",
+                  ].map((step, index) => <li key={step} className="flex items-start gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/15 text-xs font-bold text-[#ffe27c]" aria-hidden="true">{index + 1}</span><span>{step}</span></li>)}
+                </ol>
+                <p className="text-2xl font-black text-[#ffe27c]">299 ₪ <span className="text-sm font-medium text-white/85">בתשלום חד־פעמי</span></p>
+                <p className="mb-5 mt-1 text-sm text-white/80">ללא דמי מנוי או תשלומים שוטפים.</p>
                 <button
                   onClick={() => continueToGenericJoin()}
                   data-testid="dna-generic-result-cta"
-                  className="w-full bg-[#ffe27c] text-[#191265] font-black text-lg py-4 rounded-2xl hover:bg-white transition-all duration-300 hover:scale-[1.02] shadow-xl"
+                  className="w-full rounded-2xl bg-[#ffe27c] px-4 py-4 text-lg font-black text-[#191265] shadow-md transition-colors hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#ffe27c]"
                 >
-                  כן! הילית, אני רוצה שתמצאי לי התאמה
+                  אני רוצה להצטרף למאגר
                 </button>
+                <p className="mt-3 text-xs leading-6 text-white/70">הצעות נשלחות כשנמצאת התאמה רלוונטית, ללא התחייבות למספר הצעות או למועד.</p>
               </>
             )}
           </motion.div>
+
+          {returnTo !== "join" && <>
+          {/* Recommended meeting: a separate purchase, not part of database entry. */}
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.6 }}
+            data-testid="dna-result-meeting-offer"
+            aria-labelledby="dna-meeting-offer-title"
+            className="rounded-3xl bg-[#ffe27c] p-6 text-right text-[#191265]"
+          >
+            <span className="inline-block rounded-full bg-[#191265] px-3 py-1.5 text-xs font-bold text-white">שדרוג מומלץ · פגישה אישית איתי</span>
+            <div className="mt-4 flex items-center gap-3">
+              <img src="/manus-storage/hilit-dna-profile-240_2633cb2b.webp" alt="הילית כספי" width={64} height={64} loading="lazy" decoding="async" className="h-16 w-16 shrink-0 rounded-full object-cover object-[center_20%]" />
+              <h3 id="dna-meeting-offer-title" className="text-xl font-black leading-snug">בואו נדייק יחד את הזוגיות שאתם רוצים</h3>
+            </div>
+            <p className="mb-4 mt-3 text-sm leading-7 text-[#191265]/85">בפגישה אישית של 60 דקות איתי, הילית כספי, נגדיר את הזוגיות הרצויה ואת ההעדפות החשובות לכם. פגישה אחת, בלי התחייבות לתהליך ליווי.</p>
+            <p className="mb-4 text-sm font-bold">הפגישה נרכשת בנפרד ואינה כלולה בהצטרפות למאגר.</p>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div><p className="text-2xl font-black">500 ₪</p><p className="mt-1 text-xs text-[#191265]/75">פגישה אישית · 60 דקות</p></div>
+              <a
+                href="/single-session"
+                onClick={() => track({ eventType: "intro_meeting_click", page: "/dna-quiz", metadata: { placement: "result_meeting", product: "session" } })}
+                data-testid="dna-result-meeting-cta"
+                className="inline-flex min-h-12 items-center justify-center rounded-2xl bg-[#191265] px-6 py-3 text-sm font-black text-white transition-colors hover:bg-[#1800ad] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#191265]"
+              >לפרטים ולקביעת פגישה</a>
+            </div>
+          </motion.div>
+
+          {/* Click is a distinct full service below the database and meeting. */}
+          <DnaPersonalMatchmakingOffer onContinue={() => track({
+            eventType: "product_click",
+            page: "/dna-quiz",
+            metadata: { placement: "result_personal_matchmaking", product: "personal_matchmaking", destination: "personal-matchmaking", from: "dna_result" },
+          })}/>
+
+          {/* Secondary content does not compete with the three service offers. */}
+          <div className="rounded-2xl border border-[#e5dfec] bg-white/60 px-5 py-4 text-right">
+            <p className="text-sm font-bold text-[#191265]">רוצים גם תוכן וטיפים לזוגיות?</p>
+            <a
+              href="https://hilitcaspi.com/api/wa/site"
+              onClick={() => track({ eventType: "whatsapp_click", page: "/dna-quiz", metadata: { placement: "result_hilit", destination: "quiet_group" } })}
+              data-testid="dna-result-whatsapp-cta"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-1 inline-flex min-h-11 items-center text-sm font-medium text-[#191265] underline underline-offset-4 hover:no-underline"
+            >הצטרפו לקבוצת הוואטסאפ השקטה שלי</a>
+          </div>
+          <details className="rounded-2xl border border-[#e5dfec] bg-white p-4 text-[#191265]">
+            <summary className="cursor-pointer text-sm font-bold">כך נראים פרופילי דוגמה במאגר</summary>
+            <div className="mt-4"><DnaResultProfileCard
+              name={captureForm.name}
+              gender={gender}
+              resultLabel={label}
+              href={novemberResultHref}
+              onContinue={() => novemberResultHref ? trackDatabaseCta("profile_card") : continueToGenericJoin("profile_card")}
+            /></div>
+          </details>
           {feedbackUrl && <motion.div
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
@@ -996,73 +1030,7 @@ export default function DnaQuiz() {
             <p className="mt-2 text-sm leading-7 text-[#5f514b]">כמה מילים על מה הרגיש מדויק או מסקרן, ובסיום מחכה לך מתנה אישית ממני.</p>
             <a href={feedbackUrl} className="mt-5 inline-flex rounded-full bg-[#191265] px-6 py-3 font-bold text-white transition hover:bg-[#1800ad]">אשמח לשתף ולקבל את המתנה שלי</a>
           </motion.div>}
-          {/* Personal message from Hilit */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.55 }}
-            className="bg-white rounded-3xl p-6 shadow-sm"
-          >
-            <div className="flex items-center gap-4 mb-4" dir="rtl">
-              <img
-                src="https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-thankyou_a6c21266.jpeg"
-                alt="הילית כספי"
-                className="w-20 h-20 rounded-full object-cover object-[center_20%] shadow-md flex-shrink-0"
-              />
-              <div className="text-right">
-                <p className="font-black text-[#191265] text-lg">הילית כספי</p>
-                <p className="text-[#1800ad] text-sm font-medium">Relationship Expert & Matchmaker</p>
-              </div>
-            </div>
-            <p className="text-[#191265]/80 leading-relaxed text-right text-sm">
-              שמחתי שעשיתם את השאלון! זה הצעד הראשון להבנה את עצמכם יותר טוב ולהתקדם לזוגיות אמיתית. ליוויתי מאות אנשים בתהליך הזה ואני מאמינה שגם אתם תמצאו את האהבה שאתם מחפשים. 💛
-            </p>
-            <a
-              href="https://hilitcaspi.com/api/wa/site"
-              onClick={() => track({ eventType: "whatsapp_click", page: "/dna-quiz", metadata: { placement: "result_hilit", destination: "quiet_group" } })}
-              data-testid="dna-result-whatsapp-cta"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-4 flex items-center justify-center gap-2 w-full bg-green-500 hover:bg-green-600 text-white font-bold py-3 rounded-2xl transition-all duration-300 text-sm"
-            >
-              <span className="text-lg">💬</span>
-              הצטרפו לקבוצת הוואטסאפ השקטה שלי - תוכן וטיפים לזוגיות
-            </a>
-          </motion.div>
-
-          {/* Optional personal introductory meeting — existing product, no pricing change. */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.6 }}
-            className="bg-[#ffe27c] rounded-3xl p-6 text-right"
-          >
-            <span className="bg-[#191265] text-white text-xs font-bold px-3 py-1.5 rounded-full">💎 שדרוג מומלץ</span>
-            <h3 className="text-[#191265] font-black text-lg mt-4 mb-2">רוצה להכיר אותי אישית?</h3>
-            <p className="text-[#191265]/80 text-sm leading-relaxed mb-4">
-              אפשר לקבוע איתי פגישת היכרות אישית. נכיר את הסיפור שלך, נבין מה חשוב לך בקשר ומה יכול לעזור לך להתקדם לזוגיות.
-              <br /><strong>פגישה אחת, בלי התחייבות לתהליך ליווי.</strong>
-            </p>
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-[#191265] font-black text-2xl">₪500</div>
-                <div className="text-[#191265]/60 text-xs">פגישת היכרות אישית</div>
-              </div>
-              <a
-                href="/single-session"
-                onClick={() => track({ eventType: "intro_meeting_click", page: "/dna-quiz", metadata: { placement: "result_meeting", product: "session" } })}
-                data-testid="dna-result-meeting-cta"
-                className="bg-[#191265] text-white font-black px-6 py-3 rounded-2xl hover:bg-[#1800ad] transition-colors text-sm"
-              >
-                ♡ לפרטים ולקביעת פגישה
-              </a>
-            </div>
-          </motion.div>
-          {returnTo !== "join" && <DnaPersonalMatchmakingOffer onContinue={() => track({
-            eventType: "product_click",
-            page: "/dna-quiz",
-            metadata: { placement: "result_personal_matchmaking", product: "personal_matchmaking", destination: "personal-matchmaking", from: "dna_result" },
-          })}/>}
+          </>}
         </div>
       </div>
     );

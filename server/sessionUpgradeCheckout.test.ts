@@ -11,8 +11,9 @@ vi.mock("./acquisitionCapture", async original => ({ ...await original<typeof im
 import { appRouter } from "./routers";
 import { completedPayments, growPaymentReceipts, personalMatchmakingOrders, paymentLeads } from "../drizzle/schema";
 import { growReceiptKey } from "./growPaymentAccounting";
-import { quotePersonalMatchmaking } from "./personalMatchmakingQuote";
+import { quotePersonalMatchmaking, signPersonalQuote, verifyPersonalQuote } from "./personalMatchmakingQuote";
 import { setCheckoutReservationStoreForTests, type CheckoutReservationRecord, type CheckoutReservationStore } from "./checkoutReservation";
+import { PERSONAL_MATCHMAKING_LAUNCH } from "../shared/personalMatchmakingLaunch";
 
 const now = Date.parse("2026-12-17T12:00:00+02:00"), email = "synthetic-upgrade-checkout@example.test";
 const input = { product: "personal_matchmaking" as const, email, fullName: "Synthetic Upgrade QA", phone: "0500000000", checkoutAttemptId: "11111111-1111-4111-8111-111111111111" };
@@ -69,17 +70,23 @@ afterEach(() => {
 
 describe("MATCH upgrade actual quote -> reservation -> immutable order -> Grow payload", () => {
   it.each([
-    { code: "MATCH500", database: false, amountAgorot: 205000, credit: 50000, sum: "2050" },
-    { code: "MATCH800", database: true, amountAgorot: 175000, credit: 80000, sum: "1750" },
-  ])("opens $code at exact $sum with 1-5 optional installments and no identity grant", async ({ code, database, amountAgorot, credit, sum }) => {
+    { code: "MATCH500", database: false, amountAgorot: 184500, credit: 50000, discount: 20500, reduction: 705, sum: "1845" },
+    { code: "MATCH800", database: true, amountAgorot: 157500, credit: 80000, discount: 17500, reduction: 975, sum: "1575" },
+  ])("opens $code at exact $sum with 1-5 optional installments and no identity grant", async ({ code, database, amountAgorot, credit, discount, reduction, sum }) => {
     const h = harness(database);
+    const caller = appRouter.createCaller(context);
+    expect(await caller.coupons.validate({ code, product: input.product, email })).toEqual({ valid: true, code,
+      discountAmount: reduction, fixedPrice: amountAgorot / 100 });
     const quote = await quotePersonalMatchmaking({ email, couponCode: code, launchRequested: false }, now);
-    const result = await appRouter.createCaller(context).payment.createProcess({ ...input, couponCode: code, quoteToken: quote.quoteToken });
+    const claims = verifyPersonalQuote(quote.quoteToken, email, undefined, code);
+    expect(claims).toMatchObject({ sessionUpgradeCreditAgorot: credit, sessionUpgradeDiscountAgorot: discount, launchActive: false });
+    const result = await caller.payment.createProcess({ ...input, couponCode: code, quoteToken: quote.quoteToken });
     expect(result).toMatchObject({ processToken: "synthetic-upgrade-process", authCode: "synthetic-upgrade-auth" });
     const payload = form();
     expect(payload.get("sum")).toBe(sum); expect(payload.get("maxPaymentNum")).toBe("5");
     expect(payload.has("paymentNum")).toBe(false); expect(payload.has("chargeType")).toBe(false);
-    expect(h.order).toMatchObject({ amountAgorot, databaseCreditAgorot: credit, launchDiscountAgorot: 0, verifiedSingleId: null, priorityMeeting: false, proposalTarget: 5, launchActive: false, processToken: "synthetic-upgrade-process" });
+    expect(h.order).toMatchObject({ amountAgorot, baseAgorot: 255000, databaseCreditAgorot: credit, launchDiscountAgorot: discount, verifiedSingleId: null, priorityMeeting: false, proposalTarget: 5, launchActive: false, processToken: "synthetic-upgrade-process" });
+    expect(h.order.baseAgorot - h.order.databaseCreditAgorot - h.order.launchDiscountAgorot).toBe(h.order.amountAgorot);
     expect(h.db.insert.mock.invocationCallOrder[0]).toBeLessThan(mocks.provider.mock.invocationCallOrder[0]);
     expect(h.writes.find(write => write.table === paymentLeads && "couponCode" in write.values)?.values.couponCode).toBe(code);
     expect(h.writes.some(write => write.table === completedPayments || write.table === growPaymentReceipts)).toBe(false);
@@ -91,12 +98,63 @@ describe("MATCH upgrade actual quote -> reservation -> immutable order -> Grow p
     const first = await caller.payment.createProcess(checkout);
     const snapshot = { ...h.order }, writeCount = h.writes.length;
     h.receipts[0].state = "review"; vi.mocked(Date.now).mockReturnValue(now + 86400000);
+    h.db.select.mockClear();
     expect(await caller.payment.createProcess({ ...checkout, couponCode: code.toLowerCase() })).toEqual(first);
+    expect(h.db.select).not.toHaveBeenCalled();
     expect(h.writes).toHaveLength(writeCount); expect(h.order).toEqual(snapshot); expect(h.reservations.size).toBe(1);
     expect(mocks.provider).toHaveBeenCalledOnce();
     h.paidTokens.add("synthetic-upgrade-process");
     await expect(caller.payment.createProcess(checkout)).rejects.toMatchObject({ code: "CONFLICT" });
     expect(mocks.provider).toHaveBeenCalledOnce();
+  });
+  it.each([
+    { code: "MATCH500", database: false, amountAgorot: 205000, credit: 50000, sum: "2050" },
+    { code: "MATCH800", database: true, amountAgorot: 175000, credit: 80000, sum: "1750" },
+  ])("preserves exact legacy $code signed price $sum through checkout and query-free expired replay", async ({ code, database, amountAgorot, credit, sum }) => {
+    const h = harness(database), caller = appRouter.createCaller(context);
+    const quote = await quotePersonalMatchmaking({ email, couponCode: code, launchRequested: false }, now);
+    const current = verifyPersonalQuote(quote.quoteToken, email, undefined, code);
+    const { sessionUpgradeDiscountAgorot: _discount, ...old } = current;
+    const legacyToken = signPersonalQuote({ ...old, amountAgorot, launchDiscountAgorot: 0 });
+    expect(verifyPersonalQuote(legacyToken, email, undefined, code)).not.toHaveProperty("sessionUpgradeDiscountAgorot");
+    const checkout = { ...input, couponCode: code, quoteToken: legacyToken };
+    const first = await caller.payment.createProcess(checkout);
+    expect(form().get("sum")).toBe(sum);
+    expect(h.order).toMatchObject({ amountAgorot, databaseCreditAgorot: credit, launchDiscountAgorot: 0,
+      launchActive: false, policyVersion: PERSONAL_MATCHMAKING_LAUNCH.policyVersion, verifiedSingleId: null, priorityMeeting: false });
+    expect(h.order.baseAgorot - h.order.databaseCreditAgorot - h.order.launchDiscountAgorot).toBe(amountAgorot);
+    const snapshot = { ...h.order }, writeCount = h.writes.length;
+    h.receipts[0].state = "review"; h.ledger.length = 0; vi.mocked(Date.now).mockReturnValue(now + 86400000);
+    h.db.select.mockClear();
+    expect(await caller.payment.createProcess({ ...checkout, couponCode: code.toLowerCase() })).toEqual(first);
+    expect(h.db.select).not.toHaveBeenCalled(); expect(h.writes).toHaveLength(writeCount);
+    expect(h.order).toEqual(snapshot); expect(h.reservations.size).toBe(1); expect(mocks.provider).toHaveBeenCalledOnce();
+    // A newly discounted signed quote cannot replace or reprice an old open attempt.
+    await expect(caller.payment.createProcess({ ...checkout, quoteToken: quote.quoteToken })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(h.db.select).not.toHaveBeenCalled(); expect(h.order).toEqual(snapshot);
+    expect(h.writes).toHaveLength(writeCount); expect(mocks.provider).toHaveBeenCalledOnce();
+  });
+  it.each(["MATCH500", "MATCH800"])("rejects mixed/stacked signed %s claims before reservation or writes", async code => {
+    const h = harness(true), caller = appRouter.createCaller(context);
+    const quote = await quotePersonalMatchmaking({ email, couponCode: code, launchRequested: false }, now);
+    const claims = verifyPersonalQuote(quote.quoteToken, email, undefined, code);
+    const changes: Record<string, unknown>[] = [
+      { sessionUpgradeDiscountAgorot: undefined }, { launchDiscountAgorot: 0 }, { publicDatabaseCredit: true },
+      { launchActive: true }, { databaseCreditAgorot: 29900 },
+      { sessionUpgradeDiscountAgorot: code === "MATCH800" ? 20500 : 17500 },
+      { amountAgorot: claims.baseAgorot - claims.databaseCreditAgorot },
+    ];
+    for (const change of changes) {
+      await expect(caller.payment.createProcess({ ...input, couponCode: code,
+        quoteToken: signPersonalQuote({ ...claims, ...change }) })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect(h.reservations.size).toBe(0); expect(h.writes).toHaveLength(0); expect(mocks.provider).not.toHaveBeenCalled();
+  });
+  it.each(["CLICK10", "DATABASE10"])("does not reopen an unrelated expired %s signed checkout", async code => {
+    const h = harness(), caller = appRouter.createCaller(context);
+    const quote = await quotePersonalMatchmaking({ email, couponCode: code, launchRequested: false }, PERSONAL_MATCHMAKING_LAUNCH.startsAt + 1);
+    await expect(caller.payment.createProcess({ ...input, couponCode: code, quoteToken: quote.quoteToken })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(h.writes).toHaveLength(0); expect(mocks.provider).not.toHaveBeenCalled();
   });
   it("rejects newly revoked MATCH800 eligibility before order, lead, or provider writes", async () => {
     const h = harness(true);

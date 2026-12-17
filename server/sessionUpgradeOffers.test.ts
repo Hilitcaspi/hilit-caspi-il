@@ -6,14 +6,17 @@ vi.mock("./growInquiry", () => ({ verifyGrowTransaction: mocks.forbidden }));
 import { completedPayments, growPaymentReceipts, personalMatchmakingOrders, plusPilotMembers, singles } from "../drizzle/schema";
 import { growReceiptKey } from "./growPaymentAccounting";
 import { getSessionUpgradeEligibility, isSessionUpgradeCoupon, validateSessionUpgradeCoupon } from "./sessionUpgradeOffers";
-import { preparePersonalMatchmakingOrder, quotePersonalMatchmaking, signPersonalQuote, verifyPersonalQuote } from "./personalMatchmakingQuote";
-import { recommendedSessionUpgradeCode } from "../shared/sessionUpgradeOffers";
+import { preparePersonalMatchmakingOrder, quotePersonalMatchmaking, signPersonalQuote, verifyPersonalQuote, type PersonalQuoteClaims } from "./personalMatchmakingQuote";
+import { recommendedSessionUpgradeCode, SESSION_UPGRADE_OFFERS } from "../shared/sessionUpgradeOffers";
 import { PERSONAL_MATCHMAKING_LAUNCH } from "../shared/personalMatchmakingLaunch";
 import { computeCouponPrice } from "./couponPolicy";
 
 const now = Date.parse("2026-12-17T12:00:00+02:00"), email = "synthetic-upgrade@example.test";
 const token = "synthetic-ownership-proof-123456789";
 const orderInput = { email, fullName: "Synthetic Upgrade QA", trackingToken: "a".repeat(64) };
+function forgedQuote(claims: PersonalQuoteClaims, untrusted: Record<string, unknown>) {
+  return signPersonalQuote({ ...claims, ...untrusted });
+}
 function paid(product = "session", amountAgorot = 50000, overrides: Record<string, unknown> = {}) {
   return { transactionId: "123456789", email, product, amountAgorot, amountSource: "grow", couponCode: null as string | null, paidAt: now - 86400000, ...overrides };
 }
@@ -113,24 +116,29 @@ describe("read-only verified session upgrade eligibility", () => {
 
 describe("real upgrade quote and encrypted proof", () => {
   it.each([
-    { code: "MATCH500", rows: () => [paid()], credit: 50000, amount: 205000 },
-    { code: "MATCH800", rows: () => [paid(), database()], credit: 80000, amount: 175000 },
-  ])("quotes $code at exact $amount after launch cutoff, with no mail gate or identity grant", async ({ code, rows, credit, amount }) => {
+    { code: "MATCH500", rows: () => [paid()], credit: 50000, discount: 20500, amount: 184500 },
+    { code: "MATCH800", rows: () => [paid(), database()], credit: 80000, discount: 17500, amount: 157500 },
+  ])("quotes $code at exact $amount after launch cutoff, with no mail gate or identity grant", async ({ code, rows, credit, discount, amount }) => {
     const h = harness(rows());
     const quote = await quotePersonalMatchmaking({ email: ` ${email.toUpperCase()} `, couponCode: code.toLowerCase(), launchRequested: false }, now);
-    expect(quote).toMatchObject({ amountAgorot: amount, baseAgorot: 255000, databaseCreditAgorot: credit, launchDiscountAgorot: 0,
+    expect(quote).toMatchObject({ amountAgorot: amount, baseAgorot: 255000, databaseCreditAgorot: credit, launchDiscountAgorot: discount,
       proposalTarget: 5, priorityMeeting: false, launchActive: false, requiresIdentityVerification: false, expiresAt: now + 900000 });
     const claims = verifyPersonalQuote(quote.quoteToken, email, undefined, code);
-    expect(claims).toMatchObject({ couponCode: code, sessionUpgradeCreditAgorot: credit, amountAgorot: amount, verifiedSingleId: null });
+    expect(claims).toMatchObject({ couponCode: code, sessionUpgradeCreditAgorot: credit, sessionUpgradeDiscountAgorot: discount,
+      amountAgorot: amount, verifiedSingleId: null, version: PERSONAL_MATCHMAKING_LAUNCH.policyVersion });
+    const offer = SESSION_UPGRADE_OFFERS[code as keyof typeof SESSION_UPGRADE_OFFERS];
+    expect(offer.discountPercent).toBe(10);
+    expect(discount).toBe((255000 - credit) * offer.discountPercent / 100);
     expect(claims.baseAgorot - claims.databaseCreditAgorot - claims.launchDiscountAgorot).toBe(amount);
     expect(quote.quoteToken).not.toContain(email);
     await preparePersonalMatchmakingOrder(claims, orderInput, now);
     expect(h.db.insert).toHaveBeenCalledWith(personalMatchmakingOrders);
-    expect(h.values).toHaveBeenCalledWith(expect.objectContaining({ amountAgorot: amount, databaseCreditAgorot: credit, verifiedSingleId: null, priorityMeeting: false }));
+    expect(h.values).toHaveBeenCalledWith(expect.objectContaining({ amountAgorot: amount, databaseCreditAgorot: credit,
+      launchDiscountAgorot: discount, launchActive: false, verifiedSingleId: null, priorityMeeting: false }));
   });
   it("preserves explicitly chosen MATCH500 even when MATCH800 is recommended", async () => {
     harness([paid(), database()]);
-    expect((await quotePersonalMatchmaking({ email, couponCode: "MATCH500", launchRequested: false }, now)).amountAgorot).toBe(205000);
+    expect((await quotePersonalMatchmaking({ email, couponCode: "MATCH500", launchRequested: false }, now)).amountAgorot).toBe(184500);
   });
   it.each(["MATCH500", "MATCH800"])("rejects stacking %s with launch, DATABASE299, or other coupons", async code => {
     const h = harness([paid(), database()]);
@@ -159,7 +167,8 @@ describe("real upgrade quote and encrypted proof", () => {
     const plus = { status: "active", billingStatus: "active", lastPaymentAt: at - 1000, lastPaymentTransactionId: "223456788" };
     harness(rows, undefined, profile, plus);
     const quote = await quotePersonalMatchmaking({ email, personalToken: token, couponCode: "MATCH800", launchRequested: false }, at);
-    expect(quote).toMatchObject({ amountAgorot: 175000, proposalTarget: 6, priorityMeeting: true });
+    expect(quote).toMatchObject({ amountAgorot: 157500, launchDiscountAgorot: 17500, launchActive: false,
+      proposalTarget: 6, priorityMeeting: true, expiresAt: at + PERSONAL_MATCHMAKING_LAUNCH.quoteTtlMs });
     expect(verifyPersonalQuote(quote.quoteToken, email, token, "MATCH800").verifiedSingleId).toBe(7);
   });
   it("revalidates eligibility before a NEW immutable order and never writes after evidence is revoked", async () => {
@@ -175,7 +184,7 @@ describe("real upgrade quote and encrypted proof", () => {
     const quote = await quotePersonalMatchmaking({ email, couponCode: "MATCH500", launchRequested: false }, now);
     h.receipts[0].state = "review"; mocks.getDb.mockClear();
     const claims = verifyPersonalQuote(quote.quoteToken, email, undefined, "MATCH500");
-    expect(claims.amountAgorot).toBe(205000); expect(mocks.getDb).not.toHaveBeenCalled();
+    expect(claims.amountAgorot).toBe(184500); expect(mocks.getDb).not.toHaveBeenCalled();
     await expect(preparePersonalMatchmakingOrder(claims, orderInput, quote.expiresAt)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(mocks.getDb).not.toHaveBeenCalled(); expect(h.db.insert).not.toHaveBeenCalled();
   });
@@ -184,15 +193,72 @@ describe("real upgrade quote and encrypted proof", () => {
     const quote = await quotePersonalMatchmaking({ email, couponCode: "MATCH800", launchRequested: false }, now);
     const claims = verifyPersonalQuote(quote.quoteToken, email, undefined, "MATCH800");
     for (const change of [{ sessionUpgradeCreditAgorot: undefined }, { sessionUpgradeCreditAgorot: 79900 }, { amountAgorot: 175100 },
-      { databaseCreditAgorot: 29900 }, { launchActive: true }, { launchDiscountAgorot: 100 }, { couponCode: "DATABASE299" }]) {
+      { databaseCreditAgorot: 29900 }, { baseAgorot: 255100 }, { launchActive: true }, { launchActive: undefined },
+      { launchActive: 0 }, { publicDatabaseCredit: true }, { publicDatabaseCredit: "true" }, { launchDiscountAgorot: 100 },
+      { sessionUpgradeDiscountAgorot: undefined }, { sessionUpgradeDiscountAgorot: null }, { sessionUpgradeDiscountAgorot: 0 },
+      { sessionUpgradeDiscountAgorot: 20500 }, { launchDiscountAgorot: 20500, amountAgorot: 154500 },
+      { sessionUpgradeDiscountAgorot: 20500, launchDiscountAgorot: 20500, amountAgorot: 154500 },
+      { amountAgorot: 175000, launchDiscountAgorot: 0 }, { amountAgorot: 175000 }, { launchDiscountAgorot: 0 },
+      { couponCode: "MATCH500" }, { couponCode: "DATABASE299" }]) {
+      expect(() => verifyPersonalQuote(forgedQuote(claims, change), email)).toThrow();
+    }
+  });
+  it.each([
+    { code: "MATCH500", credit: 50000, amount: 205000 },
+    { code: "MATCH800", credit: 80000, amount: 175000 },
+  ])("accepts only exact legacy $code signed pricing without a new marker and never reprices replay", async ({ code, credit, amount }) => {
+    const h = harness([paid(), database()]);
+    const quote = await quotePersonalMatchmaking({ email, couponCode: code, launchRequested: false }, now);
+    const current = verifyPersonalQuote(quote.quoteToken, email, undefined, code);
+    const { sessionUpgradeDiscountAgorot: _discount, ...old } = current;
+    const legacy = { ...old, amountAgorot: amount, launchDiscountAgorot: 0 };
+    const signed = signPersonalQuote(legacy);
+    h.receipts[0].state = "review"; mocks.getDb.mockClear();
+    expect(verifyPersonalQuote(signed, email, undefined, code)).toEqual(legacy);
+    expect(legacy).not.toHaveProperty("sessionUpgradeDiscountAgorot");
+    expect(legacy).toMatchObject({ databaseCreditAgorot: credit, sessionUpgradeCreditAgorot: credit, launchActive: false });
+    expect(legacy.baseAgorot - legacy.databaseCreditAgorot - legacy.launchDiscountAgorot).toBe(amount);
+    expect(mocks.getDb).not.toHaveBeenCalled();
+    for (const change of [{ sessionUpgradeCreditAgorot: undefined }, { amountAgorot: amount - 1 },
+      { amountAgorot: current.amountAgorot }, { launchDiscountAgorot: current.launchDiscountAgorot },
+      { amountAgorot: current.amountAgorot, launchDiscountAgorot: current.launchDiscountAgorot },
+      { sessionUpgradeDiscountAgorot: current.sessionUpgradeDiscountAgorot }, { sessionUpgradeDiscountAgorot: 0 },
+      { sessionUpgradeDiscountAgorot: null }, { launchActive: true }, { publicDatabaseCredit: true }]) {
+      expect(() => verifyPersonalQuote(forgedQuote(legacy, change), email)).toThrow();
+    }
+    await expect(preparePersonalMatchmakingOrder(legacy, orderInput, quote.expiresAt)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(mocks.getDb).not.toHaveBeenCalled(); expect(h.db.insert).not.toHaveBeenCalled();
+  });
+  it.each(["MATCH500", "MATCH800"])("never stacks %s with input.launchRequested even inside the former launch window", async code => {
+    await expect(quotePersonalMatchmaking({ email, couponCode: code, launchRequested: true }, PERSONAL_MATCHMAKING_LAUNCH.startsAt + 1)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(mocks.getDb).not.toHaveBeenCalled();
+  });
+  it.each(["", "CLICK10", "DATABASE10", "DATABASE299"])("rejects either upgrade marker on unrelated %s signed quotes", async code => {
+    const at = PERSONAL_MATCHMAKING_LAUNCH.startsAt + 1;
+    const quote = await quotePersonalMatchmaking({ email, couponCode: code, launchRequested: false }, at);
+    const claims = verifyPersonalQuote(quote.quoteToken, email, undefined, code);
+    for (const change of [{ sessionUpgradeDiscountAgorot: 20500 }, { sessionUpgradeDiscountAgorot: 0 },
+      { sessionUpgradeCreditAgorot: 50000 }, { sessionUpgradeCreditAgorot: 50000, sessionUpgradeDiscountAgorot: 20500 }]) {
       expect(() => verifyPersonalQuote(signPersonalQuote({ ...claims, ...change }), email)).toThrow();
     }
+    expect(mocks.getDb).not.toHaveBeenCalled();
+  });
+  it.each(["CLICK10", "DATABASE10"])("keeps unrelated expired %s signed quote parseable for replay but cannot create a new order", async code => {
+    const at = PERSONAL_MATCHMAKING_LAUNCH.startsAt + 1;
+    const quote = await quotePersonalMatchmaking({ email, couponCode: code, launchRequested: false }, at);
+    const claims = verifyPersonalQuote(quote.quoteToken, email, undefined, code);
+    expect(claims).toMatchObject({ launchActive: true, version: "click-personal-20261208-v1" });
+    expect(claims).not.toHaveProperty("sessionUpgradeCreditAgorot");
+    expect(claims).not.toHaveProperty("sessionUpgradeDiscountAgorot");
+    await expect(preparePersonalMatchmakingOrder(claims, orderInput, now)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(mocks.getDb).not.toHaveBeenCalled();
   });
   it("legacy DATABASE299 stays public, lookup-free and evergreen; expired CLICK10/DATABASE10 stay closed", async () => {
     const quote = await quotePersonalMatchmaking({ email, couponCode: "DATABASE299", launchRequested: false }, now);
     const claims = verifyPersonalQuote(quote.quoteToken, email, undefined, "DATABASE299");
     expect(claims).toMatchObject({ amountAgorot: 225100, verifiedSingleId: null, publicDatabaseCredit: true });
     expect(claims).not.toHaveProperty("sessionUpgradeCreditAgorot");
+    expect(claims).not.toHaveProperty("sessionUpgradeDiscountAgorot");
     expect(verifyPersonalQuote(signPersonalQuote(claims), email)).toEqual(claims);
     for (const code of ["CLICK", "CLICK10", "DATABASE10"]) {
       await expect(quotePersonalMatchmaking({ email, couponCode: code, launchRequested: false }, now)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
@@ -220,7 +286,9 @@ describe("parent coupon route integration contract", () => {
   });
   it.each(["MATCH500", "MATCH800"])("returns exact %s advisory values for parent validator", async code => {
     harness([paid(), database()]);
-    expect(await validateSessionUpgradeCoupon({ code, product: "personal_matchmaking", email, now })).toEqual({ valid: true, code, discountAmount: code === "MATCH800" ? 800 : 500, fixedPrice: code === "MATCH800" ? 1750 : 2050 });
+    expect(await validateSessionUpgradeCoupon({ code, product: "personal_matchmaking", email, now })).toEqual({ valid: true, code,
+      discountAmount: code === "MATCH800" ? 975 : 705, fixedPrice: code === "MATCH800" ? 1575 : 1845 });
+    expect(computeCouponPrice(2550, { code, discountAmount: code === "MATCH800" ? 975 : 705 })).toBe(code === "MATCH800" ? 1575 : 1845);
     expect((await validateSessionUpgradeCoupon({ code, product: "database", email, now })).valid).toBe(false);
   });
   it("missing email and unknown coupon never cause lookup or identity issuance", async () => {

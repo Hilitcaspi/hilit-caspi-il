@@ -361,10 +361,16 @@ describe("persistent SQL claim adapter", () => {
 });
 
 describe("brand, honest meeting language, offers and safe preview", () => {
+  const preview = (stage: 1 | 2 | 3, paidDatabase = false) => buildPostSessionJourneyEmail(stage, {
+    email: EMAIL, paidDatabase, unsubscribeUrl: "https://hilitcaspi.com/unsubscribe?preview=synthetic",
+  });
+  const section = (html: string, name: string) => html.match(new RegExp(`<div data-section="${name}"[^>]*>([\\s\\S]*?)</div>`))?.[1] || "";
+  const visibleText = (html: string) => html.replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+
   it.each([1, 2, 3] as const)("renders stage %s mobile RTL in usual purple/cream with real Hilit photo and signed unsubscribe", stage => {
     const message = buildPostSessionJourneyEmail(stage, { email: EMAIL, firstName: "נועם לדוגמה", paidDatabase: false });
     expect(message.htmlBody).toContain('lang="he" dir="rtl"'); expect(message.htmlBody).toContain("max-width:600px");
-    expect(message.htmlBody).toContain("#191265"); expect(message.htmlBody).toContain("#f0eadc"); expect(message.htmlBody).toContain("hilit-profile_6821862b.jpg");
+    expect(message.htmlBody).toContain("#191265"); expect(message.htmlBody).toContain("#f0eadc"); expect(message.htmlBody).toContain("#ffe27c"); expect(message.htmlBody).toContain("hilit-profile_6821862b.jpg");
     expect(message.htmlBody).toContain("unsubscribe?token="); expect(message.textBody).toContain("unsubscribe?token=");
     expect(message.htmlBody).toContain("coupon=MATCH500"); expect(message.htmlBody).toContain("coupon=MEET10");
     expect(message.htmlBody).toContain("utm_source=email"); expect(message.htmlBody).toContain(`stage_${stage}_match500`);
@@ -375,8 +381,113 @@ describe("brand, honest meeting language, offers and safe preview", () => {
   it("has distinct stage messages without a fabricated deadline or meeting attendance", () => {
     const mails = ([1, 2, 3] as const).map(stage => buildPostSessionJourneyEmail(stage, { email: EMAIL, paidDatabase: false, unsubscribeUrl: `${"https://hilitcaspi.com"}/unsubscribe?preview=synthetic` }));
     expect(new Set(mails.map(m => m.subject)).size).toBe(3);
-    expect(mails[0].textBody).toContain("אם עוד לא נפגשנו"); expect(mails[1].subject).toContain("המאגר או קליק אישי");
-    expect(mails[2].textBody).not.toMatch(/עד חצות|ההטבה מסתיימת|פג תוקף|הזדמנות אחרונה/);
+    expect(mails[0].textBody).toContain("אם עוד לא נפגשנו"); expect(mails[0].textBody).toContain("רציתי לספר לכם על קליק אישי");
+    expect(mails[1].subject).toContain("מעבר למאגר"); expect(mails[1].textBody).toContain("המאגר פותח אפשרויות להיכרות דרך הפרופיל והשאלון");
+    expect(mails[1].textBody).toContain("אני בוחרת בעצמי את ההצעות");
+    expect(mails[2].subject).toContain("הזמנה אישית"); expect(mails[2].textBody).toContain("רציתי להזמין אתכם שוב, באופן אישי");
+    expect(mails[2].textBody).toContain("אפשר לקרוא על השירות בנחת");
+    for (const mail of mails) expect(`${mail.subject}\n${mail.textBody}`).not.toMatch(/עד חצות|ההטבה מסתיימת|פג תוקף|הזדמנות אחרונה|רק היום|נותרו \d|מאז שנפגשנו|הפגישה שכבר התקיימה|פגישה נוספת|פגישה שנייה|מתקזז אוטומטית/);
+  });
+  it.each([1, 2, 3] as const)("leads stage %s with complete personal service and a service CTA, before a separate small benefit box", stage => {
+    const mail = preview(stage);
+    const service = section(mail.htmlBody, "personal-service");
+    const benefit = section(mail.htmlBody, "purchase-benefit");
+    const alternative = section(mail.htmlBody, "database-alternative");
+    const title = "קליק אישי · השירות הכי מלא והכי אישי שלי";
+    expect(service).toContain(title); expect(benefit).toContain("הטבה כי כבר רכשתם פגישת היכרות");
+    expect(visibleText(service)).not.toMatch(/קיזוז|MATCH500|500 ₪|10%|2,550|2,050/);
+    // Codes are permitted in the measured href, not in the title, service copy or CTA label.
+    expect(visibleText(service)).not.toMatch(/קיזוז|MATCH|MEET|הנחה|₪|%/);
+    expect(service.match(/<li /g)).toHaveLength(4);
+    expect(visibleText(service)).toContain("פגישה אישית של 60 דקות איתי, הילית כספי");
+    expect(visibleText(service)).toContain("הכניסה למאגר כלולה בשירות");
+    expect(visibleText(service)).toContain("לפחות 5 הצעות התאמה שאני בוחרת עבורכם באופן אישי");
+    expect(visibleText(service)).toContain("3 חודשים ממועד הפגישה בפועל");
+    expect(visibleText(service)).toContain("ממשיכה לחפש עד להשלמתן, ללא תשלום נוסף");
+    expect(mail.htmlBody.indexOf('data-section="personal-service"')).toBeLessThan(mail.htmlBody.indexOf('data-section="purchase-benefit"'));
+    expect(mail.htmlBody.indexOf('data-section="purchase-benefit"')).toBeLessThan(mail.htmlBody.indexOf('data-section="database-alternative"'));
+    expect(mail.textBody.indexOf(title)).toBeLessThan(mail.textBody.indexOf("הטבה כי כבר רכשתם פגישת היכרות"));
+    expect(mail.textBody.indexOf("ללא תשלום נוסף")).toBeLessThan(mail.textBody.indexOf("500 ₪"));
+    expect(benefit).toContain("font-size:15px"); expect(alternative).toContain("המאגר · אפשרות נוספת להיכרות");
+    const headings = [...mail.htmlBody.matchAll(/<h[123][^>]*>([\s\S]*?)<\/h[123]>/g)].map(match => visibleText(match[1]));
+    expect(headings.join("\n")).not.toMatch(/קיזוז|הנחה|MATCH|MEET|₪|%/);
+    expect(mail.subject).not.toMatch(/קיזוז|הנחה|MATCH|MEET|₪|%/);
+  });
+  it.each([1, 2, 3] as const)("explains exact MATCH500 credit followed by the approved 10% on the remainder in stage %s", stage => {
+    const mail = preview(stage);
+    const benefit = visibleText(section(mail.htmlBody, "purchase-benefit"));
+    expect(benefit).toContain("500 ₪ ששילמתם על פגישת ההיכרות לא הולכים לאיבוד");
+    expect(benefit).toContain("הם מקוזזים ממחיר קליק אישי עם הקוד MATCH500");
+    expect(benefit).toContain("10% הנחה נוספת על היתרה אחרי הקיזוז");
+    expect(benefit).toContain("הכניסה למאגר כלולה בשירות");
+    expect(benefit.indexOf("500 ₪")).toBeLessThan(benefit.indexOf("10%"));
+    expect(benefit).not.toMatch(/800|MATCH800|MEET10|CLICK10|DATABASE10|הנחת השקה/);
+    expect(mail.textBody).not.toContain("MATCH800");
+    expect(mail.textBody).toContain("10% הנחה נוספת על היתרה אחרי הקיזוז");
+    expect(mail.textBody).not.toMatch(/CLICK10|DATABASE10|הנחת השקה/);
+  });
+  it.each([1, 2, 3] as const)("keeps stage %s database alternative informative with MEET10 exclusively for database", stage => {
+    const mail = preview(stage);
+    const alternative = section(mail.htmlBody, "database-alternative");
+    expect(alternative).toContain("פרופיל ושאלון, התאמה טכנולוגית ובדיקה אנושית");
+    expect(alternative).toContain("התאמה רלוונטית והדדית");
+    expect(alternative).toContain("ללא התחייבות למספר או לקצב קבוע");
+    expect(alternative).toContain("10% הנחה על ההצטרפות למאגר בלבד עם MEET10");
+    const href = alternative.match(/href="([^"]+)"/)?.[1];
+    expect(href).toBeDefined(); const url = new URL(visibleText(href!));
+    expect(url.pathname).toBe("/join"); expect(url.searchParams.get("coupon")).toBe("MEET10");
+    expect(visibleText(section(mail.htmlBody, "personal-service"))).not.toContain("10%");
+  });
+  it.each([1, 2, 3] as const)("gives paid-database readers exact combined MATCH800 in stage %s without resale or MEET10", stage => {
+    const mail = preview(stage, true);
+    const benefit = visibleText(section(mail.htmlBody, "purchase-benefit"));
+    expect(benefit).toContain("כבר רכשתם גם פגישת היכרות וגם כניסה למאגר");
+    expect(benefit).toContain("MATCH800 מקזז בדיוק 800 ₪ ממחיר קליק אישי");
+    expect(benefit).toContain("קיזוז משולב על שתי הרכישות");
+    expect(mail.htmlBody).not.toContain('data-section="database-alternative"');
+    expect(benefit).toContain("10% הנחה נוספת על היתרה אחרי הקיזוז");
+    expect(benefit.indexOf("800 ₪")).toBeLessThan(benefit.indexOf("10%"));
+    expect(`${mail.htmlBody}\n${mail.textBody}`).not.toMatch(/MEET10|MATCH500|799|500 ₪|\/join\?|לפרטי המאגר|הצטרפות למאגר בלבד|CLICK10|DATABASE10|הנחת השקה/);
+    expect(visibleText(section(mail.htmlBody, "personal-service"))).toContain("הכניסה למאגר כלולה בשירות");
+    expect(mail.textBody).toContain(benefit.replace("הטבה כי כבר רכשתם פגישת היכרות", ""));
+  });
+  it.each([false, true])("mirrors all visible body paragraphs, bullets and CTAs in plain text (paid database: %s)", paidDatabase => {
+    for (const stage of [1, 2, 3] as const) {
+      const mail = preview(stage, paidDatabase);
+      const body = mail.htmlBody.match(/<td class="email-body"[^>]*>([\s\S]*?)<\/td>/)?.[1];
+      expect(body).toBeDefined();
+      for (const match of body!.matchAll(/<(p|li|h2|h3)[^>]*>([\s\S]*?)<\/\1>/g)) {
+        const text = visibleText(match[2].replace(/<br\s*\/?\s*>/g, "\n"));
+        for (const line of text.split("\n")) expect(mail.textBody).toContain(line.replace(" · תנאי המאגר", ""));
+      }
+      for (const match of body!.matchAll(/<a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
+        expect(mail.textBody).toContain(visibleText(match[1]));
+        expect(mail.textBody).toContain(visibleText(match[2]));
+      }
+      expect(mail.textBody).not.toMatch(/<(?:html|div|p|li|a)\b|&amp;/);
+    }
+  });
+  it.each([false, true])("keeps measured CTA URLs free of identity or tokens and includes concise terms (paid database: %s)", paidDatabase => {
+    for (const stage of [1, 2, 3] as const) {
+      const mail = preview(stage, paidDatabase);
+      const body = mail.htmlBody.match(/<td class="email-body"[^>]*>([\s\S]*?)<\/td>/)?.[1] || "";
+      const urls = [...body.matchAll(/href="([^"]+)"/g)].map(match => new URL(visibleText(match[1])));
+      const ctas = urls.filter(url => url.searchParams.has("coupon"));
+      expect(ctas).toHaveLength(paidDatabase ? 1 : 2);
+      for (const url of ctas) {
+        expect([...url.searchParams.keys()].sort()).toEqual(["coupon", "utm_campaign", "utm_content", "utm_medium", "utm_source"]);
+        expect(url.searchParams.get("utm_campaign")).toBe(POST_SESSION_JOURNEY_KEY);
+        expect(url.searchParams.get("utm_content")).toContain(`stage_${stage}_`);
+        expect(url.toString()).not.toContain(EMAIL); expect(url.toString()).not.toMatch(/token|firstName|preview|synthetic/);
+      }
+      expect(urls.some(url => url.pathname === "/terms/personal-matchmaking")).toBe(true);
+      expect(mail.textBody).toContain("הקוד כולל את הקיזוז וההנחה הנוספת, ללא שילוב קופון נוסף.");
+      expect(mail.textBody).toContain("הצעות התאמה אינן הבטחה לדייטים או לזוגיות.");
+      expect(mail.textBody).not.toMatch(/5 דייטים|5 פגישות|5 בני זוג|5 זוגיות|שלוש פגישות/);
+      expect(mail.textBody.split(/\s+/).length).toBeLessThan(250);
+      expect(mail.textBody).toContain("הסרה ממסרים שיווקיים: https://hilitcaspi.com/unsubscribe?preview=synthetic");
+      expect(external.getDb).not.toHaveBeenCalled();
+    }
   });
   it("escapes HTML first names, strips subject line breaks and supports completely offline synthetic rendering", () => {
     const mail = buildPostSessionJourneyEmail(1, { email: EMAIL, firstName: '<img src=x onerror="boom">\r\nBcc: x', paidDatabase: true, unsubscribeUrl: "https://hilitcaspi.com/unsubscribe?preview=synthetic" });

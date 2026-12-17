@@ -23,6 +23,8 @@ export interface PersonalQuoteClaims extends PersonalMatchmakingPrice {
   publicDatabaseCredit?: boolean;
   /** Additive encrypted claim; absent on every legacy quote. */
   sessionUpgradeCreditAgorot?: number;
+  /** Post-credit upgrade discount, NOT launch authorization; absent on old MATCH quotes. */
+  sessionUpgradeDiscountAgorot?: number;
 }
 function secret() {
   const value = process.env.JWT_SECRET;
@@ -51,10 +53,16 @@ export function verifyPersonalQuote(token: string, email: string, personalToken?
       (couponCode !== undefined && normalizePersonalMatchmakingCouponCode(couponCode) !== claims.couponCode)) throw new Error();
     if (isSessionUpgradeCode(claims.couponCode)) {
       const offer = SESSION_UPGRADE_OFFERS[claims.couponCode];
-      if (claims.sessionUpgradeCreditAgorot !== offer.creditAgorot || claims.amountAgorot !== offer.amountAgorot ||
+      if (claims.sessionUpgradeCreditAgorot !== offer.creditAgorot ||
         claims.baseAgorot !== PERSONAL_MATCHMAKING_LAUNCH.baseAgorot || claims.databaseCreditAgorot !== offer.creditAgorot ||
-        claims.launchDiscountAgorot !== 0 || claims.launchActive || claims.publicDatabaseCredit) throw new Error();
-    } else if (claims.sessionUpgradeCreditAgorot !== undefined) throw new Error();
+        claims.launchActive !== false || (claims.publicDatabaseCredit !== undefined && claims.publicDatabaseCredit !== false)) throw new Error();
+      // Keep the global policy version and exact old signed amounts. Only the new
+      // additive marker permits a nonzero discount in the immutable legacy slot.
+      const legacy = claims.sessionUpgradeDiscountAgorot === undefined;
+      if (legacy ? claims.launchDiscountAgorot !== 0 || claims.amountAgorot !== claims.baseAgorot - offer.creditAgorot
+        : claims.sessionUpgradeDiscountAgorot !== offer.discountAgorot || claims.launchDiscountAgorot !== offer.discountAgorot || claims.amountAgorot !== offer.amountAgorot) throw new Error();
+      if (claims.baseAgorot - claims.databaseCreditAgorot - claims.launchDiscountAgorot !== claims.amountAgorot) throw new Error();
+    } else if (claims.sessionUpgradeCreditAgorot !== undefined || claims.sessionUpgradeDiscountAgorot !== undefined) throw new Error();
     // Expiry is checked only in the reservation-winning callback. A retry must
     // retain and replay the original open process without repricing after expiry.
     return claims;
@@ -123,9 +131,10 @@ export async function quotePersonalMatchmaking(input: PersonalQuoteInput, now = 
   // The legacy immutable order's credit slot carries the ENTIRE exclusive upgrade
   // credit (500/800), never 299 plus another discount. This preserves the existing
   // base-credit-discount=paid invariant and open-process resume without a migration.
-  // The encrypted additive claim identifies its source; launch discount stays zero.
+  // The legacy discount slot carries the post-credit 10%, identified by its new
+  // encrypted claim. It does NOT reopen the launch or authorize launch stacking.
   const price = sessionUpgrade ? { ...standardPrice, amountAgorot: sessionUpgrade.amountAgorot,
-    databaseCreditAgorot: sessionUpgrade.creditAgorot, launchDiscountAgorot: 0, launchActive: false } : standardPrice;
+    databaseCreditAgorot: sessionUpgrade.creditAgorot, launchDiscountAgorot: sessionUpgrade.discountAgorot, launchActive: false } : standardPrice;
   const requiresIdentityVerification = false;
   const expiresAt = Math.min(now + PERSONAL_MATCHMAKING_LAUNCH.quoteTtlMs,
     price.launchActive || price.priorityMeeting ? PERSONAL_MATCHMAKING_LAUNCH.endsAt : Number.MAX_SAFE_INTEGER);
@@ -133,7 +142,8 @@ export async function quotePersonalMatchmaking(input: PersonalQuoteInput, now = 
     emailHmac: personalIdentityHmac(input.email), identityHmac: personalIdentityHmac(input.email, input.personalToken),
     verifiedSingleId: member?.singleId ?? null, issuedAt: now, expiresAt, couponCode: code,
     ...(publicDatabaseCredit ? { publicDatabaseCredit: true } : {}),
-    ...(sessionUpgrade ? { sessionUpgradeCreditAgorot: sessionUpgrade.creditAgorot } : {}) };
+    ...(sessionUpgrade ? { sessionUpgradeCreditAgorot: sessionUpgrade.creditAgorot,
+      sessionUpgradeDiscountAgorot: sessionUpgrade.discountAgorot } : {}) };
   return { ...price, expiresAt, requiresIdentityVerification, quoteToken: requiresIdentityVerification ? "" : signPersonalQuote(claims) };
 }
 

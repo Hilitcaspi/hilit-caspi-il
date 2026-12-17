@@ -23,6 +23,7 @@ import { resumePersonalMatchmakingCheckout } from "./personalMatchmakingResume";
 import { personalMatchmakingRouter } from "./personalMatchmakingRouter";
 import { encryptGrowReferences } from "./growPaymentAccounting";
 import type { CheckoutStatusInput } from "./checkoutPaymentStatus";
+import { PERSONAL_MATCHMAKING_LAUNCH } from "../shared/personalMatchmakingLaunch";
 
 const now = Date.parse("2026-12-10T20:00:00Z");
 const day = 24 * 60 * 60 * 1000;
@@ -147,6 +148,103 @@ describe("resumePersonalMatchmakingCheckout: original replay only", () => {
     expect(result).not.toHaveProperty("couponCode");
     expect(result.quote).toMatchObject({ amountAgorot: 225100, proposalTarget: 5, priorityMeeting: false, launchActive: false });
   });
+
+  it.each([
+    { code: "new MATCH500", credit: 50000, discount: 20500, amount: 184500 },
+    { code: "new MATCH800", credit: 80000, discount: 17500, amount: 157500 },
+    { code: "legacy MATCH500", credit: 50000, discount: 0, amount: 205000 },
+    { code: "legacy MATCH800", credit: 80000, discount: 0, amount: 175000 },
+  ].flatMap(tuple => [false, true].map(priorityMeeting => ({ ...tuple, priorityMeeting }))))(
+    "replays exact $code tuple after launch cutoff without repricing or changing priority=$priorityMeeting",
+    async ({ credit, discount, amount, priorityMeeting }) => {
+      const resumeNow = PERSONAL_MATCHMAKING_LAUNCH.endsAt + 60_000;
+      vi.setSystemTime(resumeNow);
+      const h = harness();
+      Object.assign(h.order, { base_agorot: 255000, database_credit_agorot: credit, launch_discount_agorot: discount,
+        amount_agorot: amount, launch_active: priorityMeeting ? 0 : false, priority_meeting: priorityMeeting,
+        proposal_target: priorityMeeting ? 6 : 5, created_at: resumeNow - 60_000 });
+      Object.assign(h.reservation, { created_at: resumeNow - 61_000, updated_at: resumeNow - 59_000 });
+      const snapshot = JSON.stringify({ order: h.order, reservation: h.reservation });
+
+      expect(await resumePersonalMatchmakingCheckout(proof)).toEqual({
+        attemptId, fullName: h.order.full_name, email: h.order.email, phone: h.order.phone,
+        authCode, processToken: proof.processToken, purchaseTrackingToken: proof.trackingToken,
+        quote: { amountAgorot: amount, baseAgorot: 255000, databaseCreditAgorot: credit,
+          launchDiscountAgorot: discount, proposalTarget: priorityMeeting ? 6 : 5, priorityMeeting,
+          launchActive: false, quoteToken: "resume-only", expiresAt: resumeNow + 15 * 60_000 },
+      });
+      expect(JSON.stringify({ order: h.order, reservation: h.reservation })).toBe(snapshot);
+      expect(h.execute).toHaveBeenCalledTimes(6);
+      expect(h.execute.mock.calls.every(([query]) => /^\s*SELECT\b/.test(query))).toBe(true);
+      expect(h.data.reservationReads).toBe(2);
+    },
+  );
+
+  it("replays an existing launch tuple after the launch cutoff without changing its persisted discount or flag", async () => {
+    const resumeNow = PERSONAL_MATCHMAKING_LAUNCH.endsAt + 60_000;
+    vi.setSystemTime(resumeNow);
+    const h = harness();
+    h.order.created_at = PERSONAL_MATCHMAKING_LAUNCH.endsAt - 60_000;
+    h.reservation.created_at = PERSONAL_MATCHMAKING_LAUNCH.endsAt - 61_000;
+    h.reservation.updated_at = PERSONAL_MATCHMAKING_LAUNCH.endsAt - 59_000;
+    const snapshot = JSON.stringify({ order: h.order, reservation: h.reservation });
+    expect(await resumePersonalMatchmakingCheckout(proof)).toMatchObject({ attemptId, authCode,
+      processToken: proof.processToken, purchaseTrackingToken: proof.trackingToken,
+      quote: { amountAgorot: 202590, baseAgorot: 255000, databaseCreditAgorot: 29900,
+        launchDiscountAgorot: 22510, launchActive: true, priorityMeeting: true, proposalTarget: 6 } });
+    expect(JSON.stringify({ order: h.order, reservation: h.reservation })).toBe(snapshot);
+    expect(h.execute).toHaveBeenCalledTimes(6);
+  });
+
+  it.each([
+    { kind: "mixed MATCH500 credit / MATCH800 discount", credit: 50000, discount: 17500 },
+    { kind: "mixed MATCH800 credit / MATCH500 discount", credit: 80000, discount: 20500 },
+    { kind: "MATCH500 base one agora higher", base: 255001, credit: 50000, discount: 20500 },
+    { kind: "MATCH500 base one agora lower", base: 254999, credit: 50000, discount: 20500 },
+    { kind: "MATCH800 base one agora higher", base: 255001, credit: 80000, discount: 17500 },
+    { kind: "MATCH800 base one agora lower", base: 254999, credit: 80000, discount: 17500 },
+    { kind: "MATCH500 credit one agora higher", credit: 50001, discount: 20500 },
+    { kind: "MATCH500 credit one agora lower", credit: 49999, discount: 20500 },
+    { kind: "MATCH800 credit one agora higher", credit: 80001, discount: 17500 },
+    { kind: "MATCH800 credit one agora lower", credit: 79999, discount: 17500 },
+    { kind: "MATCH500 discount one agora higher", credit: 50000, discount: 20501 },
+    { kind: "MATCH500 discount one agora lower", credit: 50000, discount: 20499 },
+    { kind: "MATCH800 discount one agora higher", credit: 80000, discount: 17501 },
+    { kind: "MATCH800 discount one agora lower", credit: 80000, discount: 17499 },
+    { kind: "arbitrary positive discount with MATCH500 credit", credit: 50000, discount: 1 },
+    { kind: "arbitrary positive discount with MATCH800 credit", credit: 80000, discount: 1 },
+    { kind: "nonlaunch public CLICK discount", credit: 0, discount: 25500 },
+    { kind: "nonlaunch public DATABASE10 discount", credit: 29900, discount: 22510 },
+    { kind: "unrecognized credit with MATCH500 discount", credit: 29900, discount: 20500 },
+    { kind: "unrecognized credit with MATCH800 discount", credit: 100000, discount: 17500 },
+  ])("rejects arithmetic-balanced nonlaunch tuple: $kind", async ({ credit, discount, ...tuple }) => {
+    const h = harness();
+    const base = tuple.base ?? 255000;
+    Object.assign(h.order, { base_agorot: base, database_credit_agorot: credit, launch_discount_agorot: discount,
+      amount_agorot: base - credit - discount, launch_active: false });
+    expect(h.order.base_agorot - h.order.database_credit_agorot - h.order.launch_discount_agorot).toBe(h.order.amount_agorot);
+    const snapshot = JSON.stringify({ order: h.order, reservation: h.reservation });
+    await reject("CONFLICT");
+    expect(h.execute).toHaveBeenCalledTimes(1);
+    expect(h.execute.mock.calls[0][0]).toMatch(/^\s*SELECT\b/);
+    expect(h.data.reservationReads).toBe(0);
+    expect(JSON.stringify({ order: h.order, reservation: h.reservation })).toBe(snapshot);
+  });
+
+  it.each([
+    { code: "MATCH500", credit: 50000, discount: 20500, amount: 184500 },
+    { code: "MATCH800", credit: 80000, discount: 17500, amount: 157500 },
+  ].flatMap(tuple => [-1, 1].map(delta => ({ ...tuple, delta }))))(
+    "rejects $code amount changed by $delta agora without changing the exact credit/discount",
+    async ({ credit, discount, amount, delta }) => {
+      const h = harness();
+      Object.assign(h.order, { database_credit_agorot: credit, launch_discount_agorot: discount,
+        amount_agorot: amount + delta, launch_active: false });
+      await reject("CONFLICT");
+      expect(h.execute).toHaveBeenCalledTimes(1);
+      expect(h.data.reservationReads).toBe(0);
+    },
+  );
 
   it.each([
     { expectedProduct: "database" }, { trackingToken: "x".repeat(64) }, { trackingToken: "A".repeat(64) },

@@ -120,5 +120,7 @@ export async function validateSessionUpgradeCoupon(input: {
     return { valid: false, error: "לא ניתן לאמת את ההטבה לפרטי הרכישה" };
   }
   const offer = SESSION_UPGRADE_OFFERS[code];
-  return { valid: true, code, discountAmount: offer.creditAgorot / 100, fixedPrice: offer.amountAgorot / 100 };
+  // Advisory reduction is measured from 2550 ILS, not just the upgrade credit.
+  // fixedPrice remains authoritative; a generic 10% on the base would be wrong.
+  return { valid: true, code, discountAmount: (offer.creditAgorot + offer.discountAgorot) / 100, fixedPrice: offer.amountAgorot / 100 };
 }

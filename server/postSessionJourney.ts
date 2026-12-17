@@ -8,7 +8,7 @@ import { renderTemplate, type EmailTemplate } from "./emailTemplates";
 import { getSessionUpgradeEligibility } from "./sessionUpgradeOffers";
 import { isIsraeliProductionMeasurementRuntime } from "../shared/metaPurchasePolicy";
 import { dnaEmailConsentKey } from "./dnaEmailConsent";
-import { MEET10_OFFER, recommendedSessionUpgradeCode, type SessionUpgradeEligibility } from "../shared/sessionUpgradeOffers";
+import { MEET10_OFFER, SESSION_UPGRADE_OFFERS, recommendedSessionUpgradeCode, type SessionUpgradeEligibility } from "../shared/sessionUpgradeOffers";
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -104,34 +104,43 @@ export function buildPostSessionJourneyEmail(stage: PostSessionStage, context: P
   const firstName = (context.firstName || "").replace(/[\r\n]/g, " ").trim().slice(0, 60);
   const greeting = firstName ? `שלום ${firstName},` : "שלום,";
   const clickCode = context.paidDatabase ? "MATCH800" : "MATCH500";
-  const credit = context.paidDatabase ? 800 : 500;
   const clickUrl = offerUrl("/personal-matchmaking", clickCode, stage);
   const databaseUrl = offerUrl("/join", MEET10_OFFER.code, stage);
   const unsubscribe = context.unsubscribeUrl || buildSignedUnsubscribeUrl({ email: context.email });
-  const headlines = ["תנו לי למצוא לכם אהבה", "המאגר או קליק אישי — מה מתאים לכם?", "הצעד הבא יכול להיות קצת יותר אישי"];
+  const headlines = ["קליק אישי — תנו לי לחפש בשבילכם", "מה מקבלים בקליק אישי, מעבר למאגר?", "הזמנה אישית להצטרף לקליק אישי"];
   const subject = `${firstName ? `${firstName}, ` : ""}${headlines[stage - 1]}`;
   const intros = [
-    "מאז שרכשתם את פגישת ההיכרות עבר לפחות שבוע, ורציתי לספר לכם על קליק אישי. יצרתי את המסלול למי שרוצים שאהיה שם לא רק כדי להקשיב ולכוון, אלא גם כדי לחפש עבורם, בעצמי, אנשים שהייתי רוצה שיכירו. אם עוד לא נפגשנו, נתאם את הפגישה בנפרד.",
-    "לא כולם צריכים את אותו סוג של עזרה בדרך לזוגיות. יש מי שרוצים לפתוח עוד אפשרויות להיכרות דרך המאגר, ויש מי שרוצים שאכיר אותם לעומק ואחפש עבורם בעצמי. הנה ההבדל, כדי שתוכלו לבחור את מה שנכון לכם.",
-    "רציתי להשאיר לכם תזכורת קטנה, לפני שאסיים את סדרת המיילים הזו. הרצון בקשר טוב לא מחייב לעשות הכול לבד. אם מתאים לכם שאהיה יותר מעורבת בחיפוש, קליק אישי נועד בדיוק בשביל זה — וההטבה בעקבות רכישת הפגישה מחכה לכם בקופה.",
+    "רציתי לספר לכם על קליק אישי. זה השירות הכי מלא והכי אישי שלי: אני מכירה אתכם ומחפשת בעצמי אנשים שאשמח שתכירו. אם עוד לא נפגשנו, נתאם את הפגישה.",
+    "המאגר פותח אפשרויות להיכרות דרך הפרופיל והשאלון שלכם. בקליק אישי יש גם היכרות אישית איתי וחיפוש שלי עבורכם. אני בוחרת בעצמי את ההצעות, לפי מי שאתם והקשר שאתם מחפשים.",
+    "רציתי להזמין אתכם שוב, באופן אישי, לקליק אישי. אם מתאים לכם שאכיר אתכם ואהיה מעורבת יותר בחיפוש, אשמח לעשות את הדרך הזו איתכם. אפשר לקרוא על השירות בנחת ולבחור אם הוא מתאים לכם.",
   ];
-  const databaseCopy = [
-    "מעדיפים להתחיל מהמאגר? הפרופיל והשאלון שלכם עוזרים לנו לבדוק אפשרויות להיכרות. קוד MEET10 מעניק לכם 10% הנחה בהצטרפות.",
-    "המאגר משלב פרופיל ושאלון, התאמה טכנולוגית ובדיקה אנושית. הצעות נשלחות כשנמצאת התאמה רלוונטית והדדית, בלי התחייבות למספר או לקצב קבוע. ההטבה שלכם: 10% הנחה עם MEET10.",
-    "גם המאגר נשאר אפשרות, אם זה הצעד שמתאים לכם עכשיו. בהצטרפות תוכלו להחיל את MEET10 ולקבל 10% הנחה.",
-  ][stage - 1];
-  const clickDescriptions = [
-    "פגישה אישית איתי, ואחריה חיפוש ובחירה שלי: לפחות 5 הצעות התאמה במשך 3 חודשים ממועד הפגישה בפועל. אם לא הושלמו 5, אני ממשיכה לחפש עד השלמתן, ללא תשלום נוסף. הכניסה למאגר כלולה.",
-    "בקליק אישי אני מכירה אתכם בפגישה אישית ובוחרת בעצמי לפחות 5 הצעות התאמה במשך 3 חודשים ממועד הפגישה בפועל. אם נדרש עוד זמן להשלמת 5 ההצעות, החיפוש נמשך ללא תוספת תשלום. המאגר כלול, עם שכבה אישית נוספת שלי.",
-    "אני מחפשת ובוחרת עבורכם באופן אישי לפחות 5 הצעות התאמה במשך 3 חודשים ממועד הפגישה בפועל. אם נדרש עוד זמן להשלמתן, אמשיך ללא תשלום נוסף. המאגר כלול גם הוא במסלול.",
+  const clickTitle = "קליק אישי · השירות הכי מלא והכי אישי שלי";
+  const serviceBenefits = [
+    "פגישה אישית של 60 דקות איתי, הילית כספי, כדי להכיר אתכם ואת הקשר שאתם מחפשים.",
+    "הכניסה למאגר כלולה בשירות.",
+    "לפחות 5 הצעות התאמה שאני בוחרת עבורכם באופן אישי, במשך 3 חודשים ממועד הפגישה בפועל.",
+    "אם לא הושלמו 5 ההצעות בתקופה הזו, אני ממשיכה לחפש עד להשלמתן, ללא תשלום נוסף.",
   ];
-  const clickCopy = `${clickDescriptions[stage - 1]} ${context.paidDatabase ? "כבר רכשתם גם פגישה וגם מאגר? הקוד MATCH800 מקזז בדיוק 800 ₪" : "את 500 השקלים ששילמתם על פגישת ההיכרות אפשר לקזז ממחיר המסלול עם MATCH500"}${context.paidDatabase ? " ממחיר המסלול." : "."}`;
-  const boundary = "ללא כפל הטבות. מדובר בהצעות התאמה, ולא בהבטחה לדייטים או לזוגיות. פרטי ההטבה ותנאי השירות בעמוד ההצטרפות.";
+  const benefitTitle = "הטבה כי כבר רכשתם פגישת היכרות";
+  const additionalBenefit = `בנוסף מקבלים ${SESSION_UPGRADE_OFFERS[clickCode].discountPercent}% הנחה נוספת על היתרה אחרי הקיזוז. הכניסה למאגר כלולה בשירות.`;
+  const benefitCopy = context.paidDatabase
+    ? `כבר רכשתם גם פגישת היכרות וגם כניסה למאגר. לכן הקוד MATCH800 מקזז בדיוק 800 ₪ ממחיר קליק אישי, קיזוז משולב על שתי הרכישות. ${additionalBenefit}`
+    : `500 ₪ ששילמתם על פגישת ההיכרות לא הולכים לאיבוד. הם מקוזזים ממחיר קליק אישי עם הקוד MATCH500. ${additionalBenefit}`;
+  const databaseTitle = "המאגר · אפשרות נוספת להיכרות";
+  const databaseCopy = "המאגר משלב פרופיל ושאלון, התאמה טכנולוגית ובדיקה אנושית. הצעות נשלחות כשנמצאת התאמה רלוונטית והדדית, ללא התחייבות למספר או לקצב קבוע. לרוכשי הפגישה: 10% הנחה על ההצטרפות למאגר בלבד עם MEET10.";
+  const clickLabel = ["תנו לי לחפש בשבילכם", "לראות איך קליק אישי עובד", "לפרטי קליק אישי והצטרפות"][stage - 1];
+  const databaseLabel = "לפרטי המאגר";
+  const boundary = "הקוד כולל את הקיזוז וההנחה הנוספת, ללא שילוב קופון נוסף. הצעות התאמה אינן הבטחה לדייטים או לזוגיות.";
+  const clickTermsUrl = `${SITE}/terms/personal-matchmaking`;
+  const databaseTermsUrl = `${SITE}/terms/database`;
   const cta = (url: string, label: string, secondary = false) => `<a href="${escape(url)}" style="display:block;box-sizing:border-box;text-align:center;background:${secondary ? "#ffffff" : "#ffe27c"};color:#191265!important;border:2px solid ${secondary ? "#191265" : "#ffe27c"};border-radius:12px;padding:14px 18px;min-height:48px;text-decoration:none;font-size:16px;font-weight:bold;line-height:1.5;margin:18px 0 0">${escape(label)}</a>`;
-  const card = (title: string, text: string, url: string, label: string, secondary = false) => `<div style="background:#f9f6f0;border:1px solid #e7dfce;border-radius:14px;padding:22px;margin:22px 0"><h2 style="font-size:21px;line-height:1.45;margin:0 0 12px;color:#191265">${title}</h2><p style="margin:0;line-height:1.85">${escape(text)}</p>${cta(url, label, secondary)}</div>`;
-  const content = `<p>${escape(greeting)}</p><h2 style="font-size:26px;line-height:1.4;margin:14px 0 22px">${escape(headlines[stage - 1])}</h2><p>${escape(intros[stage - 1])}</p>${card(`קליק אישי · קיזוז של ${credit} ₪`, clickCopy, clickUrl, stage === 1 ? "תנו להילית לחפש בשבילי" : "לגלות את קליק אישי")}${!context.paidDatabase ? card("המאגר · 10% הנחה", databaseCopy, databaseUrl, "לפרטי המאגר עם MEET10", true) : ""}<p style="margin-top:25px">באהבה,<br><strong>הילית כספי</strong></p><p style="font-size:12px;line-height:1.75;color:#625d70">${escape(boundary)}</p>`;
+  const serviceCard = `<div data-section="personal-service" style="background:#f9f6f0;border:1px solid #e7dfce;border-radius:14px;padding:22px;margin:22px 0 16px"><h2 style="font-size:21px;line-height:1.45;margin:0 0 12px;color:#191265">${escape(clickTitle)}</h2><ul style="margin:0;padding:0 20px 0 0;line-height:1.8">${serviceBenefits.map(text => `<li style="margin:0 0 10px">${escape(text)}</li>`).join("")}</ul>${cta(clickUrl, clickLabel)}</div>`;
+  const benefitBox = `<div data-section="purchase-benefit" style="background:#f9f6f0;border:1px solid #e7dfce;border-radius:12px;padding:16px 18px;margin:0 0 22px;font-size:14px;line-height:1.75"><h3 style="font-size:15px;line-height:1.5;margin:0 0 8px;color:#191265">${escape(benefitTitle)}</h3><p style="margin:0">${escape(benefitCopy)}</p></div>`;
+  const databaseCard = !context.paidDatabase ? `<div data-section="database-alternative" style="background:#f9f6f0;border:1px solid #e7dfce;border-radius:14px;padding:22px;margin:22px 0"><h2 style="font-size:21px;line-height:1.45;margin:0 0 12px;color:#191265">${escape(databaseTitle)}</h2><p style="margin:0;line-height:1.85">${escape(databaseCopy)}</p>${cta(databaseUrl, databaseLabel, true)}</div>` : "";
+  const termsLinks = `<a href="${escape(clickTermsUrl)}" style="color:#625d70;text-decoration:underline">תנאי קליק אישי</a>${!context.paidDatabase ? ` · <a href="${escape(databaseTermsUrl)}" style="color:#625d70;text-decoration:underline">תנאי המאגר</a>` : ""}`;
+  const content = `<p>${escape(greeting)}</p><h2 style="font-size:26px;line-height:1.4;margin:14px 0 22px">${escape(headlines[stage - 1])}</h2><p>${escape(intros[stage - 1])}</p>${serviceCard}${benefitBox}${databaseCard}<p style="margin-top:25px">באהבה,<br><strong>הילית כספי</strong></p><p style="font-size:12px;line-height:1.75;color:#625d70">${escape(boundary)}<br>${termsLinks}</p>`;
   const htmlBody = `<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>@media(max-width:480px){.email-body{padding:24px 20px!important}.email-header{padding:25px 20px!important}}</style></head><body style="margin:0;padding:0;background:#f0eadc;font-family:Arial,sans-serif;color:#191265;direction:rtl"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center"><table role="presentation" width="600" cellspacing="0" cellpadding="0" style="width:100%;max-width:600px;background:#ffffff"><tr><td class="email-header" style="padding:32px 30px;text-align:center;background:#191265"><img src="${PHOTO}" width="64" height="64" alt="הילית כספי" style="width:64px;height:64px;border-radius:50%;object-fit:cover;border:3px solid #e8d9b5"><h1 style="color:#f0eadc;font-size:23px;margin:13px 0 5px">הילית כספי</h1><p style="color:#e4dfed;font-size:13px;margin:0">Relationship Expert &amp; Matchmaker</p></td></tr><tr><td class="email-body" style="padding:34px 36px;text-align:right;font-size:16px;line-height:1.85">${content}</td></tr><tr><td style="background:#191265;padding:24px;text-align:center;color:#e4dfed;font-size:12px;line-height:1.8">הילית כספי · קיבלתם מייל זה על בסיס הסכמה לקבלת עדכונים.<br><a href="${escape(unsubscribe)}" style="color:#f0eadc;text-decoration:underline">הסרה ממסרים שיווקיים</a></td></tr></table></td></tr></table></body></html>`;
-  const textBody = `${greeting}\n\n${headlines[stage - 1]}\n\n${intros[stage - 1]}\n\n${clickCopy}\n${clickUrl}\n\n${!context.paidDatabase ? `${databaseCopy}\n${databaseUrl}\n\n` : ""}באהבה,\nהילית כספי\n\n${boundary}\n\nהסרה ממסרים שיווקיים: ${unsubscribe}`;
+  const textBody = `${greeting}\n\n${headlines[stage - 1]}\n\n${intros[stage - 1]}\n\n${clickTitle}\n${serviceBenefits.map(text => `• ${text}`).join("\n")}\n${clickLabel}: ${clickUrl}\n\n${benefitTitle}\n${benefitCopy}\n\n${!context.paidDatabase ? `${databaseTitle}\n${databaseCopy}\n${databaseLabel}: ${databaseUrl}\n\n` : ""}באהבה,\nהילית כספי\n\n${boundary}\nתנאי קליק אישי: ${clickTermsUrl}${!context.paidDatabase ? `\nתנאי המאגר: ${databaseTermsUrl}` : ""}\n\nהילית כספי · קיבלתם מייל זה על בסיס הסכמה לקבלת עדכונים.\nהסרה ממסרים שיווקיים: ${unsubscribe}`;
   // Existing common renderer is retained; content is already escaped, with no
   // untrusted template substitutions or replacement of the signed footer.
   return renderTemplate({ subject, htmlBody, textBody }, {});

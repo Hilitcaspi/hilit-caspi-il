@@ -1,7 +1,8 @@
 /** Upgrade pricing only. These codes never prove ownership of a profile or Plus. */
 export const SESSION_UPGRADE_OFFERS = {
-  MATCH500: { product: "personal_matchmaking", creditAgorot: 50000, amountAgorot: 205000 },
-  MATCH800: { product: "personal_matchmaking", creditAgorot: 80000, amountAgorot: 175000 },
+  // The 10% discount applies AFTER the entire exclusive upgrade credit.
+  MATCH500: { product: "personal_matchmaking", creditAgorot: 50000, discountPercent: 10, discountAgorot: 20500, amountAgorot: 184500 },
+  MATCH800: { product: "personal_matchmaking", creditAgorot: 80000, discountPercent: 10, discountAgorot: 17500, amountAgorot: 157500 },
 } as const;
 
 export type SessionUpgradeCode = keyof typeof SESSION_UPGRADE_OFFERS;

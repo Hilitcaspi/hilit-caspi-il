@@ -1,5 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { TRPCError } from "@trpc/server";
+import { PERSONAL_MATCHMAKING_LAUNCH } from "../shared/personalMatchmakingLaunch";
+import { SESSION_UPGRADE_OFFERS } from "../shared/sessionUpgradeOffers";
 import { checkoutStatusInputSchema, type CheckoutStatusInput } from "./checkoutPaymentStatus";
 import { getDb } from "./db";
 import { decryptGrowReferences } from "./growPaymentAccounting";
@@ -84,7 +86,15 @@ export async function resumePersonalMatchmakingCheckout(input: CheckoutStatusInp
         (order.proposal_target !== 5 && order.proposal_target !== 6)) conflict();
     const priorityMeeting = boolean(order.priority_meeting);
     const launchActive = boolean(order.launch_active);
-    if (order.proposal_target !== (priorityMeeting ? 6 : 5) || (!launchActive && order.launch_discount_agorot !== 0)) conflict();
+    // MATCH discounts are immutable upgrade pricing, not an active launch. Keep
+    // legacy zero-discount orders valid; only these exact positive tuples qualify.
+    const exactUpgradeTuple = order.base_agorot === PERSONAL_MATCHMAKING_LAUNCH.baseAgorot &&
+      Object.values(SESSION_UPGRADE_OFFERS).some(offer =>
+        order.database_credit_agorot === offer.creditAgorot &&
+        order.launch_discount_agorot === offer.discountAgorot &&
+        order.amount_agorot === offer.amountAgorot);
+    if (order.proposal_target !== (priorityMeeting ? 6 : 5) ||
+        (!launchActive && order.launch_discount_agorot !== 0 && !exactUpgradeTuple)) conflict();
 
     const reservations = await select(client, RESERVATION_SQL, [proof.processToken]);
     if (reservations.length !== 1) conflict();
