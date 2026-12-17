@@ -386,7 +386,26 @@ describe("brand, honest meeting language, offers and safe preview", () => {
     expect(mails[1].textBody).toContain("אני בוחרת בעצמי את ההצעות");
     expect(mails[2].subject).toContain("הזמנה אישית"); expect(mails[2].textBody).toContain("רציתי להזמין אתכם שוב, באופן אישי");
     expect(mails[2].textBody).toContain("אפשר לקרוא על השירות בנחת");
-    for (const mail of mails) expect(`${mail.subject}\n${mail.textBody}`).not.toMatch(/עד חצות|ההטבה מסתיימת|פג תוקף|הזדמנות אחרונה|רק היום|נותרו \d|מאז שנפגשנו|הפגישה שכבר התקיימה|פגישה נוספת|פגישה שנייה|מתקזז אוטומטית/);
+    for (const mail of mails) expect(`${mail.subject}\n${mail.textBody}`).not.toMatch(/עד חצות|ההטבה מסתיימת|פג תוקף|הזדמנות אחרונה|רק היום|נותרו \d|מאז שנפגשנו|הפגישה שכבר התקיימה|פגישה שנייה|מתקזז אוטומטית/);
+  });
+  it.each(([1, 2, 3] as const).flatMap(stage => [false, true].map(paidDatabase => ({ stage, paidDatabase }))))("clarifies no additional meeting is needed below the benefit in stage $stage (paid database: $paidDatabase)", ({ stage, paidDatabase }) => {
+    const mail = preview(stage, paidDatabase);
+    const clarification = "כבר הייתם בפגישה ולא רוצים פגישה נוספת? אפשר להמשיך בלעדיה. עלות הפגישה ששולמה מתקזזת ממחיר קליק אישי.";
+    const benefit = section(mail.htmlBody, "purchase-benefit");
+    expect(benefit).toContain('data-section="meeting-clarification"');
+    expect(visibleText(benefit)).toContain(clarification);
+    expect(mail.textBody).toContain(clarification);
+    expect(mail.textBody.split(clarification)).toHaveLength(2);
+    expect(benefit.indexOf("10% הנחה נוספת על היתרה אחרי הקיזוז")).toBeLessThan(benefit.indexOf(clarification));
+    expect(mail.textBody.indexOf("10% הנחה נוספת על היתרה אחרי הקיזוז")).toBeLessThan(mail.textBody.indexOf(clarification));
+    // The only mention is the conditional question followed by an explicit opt-out,
+    // not a new meeting entitlement or a second deduction on top of MATCH.
+    expect(mail.textBody.match(/פגישה נוספת/g)).toHaveLength(1);
+    expect(mail.subject).not.toMatch(/פגישה נוספת|פגישה שנייה/);
+    expect(mail.textBody).not.toMatch(/תקבלו פגישה נוספת|כולל פגישה נוספת|חייבים פגישה|נדרשת פגישה נוספת|נתאם פגישה נוספת|קיזוז נוסף|קיזוז כפול|מאז שנפגשנו/);
+    expect(`${mail.subject}\n${visibleText(mail.htmlBody)}\n${mail.textBody}`).not.toMatch(/[—–]|\p{Script=Hebrew}\s*\/\s*\p{Script=Hebrew}/u);
+    expect(mail.textBody.split(/\s+/).length).toBeLessThan(250);
+    expect(external.getDb).not.toHaveBeenCalled();
   });
   it.each([1, 2, 3] as const)("leads stage %s with complete personal service and a service CTA, before a separate small benefit box", stage => {
     const mail = preview(stage);
@@ -449,7 +468,9 @@ describe("brand, honest meeting language, offers and safe preview", () => {
     expect(benefit.indexOf("800 ₪")).toBeLessThan(benefit.indexOf("10%"));
     expect(`${mail.htmlBody}\n${mail.textBody}`).not.toMatch(/MEET10|MATCH500|799|500 ₪|\/join\?|לפרטי המאגר|הצטרפות למאגר בלבד|CLICK10|DATABASE10|הנחת השקה/);
     expect(visibleText(section(mail.htmlBody, "personal-service"))).toContain("הכניסה למאגר כלולה בשירות");
-    expect(mail.textBody).toContain(benefit.replace("הטבה כי כבר רכשתם פגישת היכרות", ""));
+    const benefitParagraphs = [...section(mail.htmlBody, "purchase-benefit").matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map(match => visibleText(match[1]));
+    expect(benefitParagraphs).toHaveLength(2);
+    for (const paragraph of benefitParagraphs) expect(mail.textBody).toContain(paragraph);
   });
   it.each([false, true])("mirrors all visible body paragraphs, bullets and CTAs in plain text (paid database: %s)", paidDatabase => {
     for (const stage of [1, 2, 3] as const) {
