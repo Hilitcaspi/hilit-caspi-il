@@ -788,10 +788,15 @@ async function startServer() {
         minMarketingGapHours: settings.minMarketingGapHours,
         eligibleCreatedAfter: settings.launchedAt ?? undefined,
       });
+      const { processPostSessionJourney } = await import("../postSessionJourney");
+      const postSessionJourney = await processPostSessionJourney({
+        limit: 30,
+        minMarketingGapHours: settings.minMarketingGapHours,
+      });
       const now = Date.now();
       await db.update(lifecycleMarketingSettings).set({ updatedAt: now })
         .where(eq(lifecycleMarketingSettings.id, settings.id));
-      res.json({ success: true, enabled: true, recoveryQueued, sent, matchReminderEmails });
+      res.json({ success: true, enabled: true, recoveryQueued, sent, matchReminderEmails, postSessionJourney });
     } catch (err) {
       console.error("[LifecycleAutomation] Error:", err);
       void sendErrorAlert({ source: "express:lifecycle-automation", error: err, context: { route: req.path } });

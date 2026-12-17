@@ -22,6 +22,7 @@ function harness(options: { authError?: boolean; role?: string; orphan?: boolean
   const reminder = vi.fn(async () => { if (options.reminderError) throw new Error("synthetic failure"); return 3; });
   const recovery = vi.fn(async () => 2);
   const pending = vi.fn(async () => 4);
+  const postSession = vi.fn(async () => ({ sent: 1 }));
   const update = vi.fn(async () => undefined);
   const settings = { id: 7, isEnabled: options.enabled !== false, launchedAt: 100, minMarketingGapHours: 48 };
   const table = { name: "name", lifecycleCronTaskUid: "uid", id: "id" };
@@ -37,13 +38,14 @@ function harness(options: { authError?: boolean; role?: string; orphan?: boolean
     console: { error: vi.fn() }, fetch: () => { throw new Error("Network forbidden"); },
     __imports: async (path: string) => path.includes("drizzle/schema")
       ? { lifecycleMarketingSettings: table }
+      : path.includes("postSessionJourney") ? { processPostSessionJourney: postSession }
       : { processCartAbandonment: recovery, processPendingEmails: pending },
   };
   const compiled = ts.transpileModule(`globalThis.handler = ${callback.replace(/await import\("([^"]+)"\)/g, 'await __imports("$1")')};`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
   vm.runInNewContext(compiled, sandbox);
-  return { run: () => sandbox.handler({ headers: {}, body: { taskUid: "untrusted" }, path: "/api/scheduled/lifecycle-automation" }, response), response, reminder, recovery, pending, update };
+  return { run: () => sandbox.handler({ headers: {}, body: { taskUid: "untrusted" }, path: "/api/scheduled/lifecycle-automation" }, response), response, reminder, recovery, pending, postSession, update };
 }
 
 describe("same match reminder worker in existing managed lifecycle heartbeat", () => {
@@ -59,6 +61,7 @@ describe("same match reminder worker in existing managed lifecycle heartbeat", (
     const h = harness({ enabled: false }); await h.run();
     expect(h.reminder).toHaveBeenCalledOnce(); expect(h.recovery).not.toHaveBeenCalled();
     expect(h.pending).not.toHaveBeenCalled(); expect(h.update).not.toHaveBeenCalled();
+    expect(h.postSession).not.toHaveBeenCalled();
     expect(h.response.body).toMatchObject({ enabled: false, matchReminderEmails: 3 });
   });
   it("keeps existing recovery and pending-mail work intact and returns aggregate reminder count", async () => {
@@ -66,7 +69,8 @@ describe("same match reminder worker in existing managed lifecycle heartbeat", (
     expect(h.reminder).toHaveBeenCalledOnce(); expect(h.recovery).toHaveBeenCalledWith({ eligibleAfter: 100 });
     expect(h.pending).toHaveBeenCalledWith({ minMarketingGapHours: 48, eligibleCreatedAfter: 100 });
     expect(h.update).toHaveBeenCalledOnce();
-    expect(h.response.body).toMatchObject({ success: true, recoveryQueued: 2, sent: 4, matchReminderEmails: 3 });
+    expect(h.postSession).toHaveBeenCalledWith({ limit: 30, minMarketingGapHours: 48 });
+    expect(h.response.body).toMatchObject({ success: true, recoveryQueued: 2, sent: 4, matchReminderEmails: 3, postSessionJourney: { sent: 1 } });
   });
   it("allows the existing admin path without bypassing stored row validation", async () => {
     const h = harness({ role: "admin" }); await h.run(); expect(h.reminder).toHaveBeenCalledOnce();

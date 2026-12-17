@@ -14,6 +14,7 @@ import { trackLead } from "@/lib/metaPixel";
 import { gaGenerateLead, gaQuizComplete } from "@/lib/ga";
 import { getFirstTouchAcquisition, getLastUtmAcquisition } from "@/lib/acquisitionTracking";
 import DnaResultProfileCard from "@/components/DnaResultProfileCard";
+import DnaPersonalMatchmakingOffer from "@/components/DnaPersonalMatchmakingOffer";
 import { track } from "@/lib/track";
 import { buildDnaJoinReturnHref } from "@shared/dnaResultNavigation";
 import {
@@ -647,6 +648,7 @@ export default function DnaQuiz() {
           email: captureForm.email,
           phone: captureForm.phone,
           source: "dna_quiz",
+          emailMarketingConsent: true,
           quizSessionId: sessionId.current,
           gender,
           dnaType: tiebreakerAnswer ?? (pendingAnswers.length === 20 ? (Object.entries({
@@ -967,7 +969,7 @@ export default function DnaQuiz() {
                       <div className="w-5 h-5 rounded-full bg-white/20 border border-white/40 text-white text-xs font-black flex items-center justify-center flex-shrink-0 mt-0.5">2</div>
                       <div>
                         <p className="text-white text-sm font-bold">שאלון מדעי ואישיות</p>
-                        <p className="text-white/60 text-xs">אחרי הרישום תקבל/י קישור לשאלון מעמיק שמאפשר לי להתאים לך בדיוק. ממלאים בסביבה שקטה, לוקח כ-15 דקות.</p>
+                        <p className="text-white/60 text-xs">אחרי הרישום יישלח אליכם קישור לשאלון מעמיק שמאפשר לי לבחור התאמות מדויקות יותר. כדאי למלא בסביבה שקטה, במשך כ־15 דקות.</p>
                       </div>
                     </div>
                   </div>
@@ -1056,6 +1058,11 @@ export default function DnaQuiz() {
               </a>
             </div>
           </motion.div>
+          {returnTo !== "join" && <DnaPersonalMatchmakingOffer onContinue={() => track({
+            eventType: "product_click",
+            page: "/dna-quiz",
+            metadata: { placement: "result_personal_matchmaking", product: "personal_matchmaking", destination: "personal-matchmaking", from: "dna_result" },
+          })}/>}
         </div>
       </div>
     );

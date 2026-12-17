@@ -1165,6 +1165,7 @@ export const appRouter = router({
         dnaType: z.enum(["leader", "romantic", "free_spirit", "anchor"]).optional(),
         quizSessionId: z.string().optional(),
         source: z.enum(["dna_quiz", "guide_form", "direct", "referral", "instagram", "podcast", "meta_lead_guide", "meta_lead_dna", "meta_lead_call", "press_article"]).optional(),
+        emailMarketingConsent: z.literal(true).optional(),
         firstTouch: acquisitionInputSchema.optional(),
         utmSource: z.string().max(100).optional(),
         utmMedium: z.string().max(100).optional(),
@@ -1229,6 +1230,10 @@ export const appRouter = router({
           leadId = (inserted as any)[0].insertId as number;
         }
 
+        if (input.source === "dna_quiz" && input.emailMarketingConsent === true) {
+          const { recordDnaEmailConsent } = await import("./dnaEmailConsent");
+          await recordDnaEmailConsent({ email: input.email, confirmed: true }, db, nowTs);
+        }
         await recordAcquisitionSafely(input.email, input.firstTouch);
 
         // notifyOwner removed, DNA lead notifications disabled
@@ -8009,6 +8014,10 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
       }))
       .mutation(async ({ input }) => {
         const requested = input.code.trim().toUpperCase();
+        const { isSessionUpgradeCoupon, validateSessionUpgradeCoupon } = await import("./sessionUpgradeOffers");
+        if (isSessionUpgradeCoupon(requested)) {
+          return validateSessionUpgradeCoupon({ code: requested, product: input.product, email: input.email });
+        }
         if (requested === NOVEMBER_COUPON_CODE && !isNovemberCouponAllowed(input.product)) {
           return { valid: false as const, error: NOVEMBER_COUPON_ERROR };
         }
@@ -8448,6 +8457,15 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
             personalQuoteBinding: personalQuote ? JSON.stringify([personalQuote.amountAgorot, personalQuote.databaseCreditAgorot, personalQuote.launchDiscountAgorot, personalQuote.proposalTarget, personalQuote.priorityMeeting, personalQuote.launchActive, personalQuote.verifiedSingleId, personalQuote.identityHmac, personalQuote.couponCode]) : undefined,
           }),
         }, async () => {
+        // This callback runs only for a NEW reservation. Replays keep the exact
+        // original provider process, rather than changing its price or eligibility.
+        let sessionUpgradeFixedPrice: number | undefined;
+        if (reservedCode === "MEET10") {
+          const { validateSessionUpgradeCoupon } = await import("./sessionUpgradeOffers");
+          const offer = await validateSessionUpgradeCoupon({ code: reservedCode, product: input.product, email: normalizedCheckoutEmail });
+          if (!offer.valid) throw new TRPCError({ code: "PRECONDITION_FAILED", message: offer.error });
+          sessionUpgradeFixedPrice = offer.fixedPrice;
+        }
         const paymentTracking = createPurchaseTrackingIdentity();
         let paymentTrackingSaved = false;
         const preparedPersonalOrderId = personalQuote ? await preparePersonalMatchmakingOrder(personalQuote, {
@@ -8652,7 +8670,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         if (validatedRecoveryCode) finalSum = recoveryFixedPrice;
         if (choose50FixedPrice !== undefined) finalSum = choose50FixedPrice;
         if (personalQuote) finalSum = personalQuote.amountAgorot / 100;
-        if (input.couponCode && db && !personalQuote && choose50FixedPrice === undefined && !validatedRecoveryCode && input.product !== "plus" && input.product !== "match_boost" && reservedCode !== "LIVE" && reservedCode !== "LIVE48" && reservedCode !== "LIVEPLUS" && reservedCode !== "FRIENDS" && reservedCode !== "TEST1") {
+        if (sessionUpgradeFixedPrice !== undefined) finalSum = sessionUpgradeFixedPrice;
+        if (input.couponCode && db && !personalQuote && sessionUpgradeFixedPrice === undefined && choose50FixedPrice === undefined && !validatedRecoveryCode && input.product !== "plus" && input.product !== "match_boost" && reservedCode !== "LIVE" && reservedCode !== "LIVE48" && reservedCode !== "LIVEPLUS" && reservedCode !== "FRIENDS" && reservedCode !== "TEST1") {
           const { discountCodes } = await import("../drizzle/schema");
           const [code] = await db.select().from(discountCodes)
             .where(eq(discountCodes.code, reservedCode!))
@@ -8829,6 +8848,13 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         }
 
         let recoveryProviderProcessAccepted = false;
+        if (sessionUpgradeFixedPrice !== undefined) {
+          const { validateSessionUpgradeCoupon } = await import("./sessionUpgradeOffers");
+          const offer = await validateSessionUpgradeCoupon({ code: "MEET10", product: input.product, email: normalizedCheckoutEmail });
+          if (!offer.valid || offer.fixedPrice !== sessionUpgradeFixedPrice) {
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: "הזכאות להטבת המאגר השתנתה. לא נפתח מסך חיוב; יש לבדוק את המחיר מחדש" });
+          }
+        }
         try {
           // Reserve ownership durably before this POST. A transport error is
           // ambiguous and must not release a second payable process.

@@ -6,6 +6,7 @@ import PersonalMatchmakingStories from "@/components/PersonalMatchmakingStories"
 import PersonalMatchmakingJourney from "@/components/PersonalMatchmakingJourney";
 import PersonalMatchmakingMedia from "@/components/PersonalMatchmakingMedia";
 import PersonalMatchmakingMapBenefit from "@/components/PersonalMatchmakingMapBenefit";
+import PersonalMatchmakingUpgradeCredit from "@/components/PersonalMatchmakingUpgradeCredit";
 import { track } from "@/lib/track";
 import { trackLead, trackViewContent } from "@/lib/metaPixel";
 import { PERSONAL_MATCHMAKING_FAQ, PERSONAL_MATCHMAKING_OFFER } from "@shared/personalMatchmakingOffer";
@@ -22,7 +23,7 @@ export default function PersonalMatchmakingSales() {
   const [showSticky, setShowSticky] = useState(false);
   const [requestedCoupon, setRequestedCoupon] = useState(() => {
     const code = normalizePersonalMatchmakingCouponCode(new URLSearchParams(window.location.search).get("coupon") || undefined);
-    return code && ["DATABASE299", "DATABASE10", "CLICK10"].includes(code) ? code : undefined;
+    return code && ["DATABASE299", "DATABASE10", "CLICK10", "MATCH500", "MATCH800"].includes(code) ? code : undefined;
   });
   const [entry] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -63,6 +64,12 @@ export default function PersonalMatchmakingSales() {
     if (withCoupon) setRequestedCoupon(memberLaunch ? "DATABASE10" : PERSONAL_MATCHMAKING_OFFER.coupon);
     track({ eventType: "product_click", page: "/personal-matchmaking", utmCampaign: CAMPAIGN, metadata: { placement, action: "checkout_scroll", product: "personal_matchmaking" } });
     scrollTo("personal-matchmaking-checkout");
+  }
+  function selectUpgradeCoupon(code: "MATCH500" | "MATCH800") {
+    // One replacement code, never a credit stack or evidence of meeting attendance.
+    // GrowWallet keeps the current identity and verifies the server quote before payment.
+    setRequestedCoupon(code);
+    track({ eventType: "product_click", page: "/personal-matchmaking", metadata: { placement: "upgrade_credit", action: "coupon_prefill", product: "personal_matchmaking", coupon: code } });
   }
   function recordQuestion(placement: string) {
     track({ eventType: "whatsapp_click", page: "/personal-matchmaking", utmCampaign: CAMPAIGN, metadata: { placement, offer: "personal_matchmaking_5_plus_matches" } });
@@ -188,6 +195,7 @@ export default function PersonalMatchmakingSales() {
             </div>
             <div id="personal-matchmaking-checkout" className="p-5 sm:p-6 md:p-8">
               <h3 className="text-xl font-bold">מכאן מתחילים</h3><p className="mt-2 mb-5 text-sm leading-7 text-[#625c6c]">אחרי אישור התשלום ניצור קשר בתוך יום עסקים לתיאום הפגישה האישית שלנו.</p>
+              <PersonalMatchmakingUpgradeCredit selectedCoupon={requestedCoupon} onSelect={selectUpgradeCoupon}/>
               <GrowWallet product="personal_matchmaking" buttonLabel="להצטרפות לקליק אישי" termsPath="/terms/personal-matchmaking" prefillEmail={entry.email || undefined} personalToken={entry.token || undefined} personalMatchmakingLaunchRequested={entry.launchRequested} keepDetailsVisible prefillCoupon={requestedCoupon} onSuccess={() => { window.location.href = "/thank-you/personal-matchmaking"; }}/>
               <p className="mt-4 text-xs leading-6 text-[#746d7c]">הפגישה האישית היא של 60 דקות. 3 החודשים מתחילים ממועד הפגישה בפועל. החיפוש נמשך עד השלמת כל 5 או 6 ההצעות במסלול שאושר, ללא תוספת תשלום. אין התחייבות לדייט או לזוגיות. ללקוחות חדשים, הגישה למאגר כלולה במחיר והשלמת הפרופיל היא שלב נפרד. <Link href="/terms/personal-matchmaking" className="underline underline-offset-2">לתנאי המסלול המלאים</Link></p>
               <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer" onClick={() => recordQuestion("checkout_questions")} className="mt-5 inline-flex min-h-12 items-center gap-2 rounded-full border border-[#191265]/20 px-4 py-3 text-xs font-bold hover:bg-[#fbf8f2]"><MessageCircle size={17} aria-hidden="true"/> יש שאלה לפני הרכישה? נדבר בוואטסאפ</a>

@@ -118,6 +118,21 @@ describe("real GrowWallet dedicated Click Personal quote", () => {
     expect(h.text(h.render().summary)).toContain(launchPolicy.PERSONAL_MATCHMAKING_LAUNCH_END_TEXT);
     expect(h.render().pay.props.disabled).toBe(false);
   });
+  it.each([
+    { coupon: "MATCH500", credit: 50000, amount: 205000, label: "קיזוז פגישת ההיכרות", display: "2,050.00 ₪" },
+    { coupon: "MATCH800", credit: 80000, amount: 175000, label: "קיזוז הפגישה והמאגר יחד", display: "1,750.00 ₪" },
+  ])("labels $coupon as the actual session upgrade rather than database-only credit", async row => {
+    const h = harness({ coupon: row.coupon, launch: false, quote: vi.fn().mockResolvedValue({ ...VALID_QUOTE,
+      amountAgorot: row.amount, databaseCreditAgorot: row.credit, launchDiscountAgorot: 0,
+      launchActive: false, proposalTarget: 5, priorityMeeting: false }) });
+    await quoteReady(h);
+    const summary = h.text(h.render().summary);
+    expect(summary).toContain(row.label);
+    expect(summary).toContain(row.display);
+    expect(summary).not.toContain("קיזוז מאגר במסגרת ההטבה");
+    expect(h.quote).toHaveBeenCalledWith(expect.objectContaining({ couponCode: row.coupon, launchRequested: false }));
+    expect(h.createProcess).not.toHaveBeenCalled();
+  });
   it.each([undefined, "synthetic-stale-link"])("pays DATABASE10 directly without an email request with token %s", async token => {
     const h = harness({ coupon: "DATABASE10", token, quote: vi.fn().mockResolvedValue({ ...VALID_QUOTE, proposalTarget: 5, priorityMeeting: false }) });
     await quoteReady(h);
