@@ -11,7 +11,7 @@ import { track } from "@/lib/track";
 import { trackLead, trackViewContent } from "@/lib/metaPixel";
 import { PERSONAL_MATCHMAKING_FAQ, PERSONAL_MATCHMAKING_OFFER } from "@shared/personalMatchmakingOffer";
 import { personalMatchmakingLaunchFromSearch, PERSONAL_MATCHMAKING_PRIORITY_TEXT } from "@/lib/personalMatchmakingCheckout";
-import { isPersonalMatchmakingLaunchActive, normalizePersonalMatchmakingCouponCode, PERSONAL_MATCHMAKING_LAUNCH_END_TEXT } from "@shared/personalMatchmakingLaunch";
+import { isPersonalMatchmakingClickDecemberActive, isPersonalMatchmakingLaunchActive, normalizePersonalMatchmakingCouponCode, PERSONAL_MATCHMAKING_CLICK_DECEMBER_END_TEXT, PERSONAL_MATCHMAKING_LAUNCH_END_TEXT } from "@shared/personalMatchmakingLaunch";
 
 const HERO_IMG = "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-hero_30e4b53c.png";
 const ABOUT_IMG = "https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-about_1da3754a.jpg";
@@ -27,11 +27,12 @@ export default function PersonalMatchmakingSales() {
   });
   const [entry] = useState(() => {
     const params = new URLSearchParams(window.location.search);
-    const coupon = normalizePersonalMatchmakingCouponCode(params.get("coupon") || undefined);
-    return { email: params.get("email")?.trim() || "", token: params.get("token") || "", launchRequested: personalMatchmakingLaunchFromSearch(window.location.search) || coupon === "CLICK10" || coupon === "DATABASE10" };
+    return { email: params.get("email")?.trim() || "", token: params.get("token") || "", launchRequested: personalMatchmakingLaunchFromSearch(window.location.search) };
   });
   const [checkoutVisible, setCheckoutVisible] = useState(false);
-  const memberLaunch = entry.launchRequested || isPersonalMatchmakingLaunchActive();
+  const memberLaunch = isPersonalMatchmakingLaunchActive();
+  const clickDecember = requestedCoupon === "CLICK10" && isPersonalMatchmakingClickDecemberActive();
+  const showLaunchNotice = memberLaunch && (entry.launchRequested || requestedCoupon === "CLICK10" || requestedCoupon === "DATABASE10") && !["MATCH500", "MATCH800"].includes(requestedCoupon || "");
 
   useEffect(() => {
     document.title = "שידוך אישי עם הילית כספי | קליק אישי, בדרך לאהבה";
@@ -124,7 +125,11 @@ export default function PersonalMatchmakingSales() {
         </div>
       </section>
 
-      {entry.launchRequested && <aside aria-label="הטבת השקה לקליק אישי" className="mx-auto mt-5 max-w-3xl rounded-2xl border border-[#ded5eb] bg-[#f3eef8] px-5 py-4 text-sm leading-7 text-[#59406f]">
+      {clickDecember && <aside aria-label="הטבת CLICK10 לקליק אישי" className="mx-auto mt-5 max-w-3xl rounded-2xl border border-[#ded5eb] bg-[#f3eef8] px-5 py-4 text-sm leading-7 text-[#59406f]">
+        <p className="font-bold">קוד CLICK10 וגם CLICK מעניקים 10% הנחה על קליק אישי עד {PERSONAL_MATCHMAKING_CLICK_DECEMBER_END_TEXT}.</p>
+        <p>2,295 ₪ במקום 2,550 ₪, לאחר אימות הקוד בקופה. אפשר לשלם ישירות, ללא מייל אימות. אין שילוב עם קוד אחר. הכניסה למאגר כלולה במסלול לאחר אישור התשלום.</p>
+      </aside>}
+      {showLaunchNotice && <aside aria-label="הטבת השקה לקליק אישי" className="mx-auto mt-5 max-w-3xl rounded-2xl border border-[#ded5eb] bg-[#f3eef8] px-5 py-4 text-sm leading-7 text-[#59406f]">
         <p className="font-bold">לרגל השקת קליק אישי: 10% הנחה עד {PERSONAL_MATCHMAKING_LAUNCH_END_TEXT}.</p>
         <p>ההנחה מתבקשת אוטומטית מהקישור ומחושבת בקופה. קוד DATABASE10 מקזז 299 ₪ ומעניק 10% על היתרה. אפשר לשלם ישירות, ללא המתנה למייל אימות. הכניסה למאגר כלולה במסלול לאחר אישור התשלום.</p>
         <p>לחברי Plus פעילים שהזכאות שלהם אומתה: 6 הצעות במקום 5. {PERSONAL_MATCHMAKING_PRIORITY_TEXT} גם הטבות אלה מסתיימות באותו מועד.</p>

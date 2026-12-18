@@ -18,6 +18,7 @@ import EmbeddedDnaQuiz from "@/components/EmbeddedDnaQuiz";
 import GrowWallet from "@/components/GrowWallet";
 import LiveVoucherCard from "@/components/LiveVoucherCard";
 import { normalizeIsraeliPhone } from "@shared/profileValidation";
+import { ISRAELI_CITY_OPTIONS as CITIES } from "@shared/israeliCityOptions";
 import { isRegistrationResumeRequired, registrationSaveErrorForDisplay, shouldRetryRegistrationSave } from "@shared/registrationSaveErrors";
 import { getFirstTouchAcquisition, getLastUtmAcquisition } from "@/lib/acquisitionTracking";
 import {
@@ -42,37 +43,6 @@ const DNA_LABELS: Record<string, string> = {
   free_spirit: "הרוח החופשית",
   anchor:      "העוגן היציב",
 };
-
-const CITIES = [
-  // מרכז וגוש דן
-  "תל אביב", "יפו", "רמת גן", "גבעתיים", "בני ברק",
-  "בת ים", "חולון", "אור יהודה", "אזור", "בני עיש",
-  "גבעת שמואל", "רמת השרון", "קריית אונו",
-  // שפלה
-  "ראשון לציון", "פתח תקווה", "רחובות", "הרצליה", "רעננה",
-  "כפר סבא", "הוד השרון", "ראש העין", "לוד", "רמלה",
-  "נס ציונה", "יבנה", "גן יבנה", "נתניה", "שוהם", "הדרום", "חריש",
-  "חדרה", "פרדס חנה", "בנימינה", "זכרון יעקב", "קיסריה", "עמק חפר",
-  // ירושלים והר יהודה
-  "ירושלים", "מודיעין", "מודיעין מכבים רעות", "בית שמש",
-  "ביתר", "מעלה אדומים", "מעלה החמישה", "קריית מלאכי", "אלעד מנשה",
-  // חיפה וקריות
-  "חיפה", "קריית אתא", "קריית ביאליק", "קריית ים", "קריית מוצקין",
-  "נשר", "טירת הכרמל", "זיכרון יעקב", "באקה אלגרבייה", "אום אלפחם",
-  // צפון
-  "עכו", "נהריה", "קריית שמונה", "צפת", "טבריה",
-  "מגדל", "יקנעם", "אופק", "בית שאן", "ראש פינה",
-  "קריית ימק",
-  // דרום
-  "אשדוד", "אשקלון", "באר שבע", "אילת", "עפולה",
-  "קריית גת", "דימונה", "נתיבות", "שדרות", "אופקים",
-  "רהט", "לקיה", "ערד", "מיתר ביקע",
-  // עמקים
-  "העמק הגדול", "מגדל העמק",
-  // יהודה ושומרון
-  "אריאל", "מאלה אדומים", "עפרה", "ביתאל",
-  "אלקנה",
-].sort((a, b) => a.localeCompare(b, 'he'));
 
 const slideIn = {
   initial: { opacity: 0, y: 30 },

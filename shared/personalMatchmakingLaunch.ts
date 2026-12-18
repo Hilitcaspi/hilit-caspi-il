@@ -13,6 +13,14 @@ export const PERSONAL_MATCHMAKING_LAUNCH = {
 
 export const PERSONAL_MATCHMAKING_LAUNCH_END_TEXT = "סוף יום שני, 14.12.2026, לפי שעון ישראל";
 
+/** Separate, code-only restoration. Never extends DATABASE10 or Plus launch perks. */
+export const PERSONAL_MATCHMAKING_CLICK_DECEMBER = {
+  startsAt: Date.parse("2026-12-18T00:00:00+02:00"),
+  endsAt: Date.parse("2027-01-01T00:00:00+02:00"),
+  discountAgorot: 25500,
+} as const;
+export const PERSONAL_MATCHMAKING_CLICK_DECEMBER_END_TEXT = "סוף יום חמישי, 31.12.2026, לפי שעון ישראל";
+
 export interface PersonalMatchmakingPrice {
   amountAgorot: number;
   baseAgorot: number;
@@ -49,9 +57,31 @@ export function isPersonalMatchmakingLaunchActive(now = Date.now()): boolean {
   return now >= PERSONAL_MATCHMAKING_LAUNCH.startsAt && now < PERSONAL_MATCHMAKING_LAUNCH.endsAt;
 }
 
+export function isPersonalMatchmakingClickDecemberActive(now = Date.now()): boolean {
+  return now >= PERSONAL_MATCHMAKING_CLICK_DECEMBER.startsAt && now < PERSONAL_MATCHMAKING_CLICK_DECEMBER.endsAt;
+}
+
 export function normalizePersonalMatchmakingCouponCode(value?: string): string {
   const normalized = value?.trim().toUpperCase() || "";
   return normalized === "CLICK" ? "CLICK10" : normalized;
+}
+
+/** Advisory validation only; checkout still requires the buyer-bound signed quote. */
+export function validatePersonalMatchmakingTimedCoupon(input: { code: string; product?: string }, now = Date.now()) {
+  const code = normalizePersonalMatchmakingCouponCode(input.code);
+  if (code !== "CLICK10" && code !== "DATABASE10") return null;
+  if (input.product !== PERSONAL_MATCHMAKING_LAUNCH.product) {
+    return { valid: false as const, error: "קוד ההטבה תקף לקליק אישי בלבד" };
+  }
+  const launchActive = isPersonalMatchmakingLaunchActive(now);
+  if (!launchActive && (code !== "CLICK10" || !isPersonalMatchmakingClickDecemberActive(now))) {
+    return { valid: false as const, error: code === "CLICK10" ? "הטבת CLICK10 הסתיימה. יש לבחור במפורש הצעת מחיר ללא ההטבה" : "הטבת ההשקה הסתיימה. יש לבחור במפורש הצעת מחיר ללא ההטבה" };
+  }
+  const price = calculatePersonalMatchmakingPrice({ launchRequested: launchActive, databaseCreditRequested: code === "DATABASE10",
+    publicLaunchCredit: code === "DATABASE10", clickDecemberRequested: code === "CLICK10" && !launchActive,
+    verifiedPaidDatabase: false, verifiedPaidPlus: false, now });
+  return { valid: true as const, code, discountPercent: code === "CLICK10" ? 10 : undefined,
+    discountAmount: undefined, fixedPrice: price.amountAgorot / 100 };
 }
 
 /** Trusted booleans are server evidence, never browser audience or email flags. */
@@ -63,6 +93,8 @@ export function calculatePersonalMatchmakingPrice(input: {
   publicLaunchCredit?: boolean;
   /** Server-authorized DATABASE299 credit; evergreen, not membership evidence. */
   publicDatabaseCredit?: boolean;
+  /** CLICK-only discount, independent of the expired launch and non-stackable. */
+  clickDecemberRequested?: boolean;
   now?: number;
 }): PersonalMatchmakingPrice {
   const windowOpen = isPersonalMatchmakingLaunchActive(input.now);
@@ -72,7 +104,9 @@ export function calculatePersonalMatchmakingPrice(input: {
     ? PERSONAL_MATCHMAKING_LAUNCH.databaseCreditAgorot : 0;
   const netAgorot = PERSONAL_MATCHMAKING_LAUNCH.baseAgorot - databaseCreditAgorot;
   const launchActive = input.launchRequested && windowOpen;
-  const launchDiscountAgorot = launchActive ? Math.round(netAgorot / 10) : 0;
+  const clickDecemberActive = input.clickDecemberRequested && !input.databaseCreditRequested && isPersonalMatchmakingClickDecemberActive(input.now);
+  // Keep the immutable discount slot; only the separate signed claim authorizes it.
+  const launchDiscountAgorot = launchActive ? Math.round(netAgorot / 10) : clickDecemberActive ? PERSONAL_MATCHMAKING_CLICK_DECEMBER.discountAgorot : 0;
   const priorityMeeting = windowOpen && input.verifiedPaidDatabase && input.verifiedPaidPlus;
   return {
     baseAgorot: PERSONAL_MATCHMAKING_LAUNCH.baseAgorot,

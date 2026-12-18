@@ -12,6 +12,7 @@ import { useSearch, useLocation } from "wouter";
 import { MATCH_QUESTIONS, IMPORTANCE_LABELS, type MatchAnswer } from "@/lib/matchmakingQuestions";
 import EmbeddedDnaQuiz from "@/components/EmbeddedDnaQuiz";
 import { calculateAgeFromBirthDate, parseOptionalIntegerInRange } from "@shared/profileValidation";
+import { ISRAELI_CITY_OPTIONS as CITIES } from "@shared/israeliCityOptions";
 
 const slideIn = {
   initial: { opacity: 0, y: 30 },
@@ -26,28 +27,6 @@ const DNA_LABELS: Record<string, { f: string; m: string }> = {
   free_spirit: { f: "רוח חופשית", m: "רוח חופשית" },
   anchor:      { f: "העוגן היציבה", m: "העוגן היציב" },
 };
-
-const CITIES = [
-  "תל אביב", "יפו", "רמת גן", "גבעתיים", "בני ברק",
-  "בת ים", "חולון", "אור יהודה", "אזור", "בני עיש",
-  "גבעת שמואל", "רמת השרון", "קריית אונו",
-  "ראשון לציון", "פתח תקווה", "רחובות", "הרצליה", "רעננה",
-  "כפר סבא", "הוד השרון", "ראש העין", "לוד", "רמלה",
-  "נס ציונה", "יבנה", "גן יבנה", "נתניה", "שוהם", "הדרום", "חריש",
-  "חדרה", "פרדס חנה", "בנימינה", "זכרון יעקב", "קיסריה", "עמק חפר",
-  "ירושלים", "מודיעין", "מודיעין מכבים רעות", "בית שמש",
-  "ביתר", "מעלה אדומים", "מעלה החמישה", "קריית מלאכי", "אלעד מנשה",
-  "חיפה", "קריית אתא", "קריית ביאליק", "קריית ים", "קריית מוצקין",
-  "נשר", "טירת הכרמל", "זיכרון יעקב", "באקה אלגרבייה", "אום אלפחם",
-  "עכו", "נהריה", "קריית שמונה", "צפת", "טבריה",
-  "מגדל", "יקנעם", "אופק", "בית שאן", "ראש פינה",
-  "קריית ימק",
-  "אשדוד", "אשקלון", "באר שבע", "אילת", "עפולה",
-  "קריית גת", "דימונה", "נתיבות", "שדרות", "אופקים",
-  "רהט", "לקיה", "ערד", "מיתר ביקע",
-  "העמק הגדול", "מגדל העמק",
-  "אריאל", "מאלה אדומים", "עפרה", "ביתאל", "אלקנה",
-].sort((a, b) => a.localeCompare(b, 'he'));
 
 type Step = "intro" | "details" | "partner_prefs" | "dna" | "quiz" | "uploading" | "done" | "error" | "invalid";
 

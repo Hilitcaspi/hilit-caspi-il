@@ -187,11 +187,54 @@ describe("real GrowWallet dedicated Click Personal quote", () => {
     const h = harness({ quote, coupon: "DATABASE10" }); await quoteReady(h);
     expect(h.render().pay.props.disabled).toBe(true);
     expect(h.createProcess).not.toHaveBeenCalled();
-    const removeLaunch = h.render().all.find(n => n.type === "button" && String(n.props.children).includes("בחירה בהסרת קוד ההשקה"));
+    const removeLaunch = h.render().all.find(n => n.type === "button" && String(n.props.children).includes("בחירה בהסרת ההטבה"));
     removeLaunch.props.onClick(); h.render(); await quoteReady(h);
     expect(quote).toHaveBeenLastCalledWith(expect.objectContaining({ launchRequested: false, couponCode: undefined }));
     expect(h.text(h.render().summary)).toContain("2,550.00 ₪");
     expect(h.createProcess).not.toHaveBeenCalled();
+  });
+  it.each(["CLICK10", " click "].flatMap(coupon => ["2026-12-18T14:00:00+02:00", "2026-12-31T23:59:00+02:00"].map(date => ({ coupon, date }))))(
+    "renders $coupon at $date with the December deadline, not the expired launch or Plus label", async ({ coupon, date }) => {
+      vi.setSystemTime(Date.parse(date));
+      const h = harness({ coupon, launch: false, quote: vi.fn().mockResolvedValue({ ...VALID_QUOTE,
+        amountAgorot: 229500, databaseCreditAgorot: 0, launchDiscountAgorot: 25500,
+        launchActive: false, proposalTarget: 5, priorityMeeting: false, expiresAt: Math.min(Date.now() + 60000, launchPolicy.PERSONAL_MATCHMAKING_CLICK_DECEMBER.endsAt) }) });
+      await quoteReady(h);
+      const view = h.render(), summary = h.text(view.summary), full = h.text(view.tree);
+      expect(summary).toContain("2,295.00 ₪");
+      expect(summary).toContain("10% הנחת CLICK10");
+      expect(summary).toContain(launchPolicy.PERSONAL_MATCHMAKING_CLICK_DECEMBER_END_TEXT);
+      expect(full).not.toContain(launchPolicy.PERSONAL_MATCHMAKING_LAUNCH_END_TEXT);
+      expect(full).not.toMatch(/הנחת השקה|הטבות ההשקה|DATABASE10|6 הצעות/);
+      expect(full).toContain("ללא מייל אימות");
+      expect(view.pay.props.disabled).toBe(false);
+      expect(h.validateCoupon).not.toHaveBeenCalled();
+      expect(h.quote).toHaveBeenLastCalledWith(expect.objectContaining({ couponCode: "CLICK10", launchRequested: true }));
+      h.unmount();
+    }
+  );
+  it("does not advertise an expired CLICK10 or stale launch deadline at Jan 1", async () => {
+    vi.setSystemTime(launchPolicy.PERSONAL_MATCHMAKING_CLICK_DECEMBER.endsAt);
+    const h = harness({ coupon: "CLICK10", launch: false, quote: vi.fn().mockRejectedValue(new Error("הטבת CLICK10 אינה בתוקף")) });
+    await quoteReady(h);
+    const view = h.render(), full = h.text(view.tree);
+    expect(full).not.toContain(launchPolicy.PERSONAL_MATCHMAKING_CLICK_DECEMBER_END_TEXT);
+    expect(full).not.toContain(launchPolicy.PERSONAL_MATCHMAKING_LAUNCH_END_TEXT);
+    expect(full).not.toContain("מעניקים 10% הנחה");
+    expect(view.pay.props.disabled).toBe(true);
+    expect(h.createProcess).not.toHaveBeenCalled(); h.unmount();
+  });
+  it("shows evergreen DATABASE299 without inheriting the December CLICK deadline or discount", async () => {
+    vi.setSystemTime(Date.parse("2026-12-18T14:00:00+02:00"));
+    const h = harness({ coupon: "DATABASE299", launch: false, quote: vi.fn().mockResolvedValue({ ...VALID_QUOTE,
+      amountAgorot: 225100, databaseCreditAgorot: 29900, launchDiscountAgorot: 0,
+      launchActive: false, proposalTarget: 5, priorityMeeting: false, expiresAt: Date.now() + 60000 }) });
+    await quoteReady(h);
+    const view = h.render(), full = h.text(view.tree);
+    expect(h.text(view.summary)).toContain("2,251.00 ₪");
+    expect(full).not.toContain(launchPolicy.PERSONAL_MATCHMAKING_CLICK_DECEMBER_END_TEXT);
+    expect(full).not.toContain(launchPolicy.PERSONAL_MATCHMAKING_LAUNCH_END_TEXT);
+    expect(full).not.toContain("10% הנחת"); h.unmount();
   });
   it("sends the exact quote token and deduplicates double click; close reopens same process", async () => {
     const h = harness({ coupon: "DATABASE10", token: "synthetic-personal-proof" });

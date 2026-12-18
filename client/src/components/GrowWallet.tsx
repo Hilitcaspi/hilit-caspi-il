@@ -38,7 +38,7 @@ import {
 import { preloadApplePaySDKScript } from "@/lib/applePaySdk";
 import { track, trackCheckoutStage } from "@/lib/track";
 import { classifyCheckoutErrorReason, type CheckoutReason, type CheckoutStage } from "@shared/checkoutFunnel";
-import { PERSONAL_MATCHMAKING_LAUNCH_END_TEXT } from "@shared/personalMatchmakingLaunch";
+import { isPersonalMatchmakingClickDecemberActive, isPersonalMatchmakingLaunchActive, PERSONAL_MATCHMAKING_CLICK_DECEMBER_END_TEXT, PERSONAL_MATCHMAKING_LAUNCH_END_TEXT } from "@shared/personalMatchmakingLaunch";
 import {
   isGrowPaymentOutcomeUnknown,
   isGrowPaymentRendererReady,
@@ -551,6 +551,9 @@ export default function GrowWallet({
   const isSessionUpgradeQuote = Boolean(currentMatchmakingQuote && !currentMatchmakingQuote.launchActive &&
     [50000, 80000].includes(currentMatchmakingQuote.databaseCreditAgorot));
   const isSessionUpgradeCoupon = ["MATCH500", "MATCH800"].includes(quoteInput.couponCode || "");
+  const isClickDecemberCoupon = quoteInput.couponCode === "CLICK10" && isPersonalMatchmakingClickDecemberActive();
+  const isClickDecemberQuote = Boolean(currentMatchmakingQuote && !currentMatchmakingQuote.launchActive &&
+    currentMatchmakingQuote.databaseCreditAgorot === 0 && currentMatchmakingQuote.launchDiscountAgorot === 25500 && currentMatchmakingQuote.amountAgorot === 229500);
 
   const invalidateMatchmakingQuote = () => {
     if (product !== "personal_matchmaking") return;
@@ -1719,8 +1722,10 @@ export default function GrowWallet({
           </div>
           {isSessionUpgradeCoupon || isSessionUpgradeQuote ?
             <p className="mt-2 text-xs leading-6 text-[#746d7c]">קוד השדרוג הוזן בשדה הקופון הקיים. הקיזוז וההנחה שאושרו מופיעים בסיכום הקופה; המחיר הסופי נקבע בהצעת השרת. הכניסה למאגר כלולה במסלול לאחר אישור התשלום, ללא תשלום נוסף.</p> :
-            <p className="mt-2 text-xs leading-6 text-[#746d7c]">קוד DATABASE299 מקזז 299 ₪ ללא מייל אימות. עד {PERSONAL_MATCHMAKING_LAUNCH_END_TEXT}, DATABASE10 מקזז 299 ₪ ומעניק 10% נוספים על היתרה; CLICK10 וגם CLICK מעניקים 10% הנחה. אפשר לשלם ישירות עם כל אחד מהקודים. הכניסה למאגר כלולה במסלול לאחר אישור התשלום.</p>}
-          {quoteInput.launchRequested && <p className="mt-1 text-xs leading-6 text-[#59406f]">10% הנחת ההשקה מתבקשים בנפרד משדה הקוד. ההנחה מחושבת פעם אחת ומאומתת בשרת. קוד אחר אינו משתלב בה אוטומטית.</p>}
+            isClickDecemberCoupon ?
+              <p className="mt-2 text-xs leading-6 text-[#746d7c]">קוד CLICK10 וגם CLICK מעניקים 10% הנחה על קליק אישי עד {PERSONAL_MATCHMAKING_CLICK_DECEMBER_END_TEXT}: 2,295 ₪ במקום 2,550 ₪, לאחר אימות בקופה. ללא מייל אימות וללא שילוב קוד נוסף.</p> :
+              <p className="mt-2 text-xs leading-6 text-[#746d7c]">קוד DATABASE299 מקזז 299 ₪ ללא מייל אימות. {isPersonalMatchmakingLaunchActive() && <>עד {PERSONAL_MATCHMAKING_LAUNCH_END_TEXT}, DATABASE10 מקזז 299 ₪ ומעניק 10% נוספים על היתרה; CLICK10 וגם CLICK מעניקים 10% הנחה. </>}אפשר לשלם ישירות. הכניסה למאגר כלולה במסלול לאחר אישור התשלום.</p>}
+          {quoteInput.launchRequested && isPersonalMatchmakingLaunchActive() && <p className="mt-1 text-xs leading-6 text-[#59406f]">10% הנחת ההשקה מתבקשים בנפרד משדה הקוד. ההנחה מחושבת פעם אחת ומאומתת בשרת. קוד אחר אינו משתלב בה אוטומטית.</p>}
         </div>
       )}
       {showCoupon && product !== "personal_matchmaking" && (
@@ -1902,7 +1907,7 @@ export default function GrowWallet({
               <dl className="mt-3 space-y-2 text-sm">
                 <div className="flex items-start justify-between gap-3"><dt>מחיר המסלול</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.amountAgorot < currentMatchmakingQuote.baseAgorot ? <del className="text-[#746d7c]">{formatPersonalMatchmakingMoney(currentMatchmakingQuote.baseAgorot)}</del> : formatPersonalMatchmakingMoney(currentMatchmakingQuote.baseAgorot)}</dd></div>
                 <div className="flex items-start justify-between gap-3"><dt>{currentMatchmakingQuote.databaseCreditAgorot === 50000 ? "קיזוז פגישת ההיכרות" : currentMatchmakingQuote.databaseCreditAgorot === 80000 ? "קיזוז הפגישה והמאגר יחד" : "קיזוז מאגר במסגרת ההטבה"}</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.databaseCreditAgorot > 0 ? "−" : ""}{formatPersonalMatchmakingMoney(currentMatchmakingQuote.databaseCreditAgorot)}</dd></div>
-                {(currentMatchmakingQuote.launchDiscountAgorot > 0 || currentMatchmakingQuote.launchActive) && <div className="flex items-start justify-between gap-3"><dt>{isSessionUpgradeQuote ? "10% הנחה נוספת על היתרה" : currentMatchmakingQuote.launchDiscountAgorot > 0 ? "10% הנחת השקה על היתרה" : "הנחת השקה"}</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.launchDiscountAgorot > 0 ? "−" : ""}{formatPersonalMatchmakingMoney(currentMatchmakingQuote.launchDiscountAgorot)}</dd></div>}
+                {(currentMatchmakingQuote.launchDiscountAgorot > 0 || currentMatchmakingQuote.launchActive) && <div className="flex items-start justify-between gap-3"><dt>{isSessionUpgradeQuote ? "10% הנחה נוספת על היתרה" : isClickDecemberQuote ? "10% הנחת CLICK10" : currentMatchmakingQuote.launchDiscountAgorot > 0 ? "10% הנחת השקה על היתרה" : "הנחת השקה"}</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.launchDiscountAgorot > 0 ? "−" : ""}{formatPersonalMatchmakingMoney(currentMatchmakingQuote.launchDiscountAgorot)}</dd></div>}
                 <div className="flex items-start justify-between gap-3 border-t border-[#ded5eb] pt-3 font-bold"><dt>סה״כ לתשלום</dt><dd className="whitespace-nowrap text-xl">{formatPersonalMatchmakingMoney(currentMatchmakingQuote.amountAgorot)}</dd></div>
               </dl>
               <p className="mt-3 text-sm font-bold">המסלול שאושר: לפחות {currentMatchmakingQuote.proposalTarget} הצעות אישיות ופגישה של 60 דקות עם הילית.</p>
@@ -1911,6 +1916,7 @@ export default function GrowWallet({
               {currentMatchmakingQuote.databaseCreditAgorot > 0 && <p className="mt-1 text-xs leading-6">הקיזוז הוא ממחיר המסלול ואינו החזר כספי.</p>}
               <p className="mt-2 text-xs font-bold leading-6">אפשר להמשיך ישירות לתשלום, ללא מייל אימות. לאחר אישור התשלום, הרכישה תירשם והגישה למאגר כלולה במסלול. אם עדיין אין לך פרופיל, יישלח למייל קישור להרשמה למאגר ללא תשלום נוסף.</p>
               {currentMatchmakingQuote.launchActive && <p className="mt-1 text-xs leading-6">הטבות ההשקה בתוקף עד {PERSONAL_MATCHMAKING_LAUNCH_END_TEXT}. הזכאות נבדקת שוב לפני פתיחת התשלום.</p>}
+              {isClickDecemberQuote && <p className="mt-1 text-xs leading-6">הטבת CLICK10 לרכישה חדשה בתוקף עד {PERSONAL_MATCHMAKING_CLICK_DECEMBER_END_TEXT}. תהליך תשלום שכבר נפתח נשמר במחיר שאושר.</p>}
             </> : <p className="mt-2 text-sm leading-7">המחיר וההטבות יוצגו לאחר בדיקה בשרת. יש להזין אימייל ולבדוק את הסיכום לפני התשלום.</p>}
           {matchmakingQuoteError && <p role="alert" className="mt-2 text-sm leading-6 text-red-700">{matchmakingQuoteError}</p>}
           {!personalMatchmakingResume && !customerInputFrozen && !matchmakingQuoteLoading && <button type="button" onClick={() => { void requestMatchmakingQuote(); }} className="mt-3 min-h-10 text-sm font-bold underline underline-offset-2">{currentMatchmakingQuote ? "בדיקה מחדש של המחיר וההטבות" : "בדיקת מחיר והטבות"}</button>}
@@ -1918,7 +1924,7 @@ export default function GrowWallet({
             invalidateMatchmakingQuote();
             setMatchmakingLaunchDeclined(true);
             if (["CLICK10", "DATABASE10"].includes(quoteInput.couponCode || "")) setCouponCode("");
-          }}>בחירה בהסרת קוד ההשקה ובבדיקת מחיר ללא הטבת ההשקה</button>}
+          }}>בחירה בהסרת ההטבה ובבדיקת מחיר ללא ההנחה</button>}
         </div>
       )}
 

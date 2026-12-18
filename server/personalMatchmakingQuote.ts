@@ -4,7 +4,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { completedPayments, personalMatchmakingOrders, plusPilotMembers, singles } from "../drizzle/schema";
 import { getDb } from "./db";
 import { hasActivePlusCouponEntitlement } from "./couponPolicy";
-import { calculatePersonalMatchmakingPrice, isPersonalMatchmakingLaunchActive, normalizePersonalMatchmakingCouponCode, PERSONAL_MATCHMAKING_LAUNCH, type PersonalMatchmakingPrice, type PersonalMatchmakingQuote } from "../shared/personalMatchmakingLaunch";
+import { calculatePersonalMatchmakingPrice, isPersonalMatchmakingClickDecemberActive, isPersonalMatchmakingLaunchActive, normalizePersonalMatchmakingCouponCode, PERSONAL_MATCHMAKING_CLICK_DECEMBER, PERSONAL_MATCHMAKING_LAUNCH, type PersonalMatchmakingPrice, type PersonalMatchmakingQuote } from "../shared/personalMatchmakingLaunch";
 import { isSessionUpgradeCode, SESSION_UPGRADE_OFFERS } from "../shared/sessionUpgradeOffers";
 import { assertSessionUpgradeEligibility } from "./sessionUpgradeOffers";
 
@@ -25,6 +25,8 @@ export interface PersonalQuoteClaims extends PersonalMatchmakingPrice {
   sessionUpgradeCreditAgorot?: number;
   /** Post-credit upgrade discount, NOT launch authorization; absent on old MATCH quotes. */
   sessionUpgradeDiscountAgorot?: number;
+  /** Separate CLICK-only restoration; absent on legacy quotes and never Plus authority. */
+  clickDecemberDiscountAgorot?: number;
 }
 function secret() {
   const value = process.env.JWT_SECRET;
@@ -51,6 +53,17 @@ export function verifyPersonalQuote(token: string, email: string, personalToken?
       claims.emailHmac !== personalIdentityHmac(email) || claims.identityHmac !== personalIdentityHmac(email, personalToken) ||
       !Number.isSafeInteger(claims.amountAgorot) || claims.amountAgorot <= 0 || !Number.isSafeInteger(claims.expiresAt) ||
       (couponCode !== undefined && normalizePersonalMatchmakingCouponCode(couponCode) !== claims.couponCode)) throw new Error();
+    if (claims.clickDecemberDiscountAgorot !== undefined) {
+      if (claims.couponCode !== "CLICK10" || claims.clickDecemberDiscountAgorot !== PERSONAL_MATCHMAKING_CLICK_DECEMBER.discountAgorot ||
+        claims.baseAgorot !== PERSONAL_MATCHMAKING_LAUNCH.baseAgorot || claims.databaseCreditAgorot !== 0 ||
+        claims.launchDiscountAgorot !== PERSONAL_MATCHMAKING_CLICK_DECEMBER.discountAgorot ||
+        claims.amountAgorot !== claims.baseAgorot - claims.launchDiscountAgorot || claims.launchActive !== false ||
+        claims.priorityMeeting !== false || claims.proposalTarget !== 5 || claims.publicDatabaseCredit !== undefined ||
+        claims.sessionUpgradeCreditAgorot !== undefined || claims.sessionUpgradeDiscountAgorot !== undefined ||
+        !Number.isSafeInteger(claims.issuedAt) || !isPersonalMatchmakingClickDecemberActive(claims.issuedAt) ||
+        claims.expiresAt <= claims.issuedAt || claims.expiresAt > Math.min(claims.issuedAt + PERSONAL_MATCHMAKING_LAUNCH.quoteTtlMs, PERSONAL_MATCHMAKING_CLICK_DECEMBER.endsAt)) throw new Error();
+    }
+    if (claims.couponCode === "CLICK10" && !claims.launchActive && claims.launchDiscountAgorot > 0 && claims.clickDecemberDiscountAgorot === undefined) throw new Error();
     if (isSessionUpgradeCode(claims.couponCode)) {
       const offer = SESSION_UPGRADE_OFFERS[claims.couponCode];
       if (claims.sessionUpgradeCreditAgorot !== offer.creditAgorot ||
@@ -110,9 +123,12 @@ export async function quotePersonalMatchmaking(input: PersonalQuoteInput, now = 
   }
   const sessionUpgrade = isSessionUpgradeCode(code) ? SESSION_UPGRADE_OFFERS[code] : null;
   if (sessionUpgrade && input.launchRequested) throw new TRPCError({ code: "BAD_REQUEST", message: "הטבת השדרוג אינה ניתנת לשילוב עם הנחת השקה או הטבה אחרת" });
-  const launchRequested = input.launchRequested || code === "CLICK10" || code === "DATABASE10";
+  const clickDecemberRequested = code === "CLICK10" && isPersonalMatchmakingClickDecemberActive(now);
+  // Existing browser intent also marks CLICK as launchRequested. Only this exact
+  // public code may use the new window; bare intent and DATABASE299 cannot.
+  const launchRequested = !clickDecemberRequested && (input.launchRequested || code === "CLICK10" || code === "DATABASE10");
   if (launchRequested && !isPersonalMatchmakingLaunchActive(now)) {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "הטבת ההשקה הסתיימה. יש לבחור במפורש הצעת מחיר ללא ההטבה" });
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: code === "CLICK10" ? "הטבת CLICK10 אינה בתוקף. יש לבחור במפורש הצעת מחיר ללא ההטבה" : "הטבת ההשקה הסתיימה. יש לבחור במפורש הצעת מחיר ללא ההטבה" });
   }
   const databaseCreditRequested = code === "DATABASE299" || code === "DATABASE10";
   const publicLaunchCredit = hasPublicDatabase10Credit(code, now);
@@ -127,7 +143,7 @@ export async function quotePersonalMatchmaking(input: PersonalQuoteInput, now = 
     // Plus privileges. Infrastructure failures must still fail closed.
     if (!publicCoupon || !(error instanceof TRPCError) || error.code !== "FORBIDDEN") throw error;
   }
-  const standardPrice = calculatePersonalMatchmakingPrice({ launchRequested, databaseCreditRequested, publicLaunchCredit, publicDatabaseCredit, verifiedPaidDatabase: !!member?.paidDatabase, verifiedPaidPlus: !!member?.paidPlus, now });
+  const standardPrice = calculatePersonalMatchmakingPrice({ launchRequested, databaseCreditRequested, publicLaunchCredit, publicDatabaseCredit, clickDecemberRequested, verifiedPaidDatabase: !!member?.paidDatabase, verifiedPaidPlus: !!member?.paidPlus, now });
   // The legacy immutable order's credit slot carries the ENTIRE exclusive upgrade
   // credit (500/800), never 299 plus another discount. This preserves the existing
   // base-credit-discount=paid invariant and open-process resume without a migration.
@@ -136,11 +152,12 @@ export async function quotePersonalMatchmaking(input: PersonalQuoteInput, now = 
   const price = sessionUpgrade ? { ...standardPrice, amountAgorot: sessionUpgrade.amountAgorot,
     databaseCreditAgorot: sessionUpgrade.creditAgorot, launchDiscountAgorot: sessionUpgrade.discountAgorot, launchActive: false } : standardPrice;
   const requiresIdentityVerification = false;
-  const expiresAt = Math.min(now + PERSONAL_MATCHMAKING_LAUNCH.quoteTtlMs,
+  const expiresAt = Math.min(now + PERSONAL_MATCHMAKING_LAUNCH.quoteTtlMs, clickDecemberRequested ? PERSONAL_MATCHMAKING_CLICK_DECEMBER.endsAt : Number.MAX_SAFE_INTEGER,
     price.launchActive || price.priorityMeeting ? PERSONAL_MATCHMAKING_LAUNCH.endsAt : Number.MAX_SAFE_INTEGER);
   const claims: PersonalQuoteClaims = { ...price, version: PERSONAL_MATCHMAKING_LAUNCH.policyVersion, id: randomUUID(),
     emailHmac: personalIdentityHmac(input.email), identityHmac: personalIdentityHmac(input.email, input.personalToken),
     verifiedSingleId: member?.singleId ?? null, issuedAt: now, expiresAt, couponCode: code,
+    ...(clickDecemberRequested ? { clickDecemberDiscountAgorot: PERSONAL_MATCHMAKING_CLICK_DECEMBER.discountAgorot } : {}),
     ...(publicDatabaseCredit ? { publicDatabaseCredit: true } : {}),
     ...(sessionUpgrade ? { sessionUpgradeCreditAgorot: sessionUpgrade.creditAgorot,
       sessionUpgradeDiscountAgorot: sessionUpgrade.discountAgorot } : {}) };
@@ -148,7 +165,9 @@ export async function quotePersonalMatchmaking(input: PersonalQuoteInput, now = 
 }
 
 export async function preparePersonalMatchmakingOrder(claims: PersonalQuoteClaims, input: { email: string; fullName: string; phone?: string; personalToken?: string; trackingToken: string }, now = Date.now()): Promise<string> {
-  if (claims.expiresAt <= now || claims.issuedAt > now || ((claims.launchActive || claims.priorityMeeting) && !isPersonalMatchmakingLaunchActive(now))) {
+  if (claims.expiresAt <= now || claims.issuedAt > now ||
+    (claims.clickDecemberDiscountAgorot !== undefined && !isPersonalMatchmakingClickDecemberActive(now)) ||
+    ((claims.launchActive || claims.priorityMeeting) && !isPersonalMatchmakingLaunchActive(now))) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "תוקף הצעת המחיר הסתיים. יש לבקש הצעה חדשה לפני פתיחת תשלום" });
   }
   // Called only by the reservation-winning new-order callback. Parsing an old

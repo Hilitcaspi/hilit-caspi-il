@@ -268,4 +268,55 @@ describe("personal createProcess quote authority", () => {
     const h = harness(); mocks.provider.mockResolvedValue({ authCode: "synthetic-auth" });
     await expect(appRouter.createCaller(context).payment.createProcess(input)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" }); expect(h.order.processToken).toBeNull(); expect(mocks.provider).toHaveBeenCalledOnce();
   });
+  it.each(["2026-12-18T14:00:00+02:00", "2026-12-31T23:59:59.999+02:00"].flatMap(date => ["CLICK10", " click "].map(couponCode => ({ date, couponCode }))))(
+    "opens restored $couponCode at $date for exactly 2295, without identity or expired launch/Plus perks", async ({ date, couponCode }) => {
+      const h = harness(); vi.mocked(Date.now).mockReturnValue(Date.parse(date));
+      const quote = await quotePersonalMatchmaking({ email, couponCode, launchRequested: true });
+      await appRouter.createCaller(context).payment.createProcess({ ...input, couponCode, quoteToken: quote.quoteToken });
+      expect(h.order).toMatchObject({ amountAgorot: 229500, baseAgorot: 255000, databaseCreditAgorot: 0,
+        launchDiscountAgorot: 25500, launchActive: false, priorityMeeting: false, proposalTarget: 5, verifiedSingleId: null,
+        policyVersion: "click-personal-20261208-v1", processToken: "synthetic-process" });
+      expect(h.order.baseAgorot - h.order.databaseCreditAgorot - h.order.launchDiscountAgorot).toBe(h.order.amountAgorot);
+      expect(mocks.provider).toHaveBeenCalledOnce();
+      expect(mocks.provider).toHaveBeenCalledWith(expect.objectContaining({ sum: 2295, product: "personal_matchmaking" }));
+      expect(h.writes.some(w => w.table === singles || w.table === plusPilotMembers || w.table === completedPayments)).toBe(false);
+    }
+  );
+  it("authenticated December CLICK still grants five proposals and no old Plus priority", async () => {
+    const h = harness(true); vi.mocked(Date.now).mockReturnValue(Date.parse("2026-12-18T14:00:00+02:00"));
+    const quote = await quotePersonalMatchmaking({ email, personalToken, couponCode: "CLICK10", launchRequested: true });
+    await appRouter.createCaller(context).payment.createProcess({ ...input, personalToken, couponCode: "CLICK", quoteToken: quote.quoteToken });
+    expect(h.order).toMatchObject({ amountAgorot: 229500, databaseCreditAgorot: 0, launchActive: false, priorityMeeting: false, proposalTarget: 5, verifiedSingleId: 7 });
+  });
+  it("requires December quote proof and rejects changed email, bearer, coupon and encrypted amount before writes/provider", async () => {
+    const h = harness(); vi.mocked(Date.now).mockReturnValue(Date.parse("2026-12-18T14:00:00+02:00"));
+    const quote = await quotePersonalMatchmaking({ email, couponCode: "CLICK10", launchRequested: false });
+    await expect(appRouter.createCaller(context).payment.createProcess({ ...input, couponCode: "CLICK10" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    const parts = quote.quoteToken.split("."); const ciphertext = Buffer.from(parts[3], "base64url"); ciphertext[0] ^= 1; parts[3] = ciphertext.toString("base64url");
+    for (const change of [{ email: "other@example.invalid" }, { personalToken: "synthetic-wrong-proof" }, { couponCode: "DATABASE10" }, { quoteToken: parts.join(".") }]) {
+      await expect(appRouter.createCaller(context).payment.createProcess({ ...input, couponCode: "CLICK10", quoteToken: quote.quoteToken, ...change })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect(h.writes).toHaveLength(0); expect(mocks.provider).not.toHaveBeenCalled();
+  });
+  it("blocks a NEW checkout at Jan 1 but replays an existing December process unchanged after cutoff", async () => {
+    const h = harness(); await realReservation();
+    vi.mocked(Date.now).mockReturnValue(Date.parse("2026-12-31T23:59:59.999+02:00"));
+    const quote = await quotePersonalMatchmaking({ email, couponCode: "CLICK10", launchRequested: true });
+    const checkout = { ...input, couponCode: "CLICK10", quoteToken: quote.quoteToken, checkoutAttemptId: "11111111-1111-4111-8111-111111111111" };
+    const first = await appRouter.createCaller(context).payment.createProcess(checkout);
+    const order = { ...h.order }, writes = h.writes.length;
+    vi.mocked(Date.now).mockReturnValue(Date.parse("2027-01-01T00:00:00+02:00"));
+    expect(await appRouter.createCaller(context).payment.createProcess({ ...checkout, couponCode: " click " })).toEqual(first);
+    expect(h.order).toEqual(order); expect(h.writes).toHaveLength(writes); expect(mocks.provider).toHaveBeenCalledOnce();
+    await expect(appRouter.createCaller(context).payment.createProcess({ ...checkout, checkoutAttemptId: "22222222-2222-4222-8222-222222222222" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(h.order).toEqual(order); expect(h.writes).toHaveLength(writes); expect(mocks.provider).toHaveBeenCalledOnce();
+  });
+  it.each(["database", "guide", "course", "session", "coaching", "coaching_mas", "plus", "match_boost"] as const)("blocks restored CLICK aliases on %s before reservation/writes/provider", async product => {
+    const h = harness(); vi.mocked(Date.now).mockReturnValue(Date.parse("2026-12-18T14:00:00+02:00"));
+    const quote = await quotePersonalMatchmaking({ email, couponCode: "CLICK10", launchRequested: false });
+    for (const couponCode of ["CLICK10", " click "]) {
+      await expect(appRouter.createCaller(context).payment.createProcess({ ...input, product, couponCode, quoteToken: quote.quoteToken })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(h.writes).toHaveLength(0); expect(mocks.reserve).not.toHaveBeenCalled(); expect(mocks.provider).not.toHaveBeenCalled();
+  });
 });

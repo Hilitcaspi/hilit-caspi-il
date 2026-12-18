@@ -8029,6 +8029,9 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
       }))
       .mutation(async ({ input }) => {
         const requested = input.code.trim().toUpperCase();
+        const { validatePersonalMatchmakingTimedCoupon } = await import("../shared/personalMatchmakingLaunch");
+        const personalCoupon = validatePersonalMatchmakingTimedCoupon(input);
+        if (personalCoupon) return personalCoupon;
         const { isSessionUpgradeCoupon, validateSessionUpgradeCoupon } = await import("./sessionUpgradeOffers");
         if (isSessionUpgradeCoupon(requested)) {
           return validateSessionUpgradeCoupon({ code: requested, product: input.product, email: input.email });
