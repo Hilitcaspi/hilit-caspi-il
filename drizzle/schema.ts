@@ -1727,3 +1727,5 @@ export const editorialAutomationRuns = mysqlTable("editorial_automation_runs", {
   createdAt: bigint("created_at", { mode: "number" }).notNull().default(0),
   updatedAt: bigint("updated_at", { mode: "number" }).notNull().default(0),
 }, t => ({ slotIdx: uniqueIndex("editorial_runs_slot_idx").on(t.slotKey) }));
+
+export * from "./personalMatchmakingRecommendationSchema";

@@ -118,6 +118,8 @@ import { mergePersonalMatchmakingArticles, personalMatchmakingArticle } from "..
 import { hanukkah80Price, isHanukkah80Code, isHanukkah80Product } from "../shared/hanukkah80Offer";
 import { personalMatchmakingRouter } from "./personalMatchmakingRouter";
 import { clickMapRouter } from "./clickMapRouter";
+import { clickRecommendationSendInputSchema } from "../shared/personalMatchmakingRecommendations";
+import { clickRecommendationNarrativeForRecipient, getClickRecommendationRecipientNarrative, prepareClickRecommendationMatch } from "./personalMatchmakingRecommendations";
 import { databaseDemographicsFiltersSchema } from "../shared/databaseDemographics";
 import { getDatabaseDemographics } from "./databaseDemographics";
 
@@ -3353,12 +3355,16 @@ export const appRouter = router({
         idB: z.number(),
         hilitsNote: z.string().optional(),
         allowCriteriaOverride: z.boolean().optional().default(false),
+        clickRecommendation: clickRecommendationSendInputSchema.optional(),
       }))
       .mutation(async ({ ctx, input }) => {
         if (!ctx.user && !ctx.teamMember) throw new TRPCError({ code: "FORBIDDEN" }); if (ctx.user && ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
+        const preparedClick = input.clickRecommendation
+          ? await prepareClickRecommendationMatch(db, input.clickRecommendation, input.idA, input.idB)
+          : null;
         let [singleA] = await db.select().from(singles).where(eq(singles.id, input.idA)).limit(1);
         let [singleB] = await db.select().from(singles).where(eq(singles.id, input.idB)).limit(1);
         if (!singleA || !singleB) throw new TRPCError({ code: "NOT_FOUND", message: "אחד מהאנשים לא נמצא" });
@@ -3475,7 +3481,7 @@ export const appRouter = router({
           recipientGender: (singleA.gender as "male" | "female" | "other") ?? undefined,
           ...matchEmailProfile(singleB),
           compatibilityScore: score,
-          hilitsNote: defaultNote,
+          hilitsNote: preparedClick ? clickRecommendationNarrativeForRecipient(preparedClick.recommendation, singleA.id) : defaultNote,
           noteSource: input.hilitsNote?.trim() ? "hilit" : "ai",
           yesUrl: `${baseUrl}/match/respond?token=${tokenA}&response=yes`,
           noUrl: `${baseUrl}/match/respond?token=${tokenA}&response=no`,
@@ -3488,7 +3494,7 @@ export const appRouter = router({
           recipientGender: (singleB.gender as "male" | "female" | "other") ?? undefined,
           ...matchEmailProfile(singleA),
           compatibilityScore: score,
-          hilitsNote: defaultNote,
+          hilitsNote: preparedClick ? clickRecommendationNarrativeForRecipient(preparedClick.recommendation, singleB.id) : defaultNote,
           noteSource: input.hilitsNote?.trim() ? "hilit" : "ai",
           yesUrl: `${baseUrl}/match/respond?token=${tokenB}&response=yes`,
           noUrl: `${baseUrl}/match/respond?token=${tokenB}&response=no`,
@@ -4752,6 +4758,10 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         const criteriaOverrideNote = criteriaOverrideApplied
           ? `[CRITERIA_OVERRIDE] ${criteriaWarnings.join(" | ") || "Admin-approved one-off match"}`
           : null;
+        const [clickNoteA, clickNoteB] = await Promise.all([
+          getClickRecommendationRecipientNarrative(db, match, singleA.id),
+          getClickRecommendationRecipientNarrative(db, match, singleB.id),
+        ]);
         const existingNotes = regularReviewNotes(match.notes).trim();
         const updatedNotes = criteriaOverrideNote && !existingNotes.includes("[CRITERIA_OVERRIDE]")
           ? [existingNotes, criteriaOverrideNote].filter(Boolean).join("\n")
@@ -4785,7 +4795,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           recipientGender: (singleA.gender as "male" | "female" | "other") ?? undefined,
           ...matchEmailProfile(singleB),
           compatibilityScore: score,
-          hilitsNote: defaultNote,
+          hilitsNote: clickNoteA ?? defaultNote,
           noteSource: input.hilitsNote?.trim() ? "hilit" : "ai",
           yesUrl: `${baseUrl}/match/respond?token=${tokenA}&response=yes`,
           noUrl: `${baseUrl}/match/respond?token=${tokenA}&response=no`,
@@ -4798,7 +4808,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           recipientGender: (singleB.gender as "male" | "female" | "other") ?? undefined,
           ...matchEmailProfile(singleA),
           compatibilityScore: score,
-          hilitsNote: defaultNote,
+          hilitsNote: clickNoteB ?? defaultNote,
           noteSource: input.hilitsNote?.trim() ? "hilit" : "ai",
           yesUrl: `${baseUrl}/match/respond?token=${tokenB}&response=yes`,
           noUrl: `${baseUrl}/match/respond?token=${tokenB}&response=no`,
@@ -4878,6 +4888,10 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         if (verifiedBreakdown.total === 0) {
           throw new TRPCError({ code: "BAD_REQUEST", message: verifiedBreakdown.details.find(detail => detail.startsWith("פסילה מוחלטת:")) || "ההתאמה סותרת קו אדום ולא תישלח." });
         }
+        const [clickNoteA, clickNoteB] = await Promise.all([
+          getClickRecommendationRecipientNarrative(db, match, singleA.id),
+          getClickRecommendationRecipientNarrative(db, match, singleB.id),
+        ]);
         const tokenA = crypto.randomBytes(24).toString("hex");
         const tokenB = crypto.randomBytes(24).toString("hex");
         const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
@@ -4900,7 +4914,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           recipientGender: (singleA.gender as "male" | "female" | "other") ?? undefined,
           ...matchEmailProfile(singleB),
           compatibilityScore: score,
-          hilitsNote: matchReason,
+          hilitsNote: clickNoteA ?? matchReason,
           yesUrl: `${baseUrl}/match/respond?token=${tokenA}&response=yes`,
           noUrl: `${baseUrl}/match/respond?token=${tokenA}&response=no`,
           recipientEmail: singleA.email!,
@@ -4912,7 +4926,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           recipientGender: (singleB.gender as "male" | "female" | "other") ?? undefined,
           ...matchEmailProfile(singleA),
           compatibilityScore: score,
-          hilitsNote: matchReason,
+          hilitsNote: clickNoteB ?? matchReason,
           yesUrl: `${baseUrl}/match/respond?token=${tokenB}&response=yes`,
           noUrl: `${baseUrl}/match/respond?token=${tokenB}&response=no`,
           recipientEmail: singleB.email!,
@@ -5021,6 +5035,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
             isAnonymous: false,
           }) : null,
           myName: me?.firstName ?? "",
+          narrative: isExpired ? null : await getClickRecommendationRecipientNarrative(db, match, mySingleId),
         };
       }),
 
@@ -6119,7 +6134,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           recipientGender: single.gender,
           ...matchEmailProfile(opponent),
           compatibilityScore: Math.round(Number(match.score || 0)),
-          hilitsNote: matchEmailReason(match, isBoost),
+          hilitsNote: await getClickRecommendationRecipientNarrative(db, match, single.id) ?? matchEmailReason(match, isBoost),
           yesUrl: `${baseUrl}/match/respond?token=${token}&response=yes`,
           noUrl: `${baseUrl}/match/respond?token=${token}&response=no`,
           recipientEmail: single.email,

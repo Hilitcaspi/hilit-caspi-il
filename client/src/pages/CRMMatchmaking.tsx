@@ -9,6 +9,8 @@ import InactiveProfilesSearch from "@/components/InactiveProfilesSearch";
 import ClickMapActivity from "@/components/ClickMapActivity";
 import ClickMapQuickShare from "@/components/ClickMapQuickShare";
 import ClickCandidatesDisclosure from "@/components/ClickCandidatesDisclosure";
+import ClickSystemRecommendations, { ClickRecommendationNarratives, matchesClickRecommendationPair, type PendingClickRecommendation } from "@/components/ClickSystemRecommendations";
+import type { PersonalRecommendationView } from "@shared/personalMatchmakingRecommendations";
 import type { WaitingQueueSortOrder } from "@shared/unmatchedQueuePresentation";
 /**
  * CRM Matchmaking   admin page for managing the singles database and matches
@@ -465,6 +467,10 @@ export default function CRMMatchmaking() {
   const [compatDropdownB, setCompatDropdownB] = useState(false);
   const [compatResult, setCompatResult] = useState<any>(null);
   const [compatNarrativeLoading, setCompatNarrativeLoading] = useState(false);
+  const [pendingClickRecommendation, setPendingClickRecommendation] = useState<PendingClickRecommendation | null>(null);
+  useEffect(() => {
+    setPendingClickRecommendation(previous => matchesClickRecommendationPair(previous, compatPersonA, compatPersonB) ? previous : null);
+  }, [compatPersonA, compatPersonB]);
   // A source profile may seed the first choice only before staff edits the pair.
   // Clearing/changing either person permanently detaches this initial context.
   const compatInitialSource = useRef<number | null>(selectedSingle);
@@ -777,10 +783,17 @@ export default function CRMMatchmaking() {
   });
 
   const createAndSendMatch = (trpc.admin as any).createAndSendMatch.useMutation({
-    onSuccess: (result: any, variables: { idA: number; idB: number }) => {
-      setCompatResult((prev: any) => isCurrentManualPreview(prev) && prev.personA?.id === variables.idA && prev.personB?.id === variables.idB ? { ...prev, matchStatus: 'proposed' } : prev);
+    onSuccess: (result: any, variables: { idA: number; idB: number; clickRecommendation?: { id: string; expectedRevision: number } }) => {
+      setCompatResult((prev: any) => isCurrentManualPreview(prev) && prev.personA?.id === variables.idA && prev.personB?.id === variables.idB ? { ...prev, matchId: result.matchId ?? prev.matchId, matchStatus: 'proposed' } : prev);
       refetchMatches();
       refetchUnmatched();
+      if (variables.clickRecommendation) {
+        const sentRecommendation = variables.clickRecommendation;
+        void trpcUtils.personalMatchmaking.recommendations.invalidate({ singleId: variables.idA });
+        setPendingClickRecommendation(previous => previous !== null && previous.id === sentRecommendation.id
+          && previous.expectedRevision === sentRecommendation.expectedRevision
+          && matchesClickRecommendationPair(previous, variables.idA, variables.idB) ? null : previous);
+      }
       if (result.delivery && (!result.delivery.emailA || !result.delivery.emailB)) {
         toast.warning("ההתאמה נוצרה, אבל לפחות מייל אחד לא התקבל אצל הספק. בדקי את המסירות בטאב ההתאמות.", { duration: 8000 });
       } else {
@@ -1191,6 +1204,7 @@ export default function CRMMatchmaking() {
     if (id !== null && id === manualPairRef.current.idB) { toast.error("בחר/י שני אנשים שונים"); return; }
     compatPairEdited.current = true;
     compatInitialSource.current = null;
+    setPendingClickRecommendation(null);
     manualPreviewGeneration.current += 1;
     manualPairRef.current = { ...manualPairRef.current, idA: id };
     setCompatPersonA(id);
@@ -1203,6 +1217,7 @@ export default function CRMMatchmaking() {
     if (id !== null && id === manualPairRef.current.idA) { toast.error("בחר/י שני אנשים שונים"); return; }
     compatPairEdited.current = true;
     compatInitialSource.current = null;
+    setPendingClickRecommendation(null);
     manualPreviewGeneration.current += 1;
     manualPairRef.current = { ...manualPairRef.current, idB: id };
     setCompatPersonB(id);
@@ -1210,6 +1225,45 @@ export default function CRMMatchmaking() {
     setCompatDropdownB(false);
     setCompatResult(null);
     setCompatNarrativeLoading(false);
+  };
+  const openClickRecommendationPair = (ownerId: number, ownerName: string, recommendation: PersonalRecommendationView, prepareForSend: boolean) => {
+    if (recommendation.singleId !== ownerId || recommendation.candidateSingleId === ownerId
+      || recommendation.status !== "recommended") {
+      toast.error("ההמלצה אינה שייכת לפרופיל הנוכחי. יש לרענן את ההמלצות.");
+      return;
+    }
+    if (prepareForSend && !recommendation.available) {
+      toast.error(recommendation.availabilityReason || "ההמלצה אינה זמינה לשליחה כרגע.");
+      return;
+    }
+    // Atomic selection avoids intermediate pairs and fences all previous checks.
+    // Opening or preparing never runs a check, saves a potential, or sends.
+    compatPairEdited.current = true;
+    compatInitialSource.current = null;
+    manualPreviewGeneration.current += 1;
+    manualPairRef.current = { idA: ownerId, idB: recommendation.candidateSingleId };
+    setCompatPersonA(ownerId);
+    setCompatPersonB(recommendation.candidateSingleId);
+    setCompatSearchA("");
+    setCompatSearchB("");
+    setCompatDropdownA(false);
+    setCompatDropdownB(false);
+    setCompatResult(null);
+    setCompatNarrativeLoading(false);
+    setPendingClickRecommendation(prepareForSend ? {
+      id: recommendation.id,
+      expectedRevision: recommendation.revision,
+      singleId: ownerId,
+      candidateSingleId: recommendation.candidateSingleId,
+      candidateName: recommendation.candidateName,
+      ownerName,
+      clickNarrative: recommendation.clickNarrative,
+      otherNarrative: recommendation.otherNarrative,
+      available: recommendation.available,
+      availabilityReason: recommendation.availabilityReason,
+    } : null);
+    setActiveTab("compatibility");
+    window.scrollTo({ top: 0, behavior: "instant" });
   };
   useEffect(() => {
     // A November queue link may nominate only person A. The existing
@@ -1223,6 +1277,7 @@ export default function CRMMatchmaking() {
     compatInitialSource.current = null;
     manualPreviewGeneration.current += 1;
     manualPairRef.current = { ...manualPairRef.current, idA: selectedSingle };
+    setPendingClickRecommendation(null);
     setCompatPersonA(selectedSingle);
     setCompatSearchA("");
     setCompatDropdownA(false);
@@ -3418,6 +3473,10 @@ export default function CRMMatchmaking() {
                     </div>
                     {s.hasBlockingProposal && <div className="mt-3 rounded-lg bg-yellow-50 text-yellow-900 p-3 text-xs">קיימת התאמה פתוחה שמונעת שליחה חדשה. <button type="button" onClick={() => { setMatchSearch(s.firstName); setMatchSubTab(s.blockingMatchStatus === "matched" ? "mutual_yes" : "proposed"); setActiveTab("matches"); }} className="underline font-bold">פתחי את ההתאמה לטיפול</button></div>}
                     {(isPersonalQueue || profile.isPersonalMatchmaking) && <ClickCandidatesDisclosure key={`waiting-click-notebook-${s.id}`} singleId={s.id} firstName={s.firstName} onViewProfile={id => { setSinglesSearch(""); setHideProposed(false); setShowOnlyUpdatedThisMonth(false); setSelectedSingle(id); if (profileById.has(id)) { setActiveTab("singles"); } else { setSavedInactiveProfileId(id); setActiveTab("inactive"); } }} />}
+                    {(isPersonalQueue || profile.isPersonalMatchmaking) && <ClickSystemRecommendations key={`waiting-click-recommendations-${s.id}`} singleId={s.id} firstName={s.firstName}
+                      onViewProfile={id => { setSinglesSearch(""); setHideProposed(false); setShowOnlyUpdatedThisMonth(false); setSelectedSingle(id); if (profileById.has(id)) { setActiveTab("singles"); } else { setSavedInactiveProfileId(id); setActiveTab("inactive"); } }}
+                      onInspectPair={recommendation => openClickRecommendationPair(s.id, s.firstName, recommendation, false)}
+                      onPrepareForSend={recommendation => openClickRecommendationPair(s.id, s.firstName, recommendation, true)} />}
                     {isExpanded && <div className="mt-4 border-t border-[#e9e8e8] pt-4">
                       {(isPersonalQueue || profile.isPersonalMatchmaking) && <a href={`/crm/click-map/${s.id}`} onClick={event => event.stopPropagation()} className="mb-3 inline-flex min-h-11 items-center justify-center rounded-lg border border-violet-300 bg-[#f3eef8] px-3 py-2 text-xs font-bold text-[#191265] hover:bg-violet-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#191265]" title="פתיחת מפת הקליק מתוך הפרופיל">מפת קליק</a>}
                       <WaitingMemberProfile profile={profile} history={sentHistory} databasePurchasedAt={s.databasePurchasedAt} onPhoto={setLightboxUrl} onEdit={() => setEditingSingleId(s.id)} onDeactivate={() => { if (window.confirm(`להעביר את ${s.firstName} ללא פעילים? הפרופיל לא יקבל התאמות חדשות.`)) toggleActive.mutate({ singleId: s.id, isActive: false }); }} deactivatePending={toggleActive.isPending} onClosed={refreshAfterProfileClosure}>
@@ -3614,6 +3673,7 @@ export default function CRMMatchmaking() {
             compatDropdownB={compatDropdownB}
             setCompatDropdownB={setCompatDropdownB}
             compatResult={displayedCompatResult}
+            pendingClickRecommendation={matchesClickRecommendationPair(pendingClickRecommendation, compatPersonA, compatPersonB) ? pendingClickRecommendation : null}
             comparisonProfiles={[displayedCompatResult?.personA, displayedCompatResult?.personB].map(person => {
               if (!person) return undefined;
               const current = profileById.get(person.id);
@@ -3664,7 +3724,18 @@ export default function CRMMatchmaking() {
                 toast.error("הנתונים השתנו או שהזוג הוחלף. יש לבצע בדיקת התאמה חדשה לפני שליחה.");
                 return;
               }
-              if (displayedCompatResult?.matchId) {
+              if (pendingClickRecommendation) {
+                if (!matchesClickRecommendationPair(pendingClickRecommendation, compatPersonA, compatPersonB)
+                  || !matchesClickRecommendationPair(pendingClickRecommendation, manualPairRef.current.idA, manualPairRef.current.idB)
+                  || !pendingClickRecommendation.available) {
+                  toast.error("הזוג או ההמלצה השתנו. יש לחזור להמלצות ולהכין מחדש.");
+                  return;
+                }
+                // Always use the saved-recipient-aware path, including an existing pending match.
+                // The server rechecks availability and revision and loads the authoritative narratives.
+                createAndSendMatch.mutate({ idA: compatPersonA, idB: compatPersonB, allowCriteriaOverride,
+                  clickRecommendation: { id: pendingClickRecommendation.id, expectedRevision: pendingClickRecommendation.expectedRevision } });
+              } else if (displayedCompatResult?.matchId) {
                 // Match record already exists — use approveMatch
                 approveMatch.mutate({ matchId: displayedCompatResult.matchId, hilitsNote: "", allowCriteriaOverride }, {
                   onSuccess: () => {
@@ -4086,6 +4157,7 @@ interface CompatibilityCheckTabProps {
   onSendMatch: (allowCriteriaOverride?: boolean) => void;
   isSendingMatch: boolean;
   canSendDirectly?: boolean;
+  pendingClickRecommendation?: PendingClickRecommendation | null;
 }
 
 function PersonSelector({
@@ -4268,6 +4340,7 @@ function CompatibilityCheckTab({
   onSendMatch,
   isSendingMatch,
   canSendDirectly,
+  pendingClickRecommendation,
 }: CompatibilityCheckTabProps) {
   const scoreColor = (score: number) => {
     if (score >= 75) return "text-green-600";
@@ -4340,6 +4413,8 @@ function CompatibilityCheckTab({
           )}
         </button>
       </div>
+
+      {pendingClickRecommendation && !compatResult && <div className="rounded-xl border border-violet-200 bg-[#f3eef8] p-3 text-xs leading-6 text-[#191265]" role="status">המלצה לקליק הוכנה עבור {pendingClickRecommendation.ownerName} ו{pendingClickRecommendation.candidateName}. לא נשלחה הודעה ולא נוצרה התאמה. לחצי על בדיקת התאמה לפני אישור השליחה.</div>}
 
       {/* Results */}
       {compatResult && (
@@ -4452,6 +4527,12 @@ function CompatibilityCheckTab({
             </div>
           )}
 
+          {pendingClickRecommendation && <div className="space-y-3 rounded-2xl border border-violet-200 bg-white p-3 sm:p-5" data-pending-click-preview>
+            <h3 className="text-sm font-bold text-[#191265]">תצוגת הנוסחים לפני אישור הילית</h3>
+            <ClickRecommendationNarratives {...pendingClickRecommendation} />
+            <p className="text-xs leading-6 text-[#766a82]">הכנה בלבד, ללא שליחה. אישור בכפתור השליחה מתייחס לזוג הזה ולגרסת המלצה {pendingClickRecommendation.expectedRevision}. השרת יבדוק שוב זמינות וגרסה וישתמש בנוסחים השמורים, לא בנימוק לצוות.</p>
+          </div>}
+
           {/* Send Match Button */}
           {compatResult.matchId ? (
             <div className="bg-white rounded-2xl shadow-sm p-5">
@@ -4462,7 +4543,7 @@ function CompatibilityCheckTab({
                     onSendMatch(canOverrideCriteria);
                   }
                 }}
-                disabled={isSendingMatch || hasNonOverridableBlock || compatResult.matchStatus === 'proposed' || compatResult.matchStatus === 'matched'}
+                disabled={!canSendDirectly || isSendingMatch || hasNonOverridableBlock || compatResult.matchStatus === 'proposed' || compatResult.matchStatus === 'matched'}
                 className="w-full bg-[#191265] text-white font-black text-base py-4 rounded-xl hover:bg-[#1800ad] transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 {isSendingMatch ? (
@@ -4474,7 +4555,7 @@ function CompatibilityCheckTab({
                 ) : hasNonOverridableBlock ? (
                   <><AlertTriangle size={18} /> חסימה שאינה ניתנת לעקיפה</>
                 ) : (
-                  <><Send size={18} /> {canOverrideCriteria ? "אשר חריגה ושלח לשני הצדדים" : "שלח התאמה לשני הצדדים 💛"}</>
+                  <><Send size={18} /> {canOverrideCriteria ? "אשר חריגה ושלח לשני הצדדים" : "שלח התאמה לשני הצדדים"}</>
                 )}
               </button>
               {(compatResult.matchStatus === 'proposed' || compatResult.matchStatus === 'matched') && (
@@ -4485,7 +4566,7 @@ function CompatibilityCheckTab({
             <div className="bg-white rounded-2xl shadow-sm p-5">
               {canSendDirectly ? (
                 <>
-                  <p className="text-center text-sm text-[#727272] mb-3">שליחת התאמה ישירה ללא הרצת אלגוריתם — הציון יחושב אוטומטית</p>
+                  <p className="text-center text-sm text-[#727272] mb-3">שליחת התאמה ישירה לאחר בדיקת הזוג. הציון והזמינות ייבדקו שוב בשרת.</p>
                   <button
                     onClick={() => {
                       const warningText = compatibilityWarnings.length > 0 ? `\n\nחריגות שאושרו ידנית:\n${compatibilityWarnings.join("\n")}` : "";
@@ -4501,7 +4582,7 @@ function CompatibilityCheckTab({
                     ) : hasNonOverridableBlock ? (
                       <><AlertTriangle size={18} /> חסימה שאינה ניתנת לעקיפה</>
                     ) : (
-                      <><Send size={18} /> {canOverrideCriteria ? "אשר חריגה ושלח לשני הצדדים" : "שלח התאמה לשני הצדדים 💛"}</>
+                      <><Send size={18} /> {canOverrideCriteria ? "אשר חריגה ושלח לשני הצדדים" : "שלח התאמה לשני הצדדים"}</>
                     )}
                   </button>
                 </>

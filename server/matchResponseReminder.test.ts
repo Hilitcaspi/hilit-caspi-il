@@ -147,6 +147,27 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+describe("click recommendation recipient narrative callback", () => {
+  it.each(["A", "B"] as const)("keeps one recipient narrative for unanswered side %s", async side => {
+    const ctx = context(side === "B" ? { tokenAUsedAt: NOW - HOUR, tokenBUsedAt: null, approvedByA: true, approvedByB: false } : {});
+    const f = fixture(ctx);
+    const recipient = side === "A" ? 101 : 202;
+    f.store.recipientNarrative = vi.fn(async (_match, singleId) => singleId === recipient ? "SAVED-RECIPIENT-NARRATIVE" : "WRONG-SIDE");
+    const result = await f.run();
+    expect(result.emailAccepted).toBe(1);
+    expect(f.email.mock.calls[0][0].textContent).toContain("SAVED-RECIPIENT-NARRATIVE");
+    expect(f.email.mock.calls[0][0].textContent).not.toContain("WRONG-SIDE");
+    expect(f.store.recipientNarrative).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), recipient);
+  });
+  it("resolver errors prevent automatic email and SMS", async () => {
+    const f = fixture();
+    f.store.recipientNarrative = vi.fn(async () => { throw new Error("private resolver failure"); });
+    const result = await f.run();
+    expect(result.emailAccepted).toBe(0); expect(result.smsAccepted).toBe(0);
+    expect(f.email).not.toHaveBeenCalled(); expect(f.sms).not.toHaveBeenCalled();
+  });
+});
+
 describe("conditional match response reminders", () => {
   it.each(["A", "B"] as const)(
     "sends only to unanswered side %s using its original isolated token",

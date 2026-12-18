@@ -9,6 +9,7 @@ import {
 import { classifyMatchDecision } from "./matchDecision";
 import { getProposalDeadline, PROPOSAL_WINDOW_MS } from "../shared/matchLifecycle";
 import { matchEmailProfile, matchEmailReason } from "./matchEmailProfile";
+import { getClickRecommendationRecipientNarrative } from "./personalMatchmakingRecommendations";
 import {
   matchDeliveryEventKey,
   recordMatchDelivery,
@@ -55,6 +56,7 @@ export interface MatchResponseReminderStore {
   hasClaim(key: string): Promise<boolean>;
   claim(key: string, now: number): Promise<boolean>;
   record(input: MatchDeliveryLogInput): Promise<void>;
+  recipientNarrative?(match: Match, recipientSingleId: number): Promise<string | null>;
 }
 export type ReminderEmailInput = {
   to: { email: string; name: string };
@@ -368,7 +370,7 @@ export async function runMatchResponseReminders(input: {
               recipientEmail: freshRecipient!.email || "",
               singleId: freshRecipient!.id,
               compatibilityScore: fresh!.match.score ?? Number.NaN,
-              hilitsNote: matchEmailReason(fresh!.match, isBoost),
+              hilitsNote: await input.store.recipientNarrative?.(fresh!.match, freshRecipient!.id) ?? matchEmailReason(fresh!.match, isBoost),
               proposalSource: isBoost ? "boost" as const : "manual" as const,
               responseDeadline: matchResponseReminderDeadline(fresh!.match)!,
               responseUrl: `https://hilitcaspi.com/match/respond?token=${encodeURIComponent(ownToken)}`,
@@ -474,6 +476,7 @@ export function createMatchResponseReminderStore(
   db: AppDb
 ): MatchResponseReminderStore {
   return {
+    recipientNarrative: (match, recipientSingleId) => getClickRecommendationRecipientNarrative(db, match, recipientSingleId),
     async listCandidates({ afterId, limit, now, smsAllowed, excludeClaimed }) {
       const availableSide = (side: Side) => {
         const ownId = side === "A" ? matches.singleAId : matches.singleBId;

@@ -8,14 +8,21 @@ import { resumePersonalMatchmakingCheckout } from "./personalMatchmakingResume";
 import { requestMemberCheckoutLink } from "./personalMatchmakingMemberAccess";
 import { externalPersonalProposalInputSchema, saveExternalPersonalProposal } from "./personalMatchmakingExternal";
 import { listPersonalCandidates, personalCandidateInputSchema, personalCandidateOwnerInputSchema, personalCandidateSearchInputSchema, savePersonalCandidate, searchPersonalCandidates } from "./personalMatchmakingCandidates";
+import { personalRecommendationInputSchema, personalRecommendationOwnerInputSchema } from "../shared/personalMatchmakingRecommendations";
+import { listPersonalRecommendations, savePersonalRecommendation } from "./personalMatchmakingRecommendations";
 
 const privateTeamProcedure = publicProcedure.use(({ ctx, next }) => {
   ctx.res.setHeader("Cache-Control", "private, no-store");
   ctx.res.setHeader("Pragma", "no-cache");
+  ctx.res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
+  ctx.res.setHeader("Referrer-Policy", "no-referrer");
   return next({ ctx });
 }).concat(teamProcedure);
 
 export const personalMatchmakingRouter = router({
+  recommendations: privateTeamProcedure.input(personalRecommendationOwnerInputSchema).query(({ input }) => listPersonalRecommendations(input)),
+  saveRecommendation: privateTeamProcedure.input(personalRecommendationInputSchema).mutation(({ input, ctx }) => savePersonalRecommendation(input, ctx.user
+    ? { type: "admin", id: ctx.user.id } : { type: "team", id: ctx.teamMember!.id })),
   candidates: privateTeamProcedure.input(personalCandidateOwnerInputSchema).query(({ input }) => listPersonalCandidates(input)),
   searchCandidates: privateTeamProcedure.input(personalCandidateSearchInputSchema).query(({ input }) => searchPersonalCandidates(input)),
   saveCandidate: privateTeamProcedure.input(personalCandidateInputSchema).mutation(({ input, ctx }) => savePersonalCandidate(input, ctx.user
