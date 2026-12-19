@@ -1,10 +1,11 @@
 import crypto from "crypto";
-import { and, asc, eq, gt, like, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, like, or, sql } from "drizzle-orm";
 import {
   emailLog,
   lifecycleMessageKeys,
   lifecycleRunClaims,
   matchBoostMemberships,
+  matches,
   plusPilotMembers,
   singles,
 } from "../drizzle/schema";
@@ -12,6 +13,7 @@ import { buildSignedUnsubscribeUrl, isEmailMarketingSuppressed } from "./emailUn
 import { getDb } from "./db";
 import { ensureBoostCandidatesForSingle, getEligibleBoostOpportunityForSingle } from "./matchBoostRouter";
 import { withBoostEmailTracking } from "../shared/boostEntryChannel";
+import { getUnavailableSingleIds } from "./matchingAvailabilityPolicy";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SITE_BASE = "https://hilitcaspi.com";
@@ -99,9 +101,46 @@ async function queueLifecycleEmail(db: any, input: {
   });
 }
 
+// Keep delivery/deadline evidence intact for the shared policy; never log these tokens.
+async function loadBoostInvitationAvailability(db: any, now: number, singleIds?: number[]) {
+  const rows = await db.select({
+    id: matches.id,
+    singleAId: matches.singleAId,
+    singleBId: matches.singleBId,
+    status: matches.status,
+    notes: matches.notes,
+    returnedToPoolAt: matches.returnedToPoolAt,
+    matchDetailStatus: matches.matchDetailStatus,
+    proposedAt: matches.proposedAt,
+    approvalExpiresAt: matches.approvalExpiresAt,
+    ownerApprovedAt: matches.ownerApprovedAt,
+    approvalTokenA: matches.approvalTokenA,
+    approvalTokenB: matches.approvalTokenB,
+    singleAToken: matches.singleAToken,
+    singleBToken: matches.singleBToken,
+    emailAOpenedAt: matches.emailAOpenedAt,
+    emailBOpenedAt: matches.emailBOpenedAt,
+    tokenAUsedAt: matches.tokenAUsedAt,
+    tokenBUsedAt: matches.tokenBUsedAt,
+    approvedByA: matches.approvedByA,
+    approvedByB: matches.approvedByB,
+    singleAConsentAt: matches.singleAConsentAt,
+    singleBConsentAt: matches.singleBConsentAt,
+    emailRetriedAt: matches.emailRetriedAt,
+    waSentAt: matches.waSentAt,
+    matchedAt: matches.matchedAt,
+    contactRevealedAt: matches.contactRevealedAt,
+  }).from(matches).where(and(
+    inArray(matches.status, ["proposed", "matched"]),
+    singleIds ? or(inArray(matches.singleAId, singleIds), inArray(matches.singleBId, singleIds)) : undefined,
+  ));
+  return getUnavailableSingleIds(rows, now);
+}
+
 export async function processBoostOpportunityEmails(options: { now?: number; queueLimit?: number } = {}) {
+  const reasonCounts = { missing_identity: 0, suppressed: 0, recent_journey: 0, unavailable: 0, no_fresh_visible_card: 0, duplicate_claim: 0 };
   const db = await getDb();
-  if (!db) return { scanned: 0, queued: 0, createdOptions: 0, skipped: "db_unavailable" };
+  if (!db) return { scanned: 0, examined: 0, queued: 0, createdOptions: 0, reasonCounts, skipped: "db_unavailable" };
   const now = options.now ?? Date.now();
   const runKey = `boost-opportunity:${israelDateKey(now)}`;
   const runClaim = await db.execute(sql`
@@ -109,7 +148,7 @@ export async function processBoostOpportunityEmails(options: { now?: number; que
     VALUES (${runKey}, 'running', ${now})
   `);
   if (affectedRows(runClaim) !== 1) {
-    return { scanned: 0, queued: 0, createdOptions: 0, skipped: "already_ran_today" };
+    return { scanned: 0, examined: 0, queued: 0, createdOptions: 0, reasonCounts, skipped: "already_ran_today" };
   }
   try {
   const members = await db.select({
@@ -125,20 +164,72 @@ export async function processBoostOpportunityEmails(options: { now?: number; que
     .orderBy(asc(matchBoostMemberships.eligibleAt), asc(matchBoostMemberships.id))
     .limit(1000);
 
+  const unavailableSingleIds = await loadBoostInvitationAvailability(db, now);
   let queued = 0;
   let createdOptions = 0;
-  const queueLimit = Math.max(1, options.queueLimit ?? 50);
+  let examined = 0;
+  const queueLimit = Math.max(1, Math.min(50, Math.floor(options.queueLimit ?? 50) || 1));
   for (const row of members as any[]) {
     if (queued >= queueLimit) break;
+    examined++;
     const single = row.single;
-    if (!single?.email || !single?.questionnaireToken) continue;
+    if (!single?.email || !single?.questionnaireToken) {
+      reasonCounts.missing_identity++;
+      continue;
+    }
     const suppression = await isEmailMarketingSuppressed(single.email);
-    if (suppression.suppressed) continue;
-    if (await hasRecentJourney(db, single.email, "boost_opportunity_v1:%", now - 21 * DAY_MS)) continue;
+    if (suppression.suppressed) {
+      reasonCounts.suppressed++;
+      continue;
+    }
+    if (await hasRecentJourney(db, single.email, "boost_opportunity_v1:%", now - 7 * DAY_MS)) {
+      reasonCounts.recent_journey++;
+      continue;
+    }
+    if (unavailableSingleIds.has(single.id)) {
+      reasonCounts.unavailable++;
+      continue;
+    }
 
-    createdOptions += await ensureBoostCandidatesForSingle(db, single, now);
-    const option = await getEligibleBoostOpportunityForSingle(db, single, undefined, now);
-    if (!option) continue;
+    // Permanent claims include failed/cancelled emails and claims without an emailLog row.
+    const claimPrefix = `one:${emailHash(single.email)}:boost_opportunity_v1:`;
+    const claims = await db.select({ messageKey: lifecycleMessageKeys.messageKey })
+      .from(lifecycleMessageKeys).where(like(lifecycleMessageKeys.messageKey, `${claimPrefix}%`));
+    const excludedMatchIds = new Set<number>();
+    for (const claim of claims) {
+      if (!claim.messageKey.startsWith(claimPrefix)) continue;
+      const suffix = claim.messageKey.slice(claimPrefix.length);
+      if (/^\d+:1$/.test(suffix)) excludedMatchIds.add(Number(suffix.slice(0, -2)));
+    }
+    const invitationOptions = { excludedMatchIds, unavailableSingleIds };
+    let option = await getEligibleBoostOpportunityForSingle(db, single, undefined, now, invitationOptions);
+    if (!option) {
+      createdOptions += await ensureBoostCandidatesForSingle(db, single, now, unavailableSingleIds);
+      option = await getEligibleBoostOpportunityForSingle(db, single, undefined, now, invitationOptions);
+    }
+    if (!option) {
+      reasonCounts.no_fresh_visible_card++;
+      continue;
+    }
+
+    // A proposal can be dispatched during this run. Recheck both participants and
+    // the exact visible card just before taking its permanent message claim.
+    const [selectedMatch] = await db.select({ singleAId: matches.singleAId, singleBId: matches.singleBId })
+      .from(matches).where(eq(matches.id, option.id)).limit(1);
+    if (!selectedMatch) {
+      reasonCounts.no_fresh_visible_card++;
+      continue;
+    }
+    const freshUnavailableSingleIds = await loadBoostInvitationAvailability(db, options.now ?? Date.now(), [selectedMatch.singleAId, selectedMatch.singleBId]);
+    if (freshUnavailableSingleIds.has(single.id) || freshUnavailableSingleIds.has(selectedMatch.singleAId) || freshUnavailableSingleIds.has(selectedMatch.singleBId)) {
+      reasonCounts.unavailable++;
+      continue;
+    }
+    option = await getEligibleBoostOpportunityForSingle(db, single, option.id, options.now ?? Date.now(), { excludedMatchIds, unavailableSingleIds: freshUnavailableSingleIds });
+    if (!option) {
+      reasonCounts.no_fresh_visible_card++;
+      continue;
+    }
 
     const score = Math.max(0, Math.min(100, Math.round(Number(option.score || 0))));
     const link = withBoostEmailTracking(`${SITE_BASE}/my-profile?email=${encodeURIComponent(single.email)}&token=${encodeURIComponent(single.questionnaireToken)}&tab=boost&boostMatch=${option.id}#boost-option-${option.id}`, "boost_opportunity");
@@ -162,8 +253,9 @@ export async function processBoostOpportunityEmails(options: { now?: number; que
       scheduledAt: now,
     });
     if (didQueue) queued++;
+    else reasonCounts.duplicate_claim++;
   }
-  const result = { scanned: members.length, queued, createdOptions };
+  const result = { scanned: members.length, examined, queued, createdOptions, reasonCounts };
   await db.update(lifecycleRunClaims).set({
     status: "completed",
     completedAt: Date.now(),

@@ -1359,15 +1359,6 @@ export default function UserDashboard() {
 
               <InitialReviewCandidates email={email} token={token} candidates={reviewCandidates} reviewState={reviewState} />
 
-              {historyMatches.length > 0 && (
-                <section data-testid="sent-proposals-history" aria-labelledby="sent-history-heading" className="space-y-3">
-                  <h2 id="sent-history-heading" className="px-1 text-sm font-bold text-[#727272]">היסטוריית ההתאמות · {historyMatches.length}</h2>
-                  <div className="space-y-3">
-                    {historyMatches.map((m: any) => <MatchCard key={m.matchId} match={m} email={email} token={token} />)}
-                  </div>
-                </section>
-              )}
-
               <div className="rounded-2xl border border-[#ded8ef] bg-white p-4 text-right shadow-sm">
                 <p className="text-xs font-black text-[#a52178]">אפשרויות Boost לבחירה עצמאית</p>
                 <p className="mt-1 text-xs leading-5 text-[#666]">כאן אפשר לבחור אפשרויות התאמה אלגוריתמיות נוספות. הן מופיעות רק כששני הצדדים אישרו Boost, פנויים ועומדים בתנאי ההתאמה.</p>
@@ -1382,6 +1373,15 @@ export default function UserDashboard() {
                   setActiveTab("profile");
                 }}
               />
+
+              {historyMatches.length > 0 && (
+                <section data-testid="sent-proposals-history" aria-labelledby="sent-history-heading" className="space-y-3">
+                  <h2 id="sent-history-heading" className="px-1 text-sm font-bold text-[#727272]">היסטוריית ההתאמות · {historyMatches.length}</h2>
+                  <div className="space-y-3">
+                    {historyMatches.map((m: any) => <MatchCard key={m.matchId} match={m} email={email} token={token} />)}
+                  </div>
+                </section>
+              )}
             </motion.div>
           )}
 

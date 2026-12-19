@@ -185,7 +185,8 @@ export function selectOnDemandRegularCandidates(input: OnDemandCandidateInput) {
   return selectOnDemandCandidates(input, "regular");
 }
 
-export async function ensureBoostCandidatesForSingle(db: any, single: any, now = Date.now()) {
+export async function ensureBoostCandidatesForSingle(db: any, single: any, now = Date.now(), unavailableSingleIds: ReadonlySet<number> = new Set<number>()) {
+  if (unavailableSingleIds.has(single.id)) return 0;
   const exclusions = await loadBoostExclusionAnchors(db);
   if (isBoostExcludedProfile(single, exclusions)) return 0;
   const [membershipRows, memberMatches] = await Promise.all([
@@ -222,7 +223,7 @@ export async function ensureBoostCandidatesForSingle(db: any, single: any, now =
     db.select().from(matchmakingAnswers).where(inArray(matchmakingAnswers.singleId, [single.id, ...candidateIds])),
   ]);
 
-  const unavailableCandidateIds = new Set<number>();
+  const unavailableCandidateIds = new Set<number>(unavailableSingleIds);
   for (const activeMatch of activeMatches as any[]) {
     if (candidateIds.includes(activeMatch.singleAId)) unavailableCandidateIds.add(activeMatch.singleAId);
     if (candidateIds.includes(activeMatch.singleBId)) unavailableCandidateIds.add(activeMatch.singleBId);
@@ -629,7 +630,11 @@ async function loadBoostContext(db: any, single: any) {
 }
 
 /** Use the same eligibility and exact-card checks as the personal-area button before inviting a member. */
-export async function getEligibleBoostOpportunityForSingle(db: any, single: any, matchId?: number, now = Date.now()) {
+export async function getEligibleBoostOpportunityForSingle(db: any, single: any, matchId?: number, now = Date.now(), options: {
+  excludedMatchIds?: ReadonlySet<number>;
+  unavailableSingleIds?: ReadonlySet<number>;
+} = {}) {
+  if (options.unavailableSingleIds?.has(single.id)) return null;
   const context = await loadBoostContext(db, single);
   const eligibility = evaluateLoadedBoostContext({
     single,
@@ -640,7 +645,9 @@ export async function getEligibleBoostOpportunityForSingle(db: any, single: any,
   const boostOptions = eligibility.candidates.slice(0, MAX_BOOST_OPTIONS).filter((candidate: any) =>
     candidate.singleId === single.id
     && isBoostCandidate(candidate)
-    && String(candidate.notes || "").startsWith(BOOST_CANDIDATE_NOTE_MARKER),
+    && String(candidate.notes || "").startsWith(BOOST_CANDIDATE_NOTE_MARKER)
+    && !options.excludedMatchIds?.has(Number(candidate.id))
+    && !options.unavailableSingleIds?.has(candidate.singleAId === single.id ? candidate.singleBId : candidate.singleAId),
   );
   const option = matchId
     ? boostOptions.find((candidate: any) => candidate.id === matchId)

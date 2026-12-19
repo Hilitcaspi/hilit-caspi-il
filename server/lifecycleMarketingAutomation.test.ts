@@ -76,7 +76,12 @@ describe("lifecycle marketing automation", () => {
     expect(queue).toContain("lifecycle_run_claims");
     expect(queue).toContain('already_ran_today');
     expect(queue).toContain("orderBy(asc(matchBoostMemberships.eligibleAt)");
-    expect(queue).toContain("getEligibleBoostOpportunityForSingle(db, single, undefined, now)");
+    expect(queue).toContain("getEligibleBoostOpportunityForSingle(db, single, undefined, now, invitationOptions)");
+    expect(queue).toContain('getUnavailableSingleIds } from "./matchingAvailabilityPolicy"');
+    expect(queue).toContain("now - 7 * DAY_MS");
+    expect(queue).toContain("Math.min(50,");
+    expect(queue).toContain("examined, queued, createdOptions, reasonCounts");
+    expect(queue.indexOf("let option = await getEligibleBoostOpportunityForSingle")).toBeLessThan(queue.indexOf("createdOptions += await ensureBoostCandidatesForSingle"));
     expect(automation).toContain("getEligibleBoostOpportunityForSingle(db, member, matchId)");
     expect(router).toContain('String(candidate.notes || "").startsWith(BOOST_CANDIDATE_NOTE_MARKER)');
     expect(router).toContain("candidate.singleId === single.id");
