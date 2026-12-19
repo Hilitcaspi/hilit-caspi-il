@@ -23,6 +23,7 @@ import {
   PERSONAL_MATCHMAKING_OFFER,
   PERSONAL_MATCHMAKING_FAQ,
   PERSONAL_MATCHMAKING_TERMS,
+  PERSONAL_MATCHMAKING_TERMS_UPDATED,
 } from "../shared/personalMatchmakingOffer";
 
 import {
@@ -333,7 +334,7 @@ function renderPersonalMatchmakingPage(): string {
 }
 function renderPersonalMatchmakingTerms(): string {
   const sections = PERSONAL_MATCHMAKING_TERMS.map((section, index) => `<section><h2 class="text-lg font-bold">${index + 1}. ${escapeHtml(section.title)}</h2><p class="mt-3 text-sm leading-8 text-[#625c6c]">${escapeHtml(section.text)}</p></section>`).join("");
-  return `<main data-seo-prerender="true" dir="rtl" lang="he" class="min-h-screen bg-[#fbf8f2] px-5 py-10 font-rubik text-[#191265] md:py-16"><div class="mx-auto max-w-3xl"><a href="/personal-matchmaking" class="text-sm font-medium underline underline-offset-4">חזרה לקליק אישי</a><p class="mt-8 text-sm text-[#706978]">עודכן: 2 בדצמבר 2026</p><h1 class="mt-3 text-3xl font-bold md:text-4xl">תקנון קליק אישי</h1><p class="mt-4 text-base leading-7 text-[#625c6c]">מסלול השידוכים האישי עם הילית כספי. התנאים מפרטים מה כלול, איך נבחרות ההצעות ומה קורה אם נדרש זמן נוסף.</p><div class="mt-8 space-y-8 rounded-3xl border border-[#191265]/10 bg-white p-6 md:p-10">${sections}<div class="flex flex-wrap gap-4 border-t border-[#191265]/10 pt-6 text-sm"><a href="mailto:hilitcaspi@gmail.com" class="underline">פנייה ובקשת ביטול בדוא״ל</a><a href="tel:0552442334" class="underline">פנייה בטלפון</a><a href="https://wa.me/972552442334" target="_blank" rel="noopener noreferrer" class="underline">פנייה בוואטסאפ</a><a href="/privacy" class="underline">מדיניות פרטיות</a><a href="/terms/database" class="underline">תקנון המאגר</a></div></div></div></main>`;
+  return `<main data-seo-prerender="true" dir="rtl" lang="he" class="min-h-screen bg-[#fbf8f2] px-5 py-10 font-rubik text-[#191265] md:py-16"><div class="mx-auto max-w-3xl"><a href="/personal-matchmaking" class="text-sm font-medium underline underline-offset-4">חזרה לקליק אישי</a><p class="mt-8 text-sm text-[#706978]">עודכן: ${escapeHtml(PERSONAL_MATCHMAKING_TERMS_UPDATED)}</p><h1 class="mt-3 text-3xl font-bold md:text-4xl">תקנון קליק אישי</h1><p class="mt-4 text-base leading-7 text-[#625c6c]">מסלול השידוכים האישי עם הילית כספי. התנאים מפרטים מה כלול, איך נבחרות ההצעות ומה קורה אם נדרש זמן נוסף.</p><div class="mt-8 space-y-8 rounded-3xl border border-[#191265]/10 bg-white p-6 md:p-10">${sections}<div class="flex flex-wrap gap-4 border-t border-[#191265]/10 pt-6 text-sm"><a href="mailto:hilitcaspi@gmail.com" class="underline">פנייה ובקשת ביטול בדוא״ל</a><a href="tel:0552442334" class="underline">פנייה בטלפון</a><a href="https://wa.me/972552442334" target="_blank" rel="noopener noreferrer" class="underline">פנייה בוואטסאפ</a><a href="/privacy" class="underline">מדיניות פרטיות</a><a href="/terms/database" class="underline">תקנון המאגר</a></div></div></div></main>`;
 }
 function renderPrivacyPage(): string {
   const sections = PRIVACY_SECTIONS.map(section => `<section id="${escapeHtml(section.id)}" class="border-b border-[#191265]/10 py-7"><h2 class="mb-4 text-xl font-bold">${escapeHtml(section.title)}</h2>${section.paragraphs.map(p => `<p class="mt-3 leading-8 text-[#514d5c]">${escapeHtml(p)}</p>`).join("")}</section>`).join("");
