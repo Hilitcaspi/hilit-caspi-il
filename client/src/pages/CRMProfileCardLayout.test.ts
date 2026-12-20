@@ -61,3 +61,22 @@ test("waiting profile actions cannot compete with the name or facts for horizont
   assert.match(actions.getText(source), /פעולות צוות/);
   assert.match(actions.getText(source), /openAdvancedForUnmatched\(profile\)/);
 });
+
+test("profile disclosure stays at the upper side of the card, outside staff actions", () => {
+  const [header] = elementsWithAttribute("data-profile-card-header");
+  const [info] = elementsWithAttribute("data-profile-card-info");
+  const [actions] = elementsWithAttribute("data-profile-card-actions");
+  const disclosures = elementsWithAttribute("data-profile-card-disclosure");
+  assert.equal(disclosures.length, 1);
+  const [disclosure] = disclosures;
+  assert.equal(disclosure.parent, header);
+  assert.ok(classes(header).includes("relative"));
+  assert.ok(classes(info).includes("pe-14"));
+  for (const required of ["absolute", "left-0", "top-0", "h-11", "w-11"]) assert.ok(classes(disclosure).includes(required));
+  assert.ok(disclosure.end < actions.pos);
+  assert.match(disclosure.getText(source), /aria-expanded=\{selectedSingle === single.id\}/);
+  assert.match(disclosure.getText(source), /aria-controls=\{`profile-details-\$\{single.id\}`\}/);
+  assert.match(disclosure.getText(source), /setSelectedSingle\(selectedSingle === single.id \? null : single.id\)/);
+  assert.match(disclosure.getText(source), /ChevronDown[\s\S]*rotate-180/);
+  assert.doesNotMatch(actions.getText(source), /setSelectedSingle/);
+});

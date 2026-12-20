@@ -2046,8 +2046,8 @@ export default function CRMMatchmaking() {
             >
             {single => (
               <div key={single.id} className={`rounded-xl p-4 shadow-sm border-r-4 ${(single as any).isCoachingClient ? "bg-pink-50 border-pink-400 ring-1 ring-pink-200" : single.isActive ? "bg-white border-green-400" : "bg-white border-gray-200"}`}>
-                <div data-profile-card-header={single.id} className="flex min-w-0 flex-col gap-3">
-                  <div data-profile-card-info={single.id} className="w-full min-w-0">
+                <div data-profile-card-header={single.id} className="relative flex min-w-0 flex-col gap-3">
+                  <div data-profile-card-info={single.id} className="w-full min-w-0 pe-14">
                     <div className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere] [&>*]:max-w-full">
                       {/* Clickable photo thumbnail */}
                       {single.photoUrl && (
@@ -2113,6 +2113,17 @@ export default function CRMMatchmaking() {
                       {single.phone && <span className="min-w-0 [overflow-wrap:anywhere]">📞 {single.phone}</span>}
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    data-profile-card-disclosure={single.id}
+                    onClick={() => setSelectedSingle(selectedSingle === single.id ? null : single.id)}
+                    aria-expanded={selectedSingle === single.id}
+                    aria-controls={`profile-details-${single.id}`}
+                    aria-label={`${selectedSingle === single.id ? "סגירת" : "פתיחת"} הפרטים של ${single.firstName} ${single.lastName || ""}`}
+                    className="absolute left-0 top-0 flex h-11 w-11 items-center justify-center rounded-full text-[#727272] transition-colors hover:bg-[#f8f6f0] hover:text-[#191265] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191265]/30"
+                  >
+                    <ChevronDown size={18} aria-hidden="true" className={`transition-transform ${selectedSingle === single.id ? "rotate-180" : ""}`} />
+                  </button>
                   <div data-profile-card-actions={single.id} className="flex w-full min-w-0 flex-wrap items-center gap-2 border-t border-[#191265]/10 pt-3 [&>*]:max-w-full">
                     {single.plusStatus === "active" && single.plusBillingStatus === "active" && (
                       <span className="rounded-full bg-[#191265] px-2.5 py-1 text-[10px] font-black tracking-wide text-[#ffe27c] shadow-sm" title="חבר/ת Database Plus פעיל/ה">
@@ -2195,12 +2206,6 @@ export default function CRMMatchmaking() {
                       </button>
                     )}
                     <ProfileClosureDialog profile={single} onClosed={refreshAfterProfileClosure} />
-                    <button
-                      onClick={() => setSelectedSingle(selectedSingle === single.id ? null : single.id)}
-                      className="text-xs text-[#191265] underline"
-                    >
-                      {selectedSingle === single.id ? "סגור" : "פרטים"}
-                    </button>
                     {/* Profile completeness mini indicator */}
                     {(() => {
                       const hasMissing = !single.age || single.age === 0 || !single.height || !single.photoUrl || !single.dnaType || (!single.about && !(single as any).aboutMe) || !single.partnerDescription || !single.occupation || !single.religiosity || !single.city || !(single as any).questionnaireCompletedAt;
@@ -2213,7 +2218,7 @@ export default function CRMMatchmaking() {
                   </div>
                 </div>
                 {selectedSingle === single.id && (
-                  <div className="mt-3 pt-3 border-t border-[#e9e8e8]">
+                  <div id={`profile-details-${single.id}`} className="mt-3 pt-3 border-t border-[#e9e8e8]">
                     <div className="flex gap-4">
                       {/* Clickable Photo */}
                       <div className="flex-shrink-0 flex flex-col items-center gap-1">
