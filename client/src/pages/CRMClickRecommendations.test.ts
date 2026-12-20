@@ -41,8 +41,10 @@ function stateScope() {
     createAndSendMatch: { mutate: vi.fn(() => { throw new Error("No send on preparation"); }) },
     approveMatch: { mutate: vi.fn(() => { throw new Error("No approval on preparation"); }) },
     setTimeout: vi.fn(),
+    clickNavigationId: (id: number) => Number.isSafeInteger(id) && id > 0 && id <= 2147483647 ? id : null,
+    profileById: new Map([[7, { id: 7, isPersonalMatchmaking: true }], [81, { id: 81 }]]),
   };
-  for (const name of ["CompatPersonA", "CompatPersonB", "CompatSearchA", "CompatSearchB", "CompatDropdownA", "CompatDropdownB", "CompatResult", "CompatNarrativeLoading", "PendingClickRecommendation", "ActiveTab", "ClickPairOwnerId", "UnmatchedView"]) {
+  for (const name of ["CompatPersonA", "CompatPersonB", "CompatSearchA", "CompatSearchB", "CompatDropdownA", "CompatDropdownB", "CompatResult", "CompatNarrativeLoading", "PendingClickRecommendation", "ActiveTab", "ClickPairOwnerId", "UnmatchedView", "ClickFocusedOwnerId", "ClickCandidateProfile"]) {
     const key = name.charAt(0).toLowerCase() + name.slice(1);
     scope[`set${name}`] = vi.fn((value: unknown) => { sequence.push(name); state[key] = value; });
   }

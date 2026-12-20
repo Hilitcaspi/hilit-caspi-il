@@ -50,75 +50,27 @@ const queueLinks = mapAnchors.filter(
   link => link.pos >= queueSection.pos && link.end <= queueSection.end
 );
 
-test("manual Click waiting cards and their expanded full profile both expose the protected map route", () => {
-  assert.equal(
-    queueLinks.length,
-    2,
-    "one visible card link and one expanded-profile link"
-  );
-  for (const link of queueLinks) {
-    assert.equal(
-      attribute(link, "href")?.getText(source),
-      "{`/crm/click-map/${s.id}`}"
-    );
-    const condition = link.parent;
-    assert.ok(ts.isBinaryExpression(condition));
-    assert.equal(
-      condition.left.getText(source),
-      "(isPersonalQueue || profile.isPersonalMatchmaking)",
-      "manual marking or current Click queue is sufficient; purchase not required"
-    );
-    assert.equal(
-      condition.operatorToken.kind,
-      ts.SyntaxKind.AmpersandAmpersandToken
-    );
-  }
-  const expanded = descendants(
-    queueSection,
-    node =>
-      ts.isJsxExpression(node) &&
-      node.expression?.getText(source).startsWith("isExpanded &&") === true
-  )[0];
-  assert.ok(expanded, "on-demand full profile remains intact");
-  assert.equal(
-    queueLinks.filter(
-      link => link.pos >= expanded.pos && link.end <= expanded.end
-    ).length,
-    1
-  );
-  assert.ok(
-    queueLinks[0].end < expanded.pos,
-    "card link is visible before expansion"
-  );
-});
-
-test("map links provide 44px targets and stop card/profile propagation without data writes or bearer links", () => {
-  assert.ok(
-    mapAnchors.length >= 3,
-    "general profile link is retained in addition to new queue links"
-  );
-  for (const link of mapAnchors) {
+test("Click map links are centralized in the member workspace and carry exact owner context", () => {
+  const contextLinks = anchors.filter(link => attribute(link, "href")?.getText(source) === "{clickMapEditorHref(clickNavigationContext(s.id))}");
+  assert.equal(contextLinks.length, 2, "visible card and service section have contextual links");
+  for (const link of contextLinks) {
+    assert.ok(link.pos >= queueSection.pos && link.end <= queueSection.end);
     const classes = attribute(link, "className");
     assert.ok(classes && ts.isStringLiteral(classes));
-    assert.match(classes.text, /(?:^|\s)min-h-11(?:\s|$)/);
-    const href = attribute(link, "href")?.getText(source) || "";
-    assert.match(href, /^\{`\/crm\/click-map\/\$\{(?:s|single)\.id\}`\}$/);
-    assert.doesNotMatch(href, /token|https?:|#|\?/i);
-    const click = attribute(link, "onClick");
-    assert.ok(
-      click &&
-        ts.isJsxExpression(click) &&
-        click.expression &&
-        ts.isArrowFunction(click.expression)
-    );
-    const calls = descendants(click, ts.isCallExpression).map(node =>
-      node.getText(source)
-    );
-    assert.equal(calls.length, 1);
-    assert.match(calls[0], /^\w+\.stopPropagation\(\)$/);
-    assert.doesNotMatch(
-      click.getText(source),
-      /mutate|save|publish|fetch|createLink|send/i
-    );
+    assert.match(classes.text, /min-h-11/);
+    assert.match(attribute(link, "onClick")?.getText(source) || "", /rememberClickMapOrigin\(s.id\)/);
+    assert.doesNotMatch(attribute(link, "onClick")?.getText(source) || "", /mutate|publish|createLink|fetch/);
   }
+  assert.equal(mapAnchors.length, 1, "no generic profile map buttons reintroduced");
+  const condition = mapAnchors[0].parent;
+  assert.ok(ts.isBinaryExpression(condition));
+  assert.equal(condition.left.getText(source), "isPersonalQueue");
+});
+
+test("map fallback links from direct share receive the same owner context without changing share URLs", () => {
+  const capture = attribute(queueSection as ts.JsxElement, "onClickCapture")?.getText(source) || "";
+  assert.match(capture, /if \(!isPersonalQueue\) return/);
+  assert.match(capture, /getAttribute\("href"\) === `\/crm\/click-map\/\$\{s.id\}`/);
+  assert.match(capture, /clickMapEditorHref\(clickNavigationContext\(s.id\)\)/);
+  assert.doesNotMatch(capture, /mutate|publish|createLink|wa.me/);
 });

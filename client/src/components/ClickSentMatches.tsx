@@ -2,7 +2,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { wasMatchProposalSent } from "@shared/matchDelivery";
-import type { ClickGoldAssignment } from "@shared/clickGoldTracking";
+import { isValidClickGoldPurchase, type ClickGoldAssignment } from "@shared/clickGoldTracking";
 import { candidateCycleLabel, candidateCycleProgress } from "@/lib/personalMatchmakingCandidatePresentation";
 import { parseJerusalemMeetingInput } from "@/lib/personalMatchmakingCrmPresentation";
 import PersonalMatchmakingExternalProposals from "./PersonalMatchmakingExternalProposals";
@@ -25,7 +25,8 @@ export default function ClickSentMatches({ singleId, firstName, matches, onPrepa
     void onChanged(); toast.success("ההתאמה סומנה כקליק למנוי ולמסגרת שבחרת. לא נשלחה הודעה נוספת.");
   }, onError: error => toast.error(error.message || "הסימון לא נשמר. הנתונים לא השתנו.") });
   const purchases = frames.data?.items ?? [];
-  const eligible = purchases.filter(purchase => ["active", "continuing", "completed"].includes(purchase.status) && purchase.meetingAt !== null && purchase.meetingAt <= Date.now());
+  const eligible = purchases.filter(purchase => purchase.singleId === singleId && isValidClickGoldPurchase(purchase));
+  const needsMeeting = purchases.some(purchase => purchase.singleId === singleId && purchase.status === "awaiting_meeting" && purchase.meetingAt === null);
   const active = selected !== null ? eligible.find(purchase => purchase.id === selected) : eligible.length === 1 ? eligible[0] : undefined;
   const sent = matches.filter(match => (match.singleAId === singleId || match.singleBId === singleId) && wasMatchProposalSent(match)).slice().sort((a, b) => Number(b.proposedAt || b.createdAt) - Number(a.proposedAt || a.createdAt));
   const refresh = () => { void utils.personalMatchmaking.serviceFrames.invalidate({ singleId }); void utils.personalMatchmaking.candidates.invalidate({ singleId }); void onChanged(); };
@@ -36,7 +37,8 @@ export default function ClickSentMatches({ singleId, firstName, matches, onPrepa
     {frames.isError && <p role="alert" className="text-xs text-rose-800">מסגרות השירות לא נטענו. <button type="button" onClick={() => void frames.refetch()} className="underline">ניסיון נוסף</button></p>}
     {eligible.length > 1 && <label className="block text-xs font-bold text-[#191265]">המסגרת שאליה לשייך את הסימון<select value={active?.id ?? ""} onChange={event => setSelected(event.target.value ? Number(event.target.value) : null)} className="mt-1 min-h-11 w-full rounded-lg border border-violet-200 bg-white p-2"><option value="">בחירת מסגרת לפי מועד הפגישה</option>{eligible.map(purchase => <option key={purchase.id} value={purchase.id}>{candidateCycleLabel(purchase, eligible)} · {candidateCycleProgress(purchase)}</option>)}</select></label>}
     {active && <div className="rounded-lg bg-[#fff8dd] p-3 text-xs leading-6 text-[#73551b]"><b>{candidateCycleLabel(active, eligible)}</b><p>{candidateCycleProgress(active)}</p></div>}
-    {!active && !frames.isPending && !frames.isError && <p className="text-xs text-[#766a82]">{eligible.length > 1 ? "יש לבחור מסגרת מפורשת לפני סימון." : "אין מסגרת פעילה אחרי פגישה. אפשר לשמור פוטנציאל בלי ספירה, או להזין את הפגישה בלשונית מסגרת ומפה."}</p>}
+    {!active && !frames.isPending && !frames.isError && <p className="text-xs leading-6 text-[#766a82]">{eligible.length > 1 ? "יש לבחור מסגרת מפורשת לפני סימון." : needsMeeting ? "הרכישה משויכת לפרופיל. חסר רק מועד הפגישה במסגרת השירות, לא תשלום נוסף. אפשר להזין אותו כאן ולהמשיך לסמן את ההתאמה שכבר נשלחה." : purchases.length === 0 ? "אין עדיין מסגרת שירות מקושרת לפרופיל הזה. אם הרכישה כבר קיימת, צריך להשלים את השיוך שלה, לא לשלם שוב." : "המסגרת עדיין אינה מוכנה לסימון. אפשר לבדוק את השיוך ומועד הפגישה בלשונית מסגרת ומפה."}</p>}
+    {eligible.length === 0 && needsMeeting && <details className="rounded-xl border border-violet-100 bg-[#f8f6fb] p-3" data-click-sent-meeting={singleId}><summary className="cursor-pointer text-xs font-bold text-[#191265]">הזנת מועד הפגישה כאן</summary><div className="mt-3"><ClickServiceDetails singleId={singleId} /></div></details>}
     {!sent.length && <p className="rounded-lg bg-[#f8f6f0] p-3 text-xs text-[#766a82]">אין עדיין התאמות שנשלחו למנוי הזה.</p>}
     {sent.map(match => {
       const candidateId = match.singleAId === singleId ? match.singleBId : match.singleAId;

@@ -164,6 +164,7 @@ const frame = (id = 51, overrides: Record<string, unknown> = {}) => ({
   id,
   singleId: 11,
   status: "active",
+  paidAt: now - 2 * 86_400_000,
   meetingAt: now - 86_400_000,
   proposalTarget: 5,
   deliveredPersonalCount: 2,
@@ -745,6 +746,52 @@ describe("sent matches and the full serviceFrames view", () => {
     expect(row.textContent).toContain("אלון: אישור · דנה: סירוב");
     expect(mocks.markRead).not.toHaveBeenCalled();
     expect(mocks.tagSent).not.toHaveBeenCalled();
+  });
+
+  it("explains the linked paid frame's missing meeting and edits it in the sent workspace without tagging or redirecting", async () => {
+    mocks.frames.data.items = [frame(51, { status: "awaiting_meeting", meetingAt: null })];
+    const element = sent();
+    await render(element);
+    expect(host.textContent).toContain("חסר רק מועד הפגישה");
+    expect(host.textContent).toContain("לא תשלום נוסף");
+    expect(getButton("סימון כהתאמת קליק במסגרת הזו").disabled).toBe(true);
+    const details = host.querySelector<HTMLDetailsElement>('[data-click-sent-meeting="11"]')!;
+    expect(details).toBeTruthy();
+    await toggle(details, true);
+    const date = details.querySelector<HTMLInputElement>('input[type="datetime-local"]')!;
+    await change(date, "2026-12-13T17:00");
+    expect(mocks.setMeeting).not.toHaveBeenCalled();
+    await click("שמירת מועד הפגישה", details);
+    expect(mocks.setMeeting).toHaveBeenCalledWith({ purchaseId: 51, meetingAt: Date.parse("2026-12-13T15:00:00Z") });
+    expect(mocks.tagSent).not.toHaveBeenCalled();
+    mocks.frames.data.items = [frame(51, { meetingAt: Date.parse("2026-12-13T15:00:00Z"), paidAt: Date.parse("2026-12-08T15:00:00Z") })];
+    await render(element);
+    expect(getButton("סימון כהתאמת קליק במסגרת הזו").disabled).toBe(false);
+    expect(host.querySelector('[data-click-sent-meeting="11"]')).toBeNull();
+    expect(mocks.tagSent).not.toHaveBeenCalled();
+    await click("סימון כהתאמת קליק במסגרת הזו");
+    expect(mocks.tagSent).toHaveBeenCalledWith({ purchaseId: 51, matchId: 71, singleId: 11, candidateSingleId: 22 });
+  });
+
+  it("does not describe a missing link as unpaid or mount a payment or meeting mutation for an absent frame", async () => {
+    mocks.frames.data.items = [];
+    await render(sent());
+    expect(host.textContent).toContain("צריך להשלים את השיוך שלה, לא לשלם שוב");
+    expect(host.querySelector('[data-click-sent-meeting]')).toBeNull();
+    expect(getButton("סימון כהתאמת קליק במסגרת הזו").disabled).toBe(true);
+    expect(mocks.setMeeting).not.toHaveBeenCalled();
+    expect(mocks.tagSent).not.toHaveBeenCalled();
+  });
+
+  it("uses the server's paid/meeting proof and exact recipient instead of enabling an invalid frame", async () => {
+    for (const invalid of [frame(51, { paidAt: null }), frame(51, { paidAt: now }), frame(51, { singleId: 33 }), frame(51, { meetingAt: now + 1 })]) {
+      mocks.frames.data.items = [invalid];
+      await render(sent());
+      expect(getButton("סימון כהתאמת קליק במסגרת הזו").disabled).toBe(true);
+      await click("סימון כהתאמת קליק במסגרת הזו");
+    }
+    expect(mocks.tagSent).not.toHaveBeenCalled();
+    expect(mocks.setMeeting).not.toHaveBeenCalled();
   });
 
   it("sets a past meeting for the exact frame, rejects a future date, and leaves reviewed frames disabled", async () => {

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
+import { clickMapReturnHref } from "@/lib/clickNavigation";
 import {
   CLICK_MAP_AREAS,
   CLICK_MAP_KINDS,
@@ -572,6 +573,9 @@ function DraftWorkspace({
   );
   return (
     <div className="mx-auto max-w-6xl min-w-0 space-y-6 py-6 sm:py-9">
+      <a href={clickMapReturnHref(singleId, window.location.search)} className={clickMapSecondaryButton} data-click-map-member-return>
+        חזרה לכרטיס הקליק של {data.profile.firstName}
+      </a>
       <header className="rounded-2xl bg-[#f3eef8] p-5 sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -1480,8 +1484,8 @@ export default function ClickMapEditor() {
       className="min-h-screen bg-[#fbf8f2] px-4 text-[#191265] sm:px-7"
     >
       <nav className="mx-auto flex max-w-6xl items-center border-b border-[#191265]/15 py-4">
-        <a href="/crm" className={clickMapSecondaryButton}>
-          חזרה לאזור הצוות
+        <a href={clickMapReturnHref(singleId, window.location.search)} className={clickMapSecondaryButton}>
+          {singleId === null ? "חזרה לטאב קליק" : "חזרה לכרטיס הקליק שממנו נפתחה המפה"}
         </a>
       </nav>
       {loading ? (
