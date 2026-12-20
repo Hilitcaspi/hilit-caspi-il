@@ -42,7 +42,8 @@ test("general profile details and actions stay on separate full-width rows at ev
   assert.ok(classes(actions).includes("flex-wrap"));
   assert.ok(info.end < actions.pos);
   assert.match(info.getText(source), /overflow-wrap:anywhere/);
-  assert.match(actions.getText(source), /ClickMapQuickShare[\s\S]*singleId=\{single.id\} direct/);
+  assert.match(actions.getText(source), /ClickPotentialToMember[\s\S]*candidateSingleId=\{single.id\}/);
+  assert.doesNotMatch(actions.getText(source), /ClickMapQuickShare|click-map/);
   assert.match(actions.getText(source), /setPersonalMatchmaking\.mutate/);
   assert.match(actions.getText(source), /setVipWeekly\.mutate/);
 });
@@ -57,7 +58,7 @@ test("waiting profile actions cannot compete with the name or facts for horizont
   assert.ok(classes(actions).includes("w-full"));
   assert.ok(classes(actions).includes("flex-wrap"));
   assert.ok(!classes(actions).some(c => /(?:^|:)(?:w-auto|shrink-0)$/.test(c)));
-  assert.match(actions.getText(source), /ClickMapQuickShare[\s\S]*singleId=\{s.id\} direct/);
+  assert.match(actions.getText(source), /isPersonalQueue && <ClickMapQuickShare[\s\S]*singleId=\{s.id\} direct/);
   assert.match(actions.getText(source), /פעולות צוות/);
   assert.match(actions.getText(source), /openAdvancedForUnmatched\(profile\)/);
 });

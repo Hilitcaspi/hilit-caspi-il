@@ -98,7 +98,7 @@ describe("compact CRM match read model", () => {
     expect(result.map(row => row.id)).toEqual([11, 10]);
     expect(result[1].boostInitiatorId).toBe(1);
     expect(db.select).toHaveBeenCalledTimes(4);
-    expect(db.execute).toHaveBeenCalledTimes(1);
+    expect(db.execute).toHaveBeenCalledTimes(2);
     expect(db.insert).not.toHaveBeenCalled();expect(db.update).not.toHaveBeenCalled();expect(db.delete).not.toHaveBeenCalled();
   });
 
@@ -109,7 +109,7 @@ describe("compact CRM match read model", () => {
     expect(detail?.id).toBe(10);expect(detail?.score).toBe(81);expect(detail?.scoreBreakdown).toBe(m.scoreBreakdown);
     expect(detail?.singleAAbout).toBe(person(1, "male").about);expect(detail?.autoExplanation).toBe(m.autoExplanation);
     expect(db.select).toHaveBeenCalledTimes(4);expect(db.update).not.toHaveBeenCalled();
-    expect(db.execute).toHaveBeenCalledTimes(1);
+    expect(db.execute).toHaveBeenCalledTimes(2);
     const hidden = mockDb([[]]);
     expect(await getCrmMatchDetails(hidden, 999)).toBeNull();expect(hidden.select).toHaveBeenCalledTimes(1);
     expect(hidden.execute).not.toHaveBeenCalled();

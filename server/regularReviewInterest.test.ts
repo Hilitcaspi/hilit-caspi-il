@@ -201,6 +201,15 @@ const people = [
 ] as Single[];
 function staffDb(records: Match[], initial: Array<[string, number]> = [], detail = false) {
   const store = ledgerDb(initial);
+  const executeInterest = store.db.execute.getMockImplementation()!;
+  store.db.execute.mockImplementation(async (statement: Parameters<typeof dialect.sqlToQuery>[0]) => {
+    const query = dialect.sqlToQuery(statement);
+    if (query.sql.includes("FROM personal_matchmaking_assignments a")) {
+      store.statements.push(query);
+      return [[], []];
+    }
+    return executeInterest(statement);
+  });
   const rows = detail ? [records, people, [], []] : [records, [], people, []];
   let cursor = 0;
   store.db.select = vi.fn(() => {
@@ -231,7 +240,7 @@ describe("actual CRM staff review-interest projection", () => {
     expect(byId.get(73)?.singleBReviewInterestAt).toBe(NOW + 3);
     expect(result).toHaveLength(3);
     expect(db.select).toHaveBeenCalledTimes(4);
-    expect(db.execute).toHaveBeenCalledTimes(1);
+    expect(db.execute).toHaveBeenCalledTimes(2);
     expect(statements[0].params).toEqual(records.flatMap(record => [key(record.id, 101), key(record.id, 202)]));
     for (const row of result) {
       expect(row.approvedByA).toBe(false); expect(row.approvedByB).toBe(false); expect(row.status).toBe("pending");
@@ -246,7 +255,7 @@ describe("actual CRM staff review-interest projection", () => {
     expect(result?.singleBReviewInterestAt).toBe(NOW);
     expect(result).not.toHaveProperty("singleAReviewInterestAt");
     expect(result?.approvedByA).toBe(false); expect(result?.approvedByB).toBe(false);
-    expect(statements).toHaveLength(1);
+    expect(statements).toHaveLength(2);
     expect(statements[0].params).toEqual([key(71, 101), key(71, 202)]);
     expect(db.select).toHaveBeenCalledTimes(4);
     expect(db.update).not.toHaveBeenCalled();

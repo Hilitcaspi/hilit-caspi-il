@@ -8,9 +8,13 @@ import ClickPotentialQuickSave from "@/components/ClickPotentialQuickSave";
 import InactiveProfilesSearch from "@/components/InactiveProfilesSearch";
 import ClickMapActivity from "@/components/ClickMapActivity";
 import ClickMapQuickShare from "@/components/ClickMapQuickShare";
-import ClickCandidatesDisclosure from "@/components/ClickCandidatesDisclosure";
+import ClickPotentialToMember from "@/components/ClickPotentialToMember";
+import ClickProfileWorkspace from "@/components/ClickProfileWorkspace";
+import ClickSentMatches, { ClickServiceDetails } from "@/components/ClickSentMatches";
+import ClickGoldNotifications from "@/components/ClickGoldNotifications";
 import ClickSystemRecommendations, { ClickRecommendationNarratives, matchesClickRecommendationPair, type PendingClickRecommendation } from "@/components/ClickSystemRecommendations";
 import GoldMatchMessages from "@/components/GoldMatchMessages";
+import type { ClickGoldAssignment } from "@shared/clickGoldTracking";
 import type { PersonalRecommendationView } from "@shared/personalMatchmakingRecommendations";
 import type { WaitingQueueSortOrder } from "@shared/unmatchedQueuePresentation";
 /**
@@ -477,7 +481,7 @@ export default function CRMMatchmaking() {
   const compatInitialSource = useRef<number | null>(selectedSingle);
   const compatPairEdited = useRef(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
-  const [matchSubTab, setMatchSubTab] = useState<"pending" | "proposed" | "unsuccessful" | "mutual_yes" | "followup">("pending");
+  const [matchSubTab, setMatchSubTab] = useState<"pending" | "proposed" | "unsuccessful" | "mutual_yes" | "followup" | "click_gold">("pending");
   const [matchSearch, setMatchSearch] = useState("");
   const [hideProposed, setHideProposed] = useState(false); // show all singles by default
   const [showOnlyUpdatedThisMonth, setShowOnlyUpdatedThisMonth] = useState(false);
@@ -489,6 +493,7 @@ export default function CRMMatchmaking() {
   const [unmatchedNameSearch, setUnmatchedNameSearch] = useState("");
   const [debouncedUnmatchedNameSearch, setDebouncedUnmatchedNameSearch] = useState("");
   const [waitingExpandedId, setWaitingExpandedId] = useState<number | null>(null);
+  const [clickPairOwnerId, setClickPairOwnerId] = useState<number | null>(null);
   const [waitingSearchOriginId, setWaitingSearchOriginId] = useState<number | null>(null);
   const waitingReturnPosition = useRef<{ memberId: number; scrollY: number } | null>(null);
   const waitingReturnPending = useRef(false);
@@ -573,7 +578,7 @@ export default function CRMMatchmaking() {
   });
   const singlesWithoutMatches = unmatchedResult.items ?? [];
   const unmatchedSearchIsDebouncing = unmatchedNameSearch !== debouncedUnmatchedNameSearch;
-  const unmatchedQueueIsRefreshing = unmatchedFetching && unmatchedView !== "nonresponse";
+  const unmatchedQueueIsRefreshing = unmatchedFetching && unmatchedView !== "nonresponse" && unmatchedView !== "personalMatchmaking";
   const hasUnmatchedNameSearch = debouncedUnmatchedNameSearch.trim().length > 0;
   const changeUnmatchedPage = (page: number) => {
     setUnmatchedPage(page);
@@ -670,9 +675,11 @@ export default function CRMMatchmaking() {
     refetchOnWindowFocus: false,
     trpc: { context: { skipBatch: true } },
   });
-  // All singles for compatibility check dropdowns
+  // Full staff profiles supply exact-recipient phones in both pair workspaces.
+  const isCompatibilityWorkspaceActive = activeTab === "compatibility"
+    || (activeTab === "unmatched" && unmatchedView === "personalMatchmaking" && clickPairOwnerId !== null);
   const { data: allSinglesForCompat = [], refetch: refetchAllSinglesForCompat } = trpc.admin.getAllSingles.useQuery(undefined, {
-    enabled: !!user && user.role === "admin" && activeTab === "compatibility",
+    enabled: !!user && user.role === "admin" && isCompatibilityWorkspaceActive,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
     trpc: { context: { skipBatch: true } },
@@ -703,9 +710,9 @@ export default function CRMMatchmaking() {
       refetchSingles(),
       refetchMatches(),
       ...(activeTab === "unmatched" ? [refetchUnmatched()] : []),
-      ...(activeTab === "compatibility" ? [refetchAllSinglesForCompat()] : []),
+      ...(isCompatibilityWorkspaceActive ? [refetchAllSinglesForCompat()] : []),
     ]);
-  }, [activeTab, invalidateScoringPreviews, refetchAllSinglesForCompat, refetchMatches, refetchSingles, refetchUnmatched]);
+  }, [activeTab, isCompatibilityWorkspaceActive, invalidateScoringPreviews, refetchAllSinglesForCompat, refetchMatches, refetchSingles, refetchUnmatched]);
   useEffect(() => {
     if (observedScoringInputsSignature.current === null) {
       observedScoringInputsSignature.current = scoringInputsSignature;
@@ -998,6 +1005,8 @@ export default function CRMMatchmaking() {
     autoExplanation?: string | null;
     notes?: string | null;
     proposalSource?: "regular" | "boost";
+    isClickGold?: boolean;
+    clickGoldAssignments?: ClickGoldAssignment[];
     boostInitiatorId?: number | null;
     matchedAt?: number | null;
     followUpSentAt?: number | null;
@@ -1113,7 +1122,7 @@ export default function CRMMatchmaking() {
   typedMatches.filter(wasMatchProposalSent).forEach(m => {
     const addToHistory = (singleId: number, opponentName: string, opponentPhotoUrl: string | null | undefined) => {
       const existing = matchHistoryBySingleId.get(singleId) || [];
-      existing.push({ matchId: m.id, opponentName, status: m.status, score: m.score, proposedAt: m.proposedAt as number | null, opponentPhotoUrl, returnedToPoolAt: m.returnedToPoolAt, proposalSource: m.proposalSource, sourceLabel: m.proposalSource === "boost" ? (m.boostInitiatorId ? (m.boostInitiatorId === singleId ? "Boost שנשלח" : "Boost שהתקבל") : "Boost · יוזם לא מתועד") : "התאמה מהילית" });
+      existing.push({ matchId: m.id, opponentName, status: m.status, score: m.score, proposedAt: m.proposedAt as number | null, opponentPhotoUrl, returnedToPoolAt: m.returnedToPoolAt, proposalSource: m.proposalSource, sourceLabel: m.clickGoldAssignments?.some(assignment => assignment.singleId === singleId) ? "התאמת קליק זהב" : m.proposalSource === "boost" ? (m.boostInitiatorId ? (m.boostInitiatorId === singleId ? "Boost שנשלח" : "Boost שהתקבל") : "Boost · יוזם לא מתועד") : "התאמה מהילית" });
       matchHistoryBySingleId.set(singleId, existing);
     };
     addToHistory(m.singleAId, m.singleBName || "?", m.singleBPhotoUrl);
@@ -1165,6 +1174,7 @@ export default function CRMMatchmaking() {
     unsuccessful: typedMatches.filter(m => isUnsuccessfulMatch(m, matchAvailabilityNow)).length,
     mutual_yes: typedMatches.filter(m => hasMutualYes(m)).length,
     followup: typedMatches.filter(m => hasMutualYes(m)).length,
+    click_gold: typedMatches.filter(m => m.isClickGold && wasMatchProposalSent(m)).length,
   };
   // Filtered matches per sub-tab
   const filterMatchByName = (m: any) => {
@@ -1182,6 +1192,7 @@ export default function CRMMatchmaking() {
     unsuccessful: typedMatches.filter(m => isUnsuccessfulMatch(m, matchAvailabilityNow)).filter(filterMatchByName),
     mutual_yes: typedMatches.filter(m => hasMutualYes(m)).filter(filterMatchByName),
     followup: typedMatches.filter(m => hasMutualYes(m)).filter(filterMatchByName),
+    click_gold: typedMatches.filter(m => m.isClickGold && wasMatchProposalSent(m)).filter(filterMatchByName),
   };
 
   const advancedExclusions = buildAdvancedMatchExclusions(typedMatches, filterCompatTarget ?? undefined);
@@ -1227,6 +1238,24 @@ export default function CRMMatchmaking() {
     setCompatResult(null);
     setCompatNarrativeLoading(false);
   };
+  const openClickPair = (ownerId: number, candidateId: number | null = null) => {
+    const owner = profileById.get(ownerId);
+    if (!owner || owner.isPersonalMatchmaking !== true || candidateId === ownerId) {
+      toast.error("לא ניתן לפתוח את הזוג לפרופיל הקליק הזה. יש לרענן את הרשימה.");
+      return;
+    }
+    compatPairEdited.current = true;
+    compatInitialSource.current = null;
+    manualPreviewGeneration.current += 1;
+    manualPairRef.current = { idA: ownerId, idB: candidateId };
+    setCompatPersonA(ownerId); setCompatPersonB(candidateId);
+    setCompatSearchA(""); setCompatSearchB("");
+    setCompatDropdownA(false); setCompatDropdownB(false);
+    setCompatResult(null); setCompatNarrativeLoading(false); setPendingClickRecommendation(null);
+    setClickPairOwnerId(ownerId);
+    setUnmatchedView("personalMatchmaking"); setActiveTab("unmatched");
+    window.setTimeout(() => document.getElementById(`click-pair-${ownerId}`)?.scrollIntoView({ block: "start", behavior: "smooth" }), 50);
+  };
   const openClickRecommendationPair = (ownerId: number, ownerName: string, recommendation: PersonalRecommendationView, prepareForSend: boolean) => {
     if (recommendation.singleId !== ownerId || recommendation.candidateSingleId === ownerId
       || recommendation.status !== "recommended") {
@@ -1251,7 +1280,7 @@ export default function CRMMatchmaking() {
     setCompatDropdownB(false);
     setCompatResult(null);
     setCompatNarrativeLoading(false);
-    setPendingClickRecommendation(prepareForSend ? {
+    setPendingClickRecommendation(prepareForSend && !recommendation.generated ? {
       id: recommendation.id,
       expectedRevision: recommendation.revision,
       singleId: ownerId,
@@ -1263,8 +1292,9 @@ export default function CRMMatchmaking() {
       available: recommendation.available,
       availabilityReason: recommendation.availabilityReason,
     } : null);
-    setActiveTab("compatibility");
-    window.scrollTo({ top: 0, behavior: "instant" });
+    setClickPairOwnerId(ownerId);
+    setUnmatchedView("personalMatchmaking"); setActiveTab("unmatched");
+    window.setTimeout(() => document.getElementById(`click-pair-${ownerId}`)?.scrollIntoView({ block: "start", behavior: "smooth" }), 50);
   };
   useEffect(() => {
     // A November queue link may nominate only person A. The existing
@@ -1734,12 +1764,6 @@ export default function CRMMatchmaking() {
                               {checkCompatForFilter.isPending ? "..." : compatData?.narrativeDeferred ? "הסבר מפורט" : "בדוק התאמה"}
                             </button>
                           )}
-                          {filterTargetProfile && filterTargetProfile.id !== single.id && <GoldMatchMessages
-                            personA={{ ...asMatchProfile(filterTargetProfile), phone: filterTargetProfile.phone }}
-                            personB={{ ...asMatchProfile(single), phone: single.phone }}
-                            warnings={compatibilityWarnings}
-                            communicationBlocked={!compatData || hasNonOverridableBlock || !isCurrentAdvancedPreview(compatData, filterTargetProfile.id, single.id) || advancedExclusions.unavailableIds.has(filterTargetProfile.id) || advancedExclusions.unavailableIds.has(single.id)}
-                          />}
                           {compatData && (
                             <div className="flex flex-col gap-1 items-end">
                               {/* Score breakdown */}
@@ -1831,6 +1855,107 @@ export default function CRMMatchmaking() {
 
   };
 
+  const renderCompatibilityPanel = (clickWorkspace = false) => <>
+          <CompatibilityCheckTab
+            showGoldMessages={clickWorkspace}
+            allSingles={allSinglesForCompat}
+            compatPersonA={compatPersonA}
+            setCompatPersonA={clickWorkspace ? id => { if (id !== clickPairOwnerId) { toast.error("הבדיקה כאן שייכת למנוי הקליק שבכרטיס. לבחירת זוג חופשי אפשר לעבור לבדיקה הידנית."); return; } selectCompatPersonA(id); } : selectCompatPersonA}
+            compatPersonB={compatPersonB}
+            setCompatPersonB={selectCompatPersonB}
+            compatSearchA={compatSearchA}
+            setCompatSearchA={setCompatSearchA}
+            compatSearchB={compatSearchB}
+            setCompatSearchB={setCompatSearchB}
+            compatDropdownA={compatDropdownA}
+            setCompatDropdownA={setCompatDropdownA}
+            compatDropdownB={compatDropdownB}
+            setCompatDropdownB={setCompatDropdownB}
+            compatResult={displayedCompatResult}
+            pendingClickRecommendation={matchesClickRecommendationPair(pendingClickRecommendation, compatPersonA, compatPersonB) ? pendingClickRecommendation : null}
+            comparisonProfiles={[compatPersonA, compatPersonB].map(id => {
+              if (id === null) return undefined;
+              const current = profileById.get(id);
+              const person = [displayedCompatResult?.personA, displayedCompatResult?.personB].find(person => person?.id === id);
+              return current ? asMatchProfile(current) : person as MatchProfile | undefined;
+            })}
+            onPhoto={setLightboxUrl}
+            isLoading={checkCompatMutation.isPending}
+            onCheck={() => {
+              if (!compatPersonA || !compatPersonB) { toast.error("יש לבחור שני אנשים"); return; }
+              if (compatPersonA === compatPersonB) { toast.error("יש לבחור שני אנשים שונים"); return; }
+              const idA = compatPersonA;
+              const idB = compatPersonB;
+              const epoch = ++manualPreviewGeneration.current;
+              const revision = scoringInputsRevision.current;
+              const signature = scoringInputsSignature;
+              manualPairRef.current = { idA, idB };
+              setCompatResult(null);
+              setCompatNarrativeLoading(false);
+              const stillCurrent = () => epoch === manualPreviewGeneration.current
+                && revision === scoringInputsRevision.current
+                && signature === scoringInputsSignature
+                && manualPairRef.current.idA === idA && manualPairRef.current.idB === idB;
+              checkCompatMutation.mutate({ idA, idB, includeNarrative: false }, {
+                onSuccess: (data) => {
+                  if (!stillCurrent()) return;
+                  setCompatResult({ ...data, __previewIdentity: { epoch, revision, signature, idA, idB } });
+                  setCompatNarrativeLoading(true);
+                  // The deterministic result is already usable. The narrative
+                  // must never hold the comparison or overwrite a changed pair.
+                  checkCompatNarrativeMutation.mutate({ idA, idB, includeNarrative: true }, {
+                    onSuccess: (detail) => {
+                      if (!stillCurrent()) return;
+                      setCompatResult((previous: any) => {
+                        if (!previous || previous.__previewIdentity?.epoch !== epoch || previous.score !== detail.score
+                          || previous.hasHardBlock !== detail.hasHardBlock
+                          || JSON.stringify(previous.warnings) !== JSON.stringify(detail.warnings)) return previous;
+                        return { ...previous, narrative: detail.narrative };
+                      });
+                    },
+                    onError: () => { if (stillCurrent()) toast.info("הציון מוצג; הנימוק המפורט לא נטען כרגע. אפשר לבצע בדיקה נוספת."); },
+                    onSettled: () => { if (stillCurrent()) setCompatNarrativeLoading(false); },
+                  });
+                },
+              });
+            }}
+            onSendMatch={(allowCriteriaOverride = false) => {
+              if (clickWorkspace && compatPersonA !== clickPairOwnerId) { toast.error("הזוג אינו שייך לכרטיס הקליק הנוכחי."); return; }
+              if (!matchIndexReady || !isCurrentManualPreview(displayedCompatResult)) {
+                toast.error("הנתונים השתנו או שהזוג הוחלף. יש לבצע בדיקת התאמה חדשה לפני שליחה.");
+                return;
+              }
+              if (pendingClickRecommendation) {
+                if (!matchesClickRecommendationPair(pendingClickRecommendation, compatPersonA, compatPersonB)
+                  || !matchesClickRecommendationPair(pendingClickRecommendation, manualPairRef.current.idA, manualPairRef.current.idB)
+                  || !pendingClickRecommendation.available) {
+                  toast.error("הזוג או ההמלצה השתנו. יש לחזור להמלצות ולהכין מחדש.");
+                  return;
+                }
+                // Always use the saved-recipient-aware path, including an existing pending match.
+                // The server rechecks availability and revision and loads the authoritative narratives.
+                createAndSendMatch.mutate({ idA: compatPersonA, idB: compatPersonB, allowCriteriaOverride,
+                  clickRecommendation: { id: pendingClickRecommendation.id, expectedRevision: pendingClickRecommendation.expectedRevision } });
+              } else if (displayedCompatResult?.matchId) {
+                // Match record already exists — use approveMatch
+                approveMatch.mutate({ matchId: displayedCompatResult.matchId, hilitsNote: "", allowCriteriaOverride }, {
+                  onSuccess: () => {
+                    setCompatResult((prev: any) => isCurrentManualPreview(prev) ? { ...prev, matchStatus: 'proposed' } : prev);
+                  }
+                });
+              } else if (displayedCompatResult && compatPersonA && compatPersonB) {
+                // No match record yet — create and send directly
+                createAndSendMatch.mutate({ idA: compatPersonA, idB: compatPersonB, allowCriteriaOverride });
+              }
+            }}
+            canSendDirectly={matchIndexReady && !!displayedCompatResult}
+            isSendingMatch={approveMatch.isPending || createAndSendMatch.isPending}
+          />
+          {compatNarrativeLoading && displayedCompatResult && (
+            <p className="mt-3 rounded-xl bg-white p-3 text-center text-sm text-[#727272]" role="status">הציון וההשוואה מוכנים. מכינה את הנימוק המפורט…</p>
+          )}
+  </>;
+
   return (
     <div className="min-h-screen overflow-x-hidden bg-[#f0eadc] font-rubik" dir="rtl">
       {/* Photo Lightbox */}
@@ -1918,7 +2043,7 @@ export default function CRMMatchmaking() {
       </div>
 
       <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-4">
-        <ClickMapActivity />
+        {activeTab === "unmatched" && unmatchedView === "personalMatchmaking" && <ClickMapActivity />}
         {/* Stats */}
         <div className="grid grid-cols-2 gap-2 mb-4 sm:grid-cols-4">
           {[
@@ -2173,8 +2298,7 @@ export default function CRMMatchmaking() {
                     >
                       <HeartHandshake size={14} aria-hidden="true" />{single.isPersonalMatchmaking ? "הסרה מקליק אישי" : "העברה לקליק אישי"}
                     </button>
-                    {single.isPersonalMatchmaking && <a href={`/crm/click-map/${single.id}`} onClick={e => e.stopPropagation()} className="inline-flex min-h-11 items-center rounded-full border border-violet-300 bg-[#f3eef8] px-3 py-1.5 text-xs font-bold text-[#191265] hover:bg-violet-100" title="שאלות הכנה, מפה אישית ואישור הסיכום">מפת קליק</a>}
-                    {single.isPersonalMatchmaking && <ClickMapQuickShare key={`profile-click-share-${single.id}`} singleId={single.id} direct />}
+                    <ClickPotentialToMember key={`potential-to-click-${single.id}`} candidateSingleId={single.id} candidateName={[single.firstName, single.lastName].filter(Boolean).join(" ")} members={typedSingles} />
                     <button type="button" onClick={(e) => { e.stopPropagation(); setVipWeekly.mutate({ id: single.id, enabled: !(single as any).isVipWeekly }); }} disabled={setVipWeekly.isPending} className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[10px] font-semibold transition-all ${(single as any).isVipWeekly ? "bg-yellow-200 text-yellow-900" : "bg-gray-100 text-gray-500 hover:bg-yellow-100 hover:text-yellow-800"}`} title={(single as any).isVipWeekly ? "הסר מהתאמות VIP" : "העבר להתאמות VIP"}>
                       <Sun size={12} fill="currentColor" />{(single as any).isVipWeekly ? "VIP" : "VIP"}
                     </button>
@@ -2414,7 +2538,6 @@ export default function CRMMatchmaking() {
 
                     {/* Admin Notes - internal only */}
                     <AdminNotesField singleId={single.id} />
-                    {single.isPersonalMatchmaking && <PersonalMatchmakingCandidates key={`click-candidates-${single.id}`} singleId={single.id} firstName={single.firstName} onViewProfile={id => { setSinglesSearch(""); setHideProposed(false); setShowOnlyUpdatedThisMonth(false); setSelectedSingle(id); if (profileById.has(id)) { setActiveTab("singles"); } else { setSavedInactiveProfileId(id); setActiveTab("inactive"); } }} />}
 
                     {/* Edit button */}
                     <div className="mt-3 pt-3 border-t border-[#e9e8e8]">
@@ -2530,16 +2653,6 @@ export default function CRMMatchmaking() {
                                       {m.opponent?.phone && (
                                         <div className="mt-1 text-[10px] text-[#727272]">📱 {m.opponent.phone}</div>
                                       )}
-                                      {m.opponent && <GoldMatchMessages
-                                        personA={{ ...asMatchProfile(single), phone: single.phone }}
-                                        personB={{ ...comparisonProfile(m.opponent), firstName: comparisonProfile(m.opponent).firstName ?? m.opponent.name?.split(" ")[0], phone: profileById.get(m.opponent.id)?.phone ?? m.opponent.phone }}
-                                        warnings={m.warnings ?? []}
-                                        communicationBlocked
-                                        onVerifyPair={() => {
-                                          selectCompatPersonB(null); selectCompatPersonA(single.id); selectCompatPersonB(m.opponent.id);
-                                          setActiveTab("compatibility");
-                                        }}
-                                      />}
                                       {m.status === "preview" && (
                                         <div className="mt-2">
                                           <p className="text-[10px] text-[#727272]">מועמדות לבדיקה בלבד, טרם נוצרה או נשלחה התאמה</p>
@@ -2659,6 +2772,7 @@ export default function CRMMatchmaking() {
                 { id: "unsuccessful" as const, label: "אין התאמה",     icon: "✕", count: matchSubCounts.unsuccessful },
                 { id: "mutual_yes" as const, label: "שניהם אמרו כן", icon: "💛", count: matchSubCounts.mutual_yes },
                 { id: "followup" as const, label: "מעקב אחרי התאמה", icon: "🔔", count: matchSubCounts.followup },
+                { id: "click_gold" as const, label: "התאמות קליק זהב", icon: "", count: matchSubCounts.click_gold },
               ] as const).map(st => (
                 <button
                   key={st.id}
@@ -2679,6 +2793,7 @@ export default function CRMMatchmaking() {
               ))}
             </div>
 
+            {matchSubTab === "click_gold" && <><p className="rounded-xl border border-[#d7b86a] bg-[#fff8dd] p-3 text-xs leading-6 text-[#73551b]">רק התאמות שנשלחו וסומנו במפורש כקליק למנוי ולמסגרת שלו. אישורים וסירובים מוצגים כאן לצד כל התאמה.</p><ClickGoldNotifications matches={typedMatches} onViewMatch={matchId => { setMatchSearch(""); setMatchSubTab("click_gold"); setExpandedMatch(matchId); setActiveTab("matches"); }} /></>}
             {/* Sub-tab descriptions */}
             {matchSubTab === "pending" && (
               <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-800">
@@ -2796,11 +2911,6 @@ export default function CRMMatchmaking() {
                   isPersonalMatchmaking: (match as any).singleBIsPersonalMatchmaking,
                 },
               ];
-
-              const goldPairProfiles = persons.map(person => {
-                const profile = comparisonProfile(person);
-                return { ...profile, firstName: profile.firstName ?? person.name?.split(" ")[0], phone: profileById.get(person.id)?.phone ?? person.phone };
-              });
               const hasCoachingClient = (match as any).singleAIsCoachingClient || (match as any).singleBIsCoachingClient;
 
               return (
@@ -2898,17 +3008,7 @@ export default function CRMMatchmaking() {
                       <span className="text-[#727272] text-sm">{isExpanded ? "▲" : "▼"}</span>
                     </div>
                   </div>
-                  {goldPairProfiles.some(profile => profile.isPersonalMatchmaking === true) && <div className="flex flex-wrap items-center gap-2 px-4 pb-3" data-existing-match-gold-actions={match.id}>
-                    <GoldMatchMessages
-                      personA={goldPairProfiles[0]}
-                      personB={goldPairProfiles[1]}
-                      communicationBlocked
-                      onVerifyPair={() => {
-                        selectCompatPersonB(null); selectCompatPersonA(match.singleAId); selectCompatPersonB(match.singleBId);
-                        setActiveTab("compatibility");
-                      }}
-                    />
-                  </div>}
+                  {match.isClickGold && <p className="px-4 pb-3 text-xs font-bold text-[#9d7326]">התאמת קליק זהב · ניהול המפה והודעות הזהב בהתאמות לטיפול &gt; קליק</p>}
 
                   {/* Expanded content */}
                   {isExpanded && (
@@ -3421,11 +3521,7 @@ export default function CRMMatchmaking() {
             </div>
             <WaitingTreatmentTabs value={unmatchedView} onChange={changeUnmatchedView} summary={unmatchedResult.summary}
               nonresponseCount={responsesLoading || responsesError ? undefined : typedSingles.filter(profile => profile.isActive !== false && !profile.isSeed && responseSummaries[profile.id]?.needsFollowup && filterProfilesByName([profile], debouncedUnmatchedNameSearch).length > 0).length} />
-            {unmatchedView === "personalMatchmaking" && <><PersonalMatchmakingPurchases onViewProfile={id => { setSinglesSearch(""); setHideProposed(false); setShowOnlyUpdatedThisMonth(false); setSelectedSingle(id); if (profileById.has(id)) { setActiveTab("singles"); } else { setSavedInactiveProfileId(id); setActiveTab("inactive"); } }} onFindMatch={singleId => {
-              const profile = profileById.get(singleId);
-              if (!profile) { toast.error("הפרופיל עדיין לא נטען. רענני את הדאשבורד כדי לחפש עבורו התאמה."); return; }
-              openAdvancedForUnmatched({ ...profile, ...asMatchProfile(profile) });
-            }} /><p className="px-1 text-[11px] leading-5 text-[#766a82]">מספר הטאב מתייחס לפרופילים המסומנים בקליק. רכישות ופרופילים שטרם הושלמו זמינים באזור המקופל למעלה.</p></>}
+            {unmatchedView === "personalMatchmaking" && <><ClickGoldNotifications matches={typedMatches} onViewMatch={matchId => { setMatchSearch(""); setMatchSubTab("click_gold"); setExpandedMatch(matchId); setActiveTab("matches"); }} /><PersonalMatchmakingPurchases onOpenClickMember={id => { const member = profileById.get(id); if (!member) { toast.error("הפרופיל עדיין לא נטען. אפשר לרענן."); return; } setUnmatchedNameSearch([member.firstName, member.lastName].filter(Boolean).join(" ")); setUnmatchedPage(1); setWaitingExpandedId(id); }} onFindMatch={singleId => openClickPair(singleId)} /><p className="px-1 text-[11px] leading-5 text-[#766a82]">כל מנוי מחזיק סביבת קליק אחת. רכישות ופרופילים שטרם הושלמו זמינים באזור המקופל למעלה.</p></>}
             {unmatchedSearchIsDebouncing || unmatchedQueueIsRefreshing ? <div className="rounded-xl bg-white p-8 text-center text-[#191265]">{unmatchedNameSearch.trim() ? "מחפשת לפי שם..." : "טוענת את תור הממתינים..."}</div> : unmatchedView === "nonresponse" ? <ResponseFollowupSection profiles={typedSingles} summaries={responseSummaries} loading={responsesLoading} error={responsesError} refresh={() => void refetchResponses()} onPhoto={setLightboxUrl} searchQuery={debouncedUnmatchedNameSearch} /> : <>
 
             <div className="bg-white rounded-xl p-3 shadow-sm flex items-center justify-between">
@@ -3501,21 +3597,26 @@ export default function CRMMatchmaking() {
                         {!full && <p className="text-xs text-[#727272] mt-2">{singlesLoading ? "טוענת את פרטי הפרופיל המלאים..." : "פרטי הפרופיל המלאים לא נטענו. לחצי רענן כדי לנסות שוב."}</p>}
                       </div>
                       <div data-waiting-member-actions={s.id} className="flex w-full min-w-0 flex-wrap items-center gap-2 border-t border-[#191265]/10 pt-3 [&>*]:max-w-full">
-                        {(isPersonalQueue || profile.isPersonalMatchmaking) && <a href={`/crm/click-map/${s.id}`} onClick={event => event.stopPropagation()} className="inline-flex min-h-11 items-center justify-center rounded-lg border border-violet-300 bg-[#f3eef8] px-3 py-2 text-xs font-bold text-[#191265] hover:bg-violet-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#191265]" title="פתיחת מפת הקליק בסביבת הצוות">מפת קליק</a>}
-                        {(isPersonalQueue || profile.isPersonalMatchmaking) && <ClickMapQuickShare key={`waiting-click-share-${s.id}`} singleId={s.id} direct />}
+                        {isPersonalQueue && <a href={`/crm/click-map/${s.id}`} onClick={event => event.stopPropagation()} className="inline-flex min-h-11 items-center justify-center rounded-lg border border-violet-300 bg-[#f3eef8] px-3 py-2 text-xs font-bold text-[#191265] hover:bg-violet-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#191265]" title="פתיחת מפת הקליק בסביבת הצוות">מפת קליק</a>}
+                        {isPersonalQueue && <ClickMapQuickShare key={`waiting-click-share-${s.id}`} singleId={s.id} direct />}
                         {isPersonalQueue ? <details className="group min-w-0 rounded-lg border border-violet-200 bg-white"><summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-[#191265] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300 [&::-webkit-details-marker]:hidden"><span>פעולות צוות</span><ChevronDown size={13} aria-hidden="true" className="shrink-0 transition-transform group-open:rotate-180" /></summary><div className="flex flex-wrap gap-2 border-t border-violet-100 p-2">{staffActions}</div></details> : staffActions}
                         <button type="button" disabled={!full} aria-expanded={isExpanded} onClick={() => setWaitingExpandedId(isExpanded ? null : s.id)} className="rounded-lg border border-[#191265]/20 px-3 py-2 text-xs font-bold text-[#191265] disabled:opacity-40">{isExpanded ? "סגור פרופיל" : "פרופיל מלא והיסטוריה"}</button>
-                        <button type="button" onClick={() => openAdvancedForUnmatched(profile)} disabled={s.hasBlockingProposal || !s.photoUrl || !full} className="rounded-lg bg-[#191265] px-3 py-2 text-xs font-bold text-white disabled:opacity-40">חיפוש מתקדם להתאמה</button>
+                        <button type="button" onClick={() => isPersonalQueue ? openClickPair(s.id) : openAdvancedForUnmatched(profile)} disabled={isPersonalQueue ? !full : s.hasBlockingProposal || !s.photoUrl || !full} className="rounded-lg bg-[#191265] px-3 py-2 text-xs font-bold text-white disabled:opacity-40">{isPersonalQueue ? "בדיקת זוג ושליחת זהב" : "חיפוש מתקדם להתאמה"}</button>
                       </div>
                     </div>
                     {s.hasBlockingProposal && <div className="mt-3 rounded-lg bg-yellow-50 text-yellow-900 p-3 text-xs">קיימת התאמה פתוחה שמונעת שליחה חדשה. <button type="button" onClick={() => { setMatchSearch(s.firstName); setMatchSubTab(s.blockingMatchStatus === "matched" ? "mutual_yes" : "proposed"); setActiveTab("matches"); }} className="underline font-bold">פתחי את ההתאמה לטיפול</button></div>}
-                    {(isPersonalQueue || profile.isPersonalMatchmaking) && <ClickCandidatesDisclosure key={`waiting-click-notebook-${s.id}`} singleId={s.id} firstName={s.firstName} onViewProfile={id => { setSinglesSearch(""); setHideProposed(false); setShowOnlyUpdatedThisMonth(false); setSelectedSingle(id); if (profileById.has(id)) { setActiveTab("singles"); } else { setSavedInactiveProfileId(id); setActiveTab("inactive"); } }} />}
-                    {(isPersonalQueue || profile.isPersonalMatchmaking) && <ClickSystemRecommendations key={`waiting-click-recommendations-${s.id}`} singleId={s.id} firstName={s.firstName}
-                      onViewProfile={id => { setSinglesSearch(""); setHideProposed(false); setShowOnlyUpdatedThisMonth(false); setSelectedSingle(id); if (profileById.has(id)) { setActiveTab("singles"); } else { setSavedInactiveProfileId(id); setActiveTab("inactive"); } }}
-                      onInspectPair={recommendation => openClickRecommendationPair(s.id, s.firstName, recommendation, false)}
-                      onPrepareForSend={recommendation => openClickRecommendationPair(s.id, s.firstName, recommendation, true)} />}
+                    {isPersonalQueue && <ClickProfileWorkspace singleId={s.id} firstName={s.firstName}
+                      candidates={<><PersonalMatchmakingCandidates key={`waiting-click-notebook-${s.id}`} singleId={s.id} firstName={s.firstName} embedded onInspectPair={candidateId => openClickPair(s.id, candidateId)} onViewProfile={candidateId => openClickPair(s.id, candidateId)} />
+                        <details className="rounded-lg border border-violet-100 p-2"><summary className="cursor-pointer text-xs font-bold text-[#766a82]">ארכיון מועמדויות</summary><PersonalMatchmakingCandidates singleId={s.id} firstName={s.firstName} embedded embeddedTab="archived" /></details>
+                        <ClickSystemRecommendations key={`waiting-click-recommendations-${s.id}`} singleId={s.id} firstName={s.firstName} embedded
+                          onViewProfile={candidateId => openClickPair(s.id, candidateId)}
+                          onInspectPair={recommendation => openClickRecommendationPair(s.id, s.firstName, recommendation, false)}
+                          onPrepareForSend={recommendation => openClickRecommendationPair(s.id, s.firstName, recommendation, true)} /></>}
+                      sent={<><ClickSentMatches singleId={s.id} firstName={s.firstName} matches={typedMatches} onPreparePair={candidateId => openClickPair(s.id, candidateId)} onChanged={refetchMatches} /><details className="mt-3 rounded-lg border border-violet-100 p-2"><summary className="cursor-pointer text-xs font-bold text-[#766a82]">הצעות שניתנו בעבר · תיעוד ידני</summary><PersonalMatchmakingCandidates singleId={s.id} firstName={s.firstName} embedded embeddedTab="offered" onSaved={() => { void trpcUtils.personalMatchmaking.serviceFrames.invalidate({ singleId: s.id }); void refetchMatches(); }} /></details></>}
+                      service={<div className="space-y-3"><ClickServiceDetails singleId={s.id} /><p className="text-xs leading-6 text-[#766a82]">מועמדות שמורה אינה התאמה שנשלחה. סימון של התאמה שנשלחה נעשה בלשונית ההתאמות ונקשר למסגרת עם מועד הפגישה המתאים.</p><a href={`/crm/click-map/${s.id}`} className="inline-flex min-h-11 items-center rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-[#191265]">פתיחת מפת הקליק</a></div>}
+                      pair={clickPairOwnerId === s.id ? <section id={`click-pair-${s.id}`} className="scroll-mt-5 rounded-xl border-2 border-[#d7b86a] bg-[#fffaf0] p-3"><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold text-[#191265]">ההתאמה של {s.firstName}</h3><button type="button" onClick={() => { setClickPairOwnerId(null); selectCompatPersonB(null); }} className="min-h-10 rounded-lg border border-[#191265]/20 px-3 text-xs">סגירת בדיקת הזוג</button></div>{renderCompatibilityPanel(true)}</section> : null}
+                    />}
                     {isExpanded && <div className="mt-4 border-t border-[#e9e8e8] pt-4">
-                      {(isPersonalQueue || profile.isPersonalMatchmaking) && <a href={`/crm/click-map/${s.id}`} onClick={event => event.stopPropagation()} className="mb-3 inline-flex min-h-11 items-center justify-center rounded-lg border border-violet-300 bg-[#f3eef8] px-3 py-2 text-xs font-bold text-[#191265] hover:bg-violet-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#191265]" title="פתיחת מפת הקליק מתוך הפרופיל">מפת קליק</a>}
                       <WaitingMemberProfile profile={profile} history={sentHistory} databasePurchasedAt={s.databasePurchasedAt} onPhoto={setLightboxUrl} onEdit={() => setEditingSingleId(s.id)} onDeactivate={() => { if (window.confirm(`להעביר את ${s.firstName} ללא פעילים? הפרופיל לא יקבל התאמות חדשות.`)) toggleActive.mutate({ singleId: s.id, isActive: false }); }} deactivatePending={toggleActive.isPending} onClosed={refreshAfterProfileClosure}>
                         <AdminNotesField singleId={s.id} />
                       </WaitingMemberProfile>
@@ -3695,102 +3796,7 @@ export default function CRMMatchmaking() {
               }}>{compatPersonA ? "חיפוש מתקדם לאדם הראשון שנבחר" : "חיפוש מתקדם לאדם השני שנבחר"}</button>
             </div>
           )}
-          <CompatibilityCheckTab
-            allSingles={allSinglesForCompat}
-            compatPersonA={compatPersonA}
-            setCompatPersonA={selectCompatPersonA}
-            compatPersonB={compatPersonB}
-            setCompatPersonB={selectCompatPersonB}
-            compatSearchA={compatSearchA}
-            setCompatSearchA={setCompatSearchA}
-            compatSearchB={compatSearchB}
-            setCompatSearchB={setCompatSearchB}
-            compatDropdownA={compatDropdownA}
-            setCompatDropdownA={setCompatDropdownA}
-            compatDropdownB={compatDropdownB}
-            setCompatDropdownB={setCompatDropdownB}
-            compatResult={displayedCompatResult}
-            pendingClickRecommendation={matchesClickRecommendationPair(pendingClickRecommendation, compatPersonA, compatPersonB) ? pendingClickRecommendation : null}
-            comparisonProfiles={[compatPersonA, compatPersonB].map(id => {
-              if (id === null) return undefined;
-              const current = profileById.get(id);
-              const person = [displayedCompatResult?.personA, displayedCompatResult?.personB].find(person => person?.id === id);
-              return current ? asMatchProfile(current) : person as MatchProfile | undefined;
-            })}
-            onPhoto={setLightboxUrl}
-            isLoading={checkCompatMutation.isPending}
-            onCheck={() => {
-              if (!compatPersonA || !compatPersonB) { toast.error("בחר/י שני אנשים"); return; }
-              if (compatPersonA === compatPersonB) { toast.error("בחר/י שני אנשים שונים"); return; }
-              const idA = compatPersonA;
-              const idB = compatPersonB;
-              const epoch = ++manualPreviewGeneration.current;
-              const revision = scoringInputsRevision.current;
-              const signature = scoringInputsSignature;
-              manualPairRef.current = { idA, idB };
-              setCompatResult(null);
-              setCompatNarrativeLoading(false);
-              const stillCurrent = () => epoch === manualPreviewGeneration.current
-                && revision === scoringInputsRevision.current
-                && signature === scoringInputsSignature
-                && manualPairRef.current.idA === idA && manualPairRef.current.idB === idB;
-              checkCompatMutation.mutate({ idA, idB, includeNarrative: false }, {
-                onSuccess: (data) => {
-                  if (!stillCurrent()) return;
-                  setCompatResult({ ...data, __previewIdentity: { epoch, revision, signature, idA, idB } });
-                  setCompatNarrativeLoading(true);
-                  // The deterministic result is already usable. The narrative
-                  // must never hold the comparison or overwrite a changed pair.
-                  checkCompatNarrativeMutation.mutate({ idA, idB, includeNarrative: true }, {
-                    onSuccess: (detail) => {
-                      if (!stillCurrent()) return;
-                      setCompatResult((previous: any) => {
-                        if (!previous || previous.__previewIdentity?.epoch !== epoch || previous.score !== detail.score
-                          || previous.hasHardBlock !== detail.hasHardBlock
-                          || JSON.stringify(previous.warnings) !== JSON.stringify(detail.warnings)) return previous;
-                        return { ...previous, narrative: detail.narrative };
-                      });
-                    },
-                    onError: () => { if (stillCurrent()) toast.info("הציון מוצג; הנימוק המפורט לא נטען כרגע. אפשר לבצע בדיקה נוספת."); },
-                    onSettled: () => { if (stillCurrent()) setCompatNarrativeLoading(false); },
-                  });
-                },
-              });
-            }}
-            onSendMatch={(allowCriteriaOverride = false) => {
-              if (!matchIndexReady || !isCurrentManualPreview(displayedCompatResult)) {
-                toast.error("הנתונים השתנו או שהזוג הוחלף. יש לבצע בדיקת התאמה חדשה לפני שליחה.");
-                return;
-              }
-              if (pendingClickRecommendation) {
-                if (!matchesClickRecommendationPair(pendingClickRecommendation, compatPersonA, compatPersonB)
-                  || !matchesClickRecommendationPair(pendingClickRecommendation, manualPairRef.current.idA, manualPairRef.current.idB)
-                  || !pendingClickRecommendation.available) {
-                  toast.error("הזוג או ההמלצה השתנו. יש לחזור להמלצות ולהכין מחדש.");
-                  return;
-                }
-                // Always use the saved-recipient-aware path, including an existing pending match.
-                // The server rechecks availability and revision and loads the authoritative narratives.
-                createAndSendMatch.mutate({ idA: compatPersonA, idB: compatPersonB, allowCriteriaOverride,
-                  clickRecommendation: { id: pendingClickRecommendation.id, expectedRevision: pendingClickRecommendation.expectedRevision } });
-              } else if (displayedCompatResult?.matchId) {
-                // Match record already exists — use approveMatch
-                approveMatch.mutate({ matchId: displayedCompatResult.matchId, hilitsNote: "", allowCriteriaOverride }, {
-                  onSuccess: () => {
-                    setCompatResult((prev: any) => isCurrentManualPreview(prev) ? { ...prev, matchStatus: 'proposed' } : prev);
-                  }
-                });
-              } else if (displayedCompatResult && compatPersonA && compatPersonB) {
-                // No match record yet — create and send directly
-                createAndSendMatch.mutate({ idA: compatPersonA, idB: compatPersonB, allowCriteriaOverride });
-              }
-            }}
-            canSendDirectly={matchIndexReady && !!displayedCompatResult}
-            isSendingMatch={approveMatch.isPending || createAndSendMatch.isPending}
-          />
-          {compatNarrativeLoading && displayedCompatResult && (
-            <p className="mt-3 rounded-xl bg-white p-3 text-center text-sm text-[#727272]" role="status">הציון וההשוואה מוכנים. מכינה את הנימוק המפורט…</p>
-          )}
+          {renderCompatibilityPanel(false)}
           </>
         )}
         {/* Profile Update Requests Tab */}
@@ -4196,6 +4202,7 @@ interface CompatibilityCheckTabProps {
   isSendingMatch: boolean;
   canSendDirectly?: boolean;
   pendingClickRecommendation?: PendingClickRecommendation | null;
+  showGoldMessages?: boolean;
 }
 
 function PersonSelector({
@@ -4379,6 +4386,7 @@ function CompatibilityCheckTab({
   isSendingMatch,
   canSendDirectly,
   pendingClickRecommendation,
+  showGoldMessages = false,
 }: CompatibilityCheckTabProps) {
   const scoreColor = (score: number) => {
     if (score >= 75) return "text-green-600";
@@ -4399,7 +4407,7 @@ function CompatibilityCheckTab({
     <div className="space-y-6" dir="rtl">
       {/* Header */}
       <div className="bg-white rounded-2xl shadow-sm p-5">
-        <h2 className="text-lg font-black text-[#191265] mb-1">בדיקת התאמה ידנית</h2>
+        <h2 className="text-lg font-black text-[#191265] mb-1">{showGoldMessages ? "בדיקת זוג והודעות זהב בקליק" : "בדיקת התאמה ידנית"}</h2>
         <p className="text-sm text-[#727272]">בחרי שני אנשים מהמאגר לקבלת ניתוח התאמה מלא עם ציון וסיפור AI</p>
       </div>
 
@@ -4450,12 +4458,11 @@ function CompatibilityCheckTab({
             </>
           )}
         </button>
-        {comparisonProfiles?.[0] && comparisonProfiles?.[1] && <div className="mt-3" data-manual-gold-actions>
+        {showGoldMessages && comparisonProfiles?.[0] && comparisonProfiles?.[1] && <div className="mt-3" data-manual-gold-actions>
           <GoldMatchMessages
             personA={{ ...comparisonProfiles[0], phone: allSingles.find(single => single.id === comparisonProfiles[0]!.id)?.phone }}
             personB={{ ...comparisonProfiles[1], phone: allSingles.find(single => single.id === comparisonProfiles[1]!.id)?.phone }}
             warnings={compatibilityWarnings}
-            communicationBlocked={!compatResult || !canSendDirectly || hasNonOverridableBlock}
           />
         </div>}
       </div>

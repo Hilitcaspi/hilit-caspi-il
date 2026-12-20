@@ -36,12 +36,13 @@ function stateScope() {
   const scope: Record<string, any> = {
     manualPairRef: { current: { idA: 20, idB: 7 } }, manualPreviewGeneration: { current: 5 },
     compatPairEdited: { current: false }, compatInitialSource: { current: 7 },
-    toast: { error: vi.fn() }, window: { scrollTo: vi.fn() },
+    toast: { error: vi.fn() }, window: { scrollTo: vi.fn(), setTimeout: vi.fn() },
     checkCompatMutation: { mutate: vi.fn(() => { throw new Error("No check on preparation"); }) },
     createAndSendMatch: { mutate: vi.fn(() => { throw new Error("No send on preparation"); }) },
     approveMatch: { mutate: vi.fn(() => { throw new Error("No approval on preparation"); }) },
+    setTimeout: vi.fn(),
   };
-  for (const name of ["CompatPersonA", "CompatPersonB", "CompatSearchA", "CompatSearchB", "CompatDropdownA", "CompatDropdownB", "CompatResult", "CompatNarrativeLoading", "PendingClickRecommendation", "ActiveTab"]) {
+  for (const name of ["CompatPersonA", "CompatPersonB", "CompatSearchA", "CompatSearchB", "CompatDropdownA", "CompatDropdownB", "CompatResult", "CompatNarrativeLoading", "PendingClickRecommendation", "ActiveTab", "ClickPairOwnerId", "UnmatchedView"]) {
     const key = name.charAt(0).toLowerCase() + name.slice(1);
     scope[`set${name}`] = vi.fn((value: unknown) => { sequence.push(name); state[key] = value; });
   }
@@ -52,7 +53,7 @@ describe("actual CRM recommendation pair preparation", () => {
   it("sets owner A and candidate B atomically, clears old check and never checks, writes, counts, or sends", () => {
     const { scope, state } = stateScope(); callback(initializer("openClickRecommendationPair"), scope)(7, "SYNTHETIC_OWNER", recommendation, true);
     expect(scope.manualPairRef.current).toEqual({ idA: 7, idB: 81 }); expect(scope.manualPreviewGeneration.current).toBe(6);
-    expect(state).toMatchObject({ compatPersonA: 7, compatPersonB: 81, compatResult: null, compatNarrativeLoading: false, activeTab: "compatibility", compatSearchA: "", compatSearchB: "", compatDropdownA: false, compatDropdownB: false });
+    expect(state).toMatchObject({ compatPersonA: 7, compatPersonB: 81, compatResult: null, compatNarrativeLoading: false, activeTab: "unmatched", unmatchedView: "personalMatchmaking", clickPairOwnerId: 7, compatSearchA: "", compatSearchB: "", compatDropdownA: false, compatDropdownB: false });
     expect(state.pendingClickRecommendation).toEqual({ id: recommendation.id, expectedRevision: 4, singleId: 7, candidateSingleId: 81, candidateName: "SYNTHETIC_OTHER", ownerName: "SYNTHETIC_OWNER", clickNarrative: "OWNER_MEETING_DETAILS", otherNarrative: "OTHER_NORMAL", available: true, availabilityReason: null });
     expect(scope.compatInitialSource.current).toBeNull(); expect(scope.compatPairEdited.current).toBe(true);
     expect(scope.checkCompatMutation.mutate).not.toHaveBeenCalled(); expect(scope.createAndSendMatch.mutate).not.toHaveBeenCalled(); expect(scope.approveMatch.mutate).not.toHaveBeenCalled();
@@ -61,7 +62,31 @@ describe("actual CRM recommendation pair preparation", () => {
   });
   it("pair inspection prepares the pair but does not attach recipient narratives or send intent", () => {
     const { scope, state } = stateScope(); callback(initializer("openClickRecommendationPair"), scope)(7, "SYNTHETIC_OWNER", { ...recommendation, available: false }, false);
-    expect(state.pendingClickRecommendation).toBeNull(); expect(state.compatPersonA).toBe(7); expect(state.compatPersonB).toBe(81); expect(state.activeTab).toBe("compatibility");
+    expect(state.pendingClickRecommendation).toBeNull(); expect(state.compatPersonA).toBe(7); expect(state.compatPersonB).toBe(81); expect(state.activeTab).toBe("unmatched");
+    expect(state.unmatchedView).toBe("personalMatchmaking"); expect(state.clickPairOwnerId).toBe(7);
+  });
+  it("prepares a live generated option only as an ordinary pair, without a saved-send context", () => {
+    const { scope, state } = stateScope();
+    callback(initializer("openClickRecommendationPair"), scope)(7, "SYNTHETIC_OWNER", { ...recommendation, generated: true, revision: 0 }, true);
+    expect(state.pendingClickRecommendation).toBeNull();
+    expect(scope.manualPairRef.current).toEqual({ idA: 7, idB: 81 });
+    expect(state).toMatchObject({ activeTab: "unmatched", unmatchedView: "personalMatchmaking", clickPairOwnerId: 7 });
+    expect(scope.createAndSendMatch.mutate).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["compatibility", "over14", null, true],
+    ["unmatched", "personalMatchmaking", 7, true],
+    ["unmatched", "personalMatchmaking", null, false],
+    ["unmatched", "over14", 7, false],
+    ["matches", "personalMatchmaking", 7, false],
+  ])("loads full recipient phones only in an open pair workspace: %s/%s/%s", (activeTab, unmatchedView, clickPairOwnerId, expected) => {
+    expect(callback(initializer("isCompatibilityWorkspaceActive"), { activeTab, unmatchedView, clickPairOwnerId })).toBe(expected);
+  });
+  it.each([
+    [true, "personalMatchmaking", false], [false, "personalMatchmaking", false],
+    [true, "over14", true], [false, "over14", false], [true, "nonresponse", false],
+  ])("keeps Click workspace mounted during background refresh: %s/%s", (unmatchedFetching, unmatchedView, expected) => {
+    expect(callback(initializer("unmatchedQueueIsRefreshing"), { unmatchedFetching, unmatchedView })).toBe(expected);
   });
   it.each([
     { singleId: 8 }, { candidateSingleId: 7 }, { status: "archived" }, { available: false, availabilityReason: "SYNTHETIC_BUSY" },
@@ -83,7 +108,8 @@ function sendScope(overrides: Record<string, unknown> = {}) {
     matchIndexReady: true, isCurrentManualPreview: vi.fn(() => true), displayedCompatResult: { personA: { id: 7 }, personB: { id: 81 } },
     pendingClickRecommendation: pending, compatPersonA: 7, compatPersonB: 81, manualPairRef: { current: { idA: 7, idB: 81 } },
     matchesClickRecommendationPair, toast: { error: vi.fn() },
-    createAndSendMatch: { mutate: vi.fn() }, approveMatch: { mutate: vi.fn() }, setCompatResult: vi.fn(), ...overrides,
+    createAndSendMatch: { mutate: vi.fn() }, approveMatch: { mutate: vi.fn() }, setCompatResult: vi.fn(),
+    clickWorkspace: false, clickPairOwnerId: 7, ...overrides,
   };
 }
 describe("actual CRM explicit-send recommendation guard", () => {
@@ -100,6 +126,13 @@ describe("actual CRM explicit-send recommendation guard", () => {
   ])("rejects stale, swapped, changed or unavailable pairs without fallback to a regular send: %s", override => {
     const scope = sendScope(override); callback(jsxAttribute("onSendMatch"), scope)();
     expect(scope.createAndSendMatch.mutate).not.toHaveBeenCalled(); expect(scope.approveMatch.mutate).not.toHaveBeenCalled(); expect(scope.toast.error).toHaveBeenCalledOnce();
+  });
+  it("rejects a pair belonging to another Click card even with a current preview", () => {
+    const scope = sendScope({ clickWorkspace: true, clickPairOwnerId: 8 });
+    callback(jsxAttribute("onSendMatch"), scope)();
+    expect(scope.createAndSendMatch.mutate).not.toHaveBeenCalled();
+    expect(scope.approveMatch.mutate).not.toHaveBeenCalled();
+    expect(scope.toast.error).toHaveBeenCalledOnce();
   });
   it("keeps regular non-Click send behavior without attaching Click context", () => {
     const scope = sendScope({ pendingClickRecommendation: null }); callback(jsxAttribute("onSendMatch"), scope)();

@@ -3,13 +3,22 @@ import { publicProcedure, router, teamProcedure } from "./_core/trpc";
 import { checkoutStatusInputSchema } from "./checkoutPaymentStatus";
 import { quotePersonalMatchmaking } from "./personalMatchmakingQuote";
 import { activatePersonalMatchmakingProfile, listPersonalMatchmakingPurchases, personalMatchmakingReceiptStatus, setPersonalMatchmakingMeeting } from "./personalMatchmakingService";
-import { assignPersonalProposal } from "./personalMatchmakingProposals";
+import { assignPersonalProposal, tagSentPersonalProposalAsClickGold } from "./personalMatchmakingProposals";
 import { resumePersonalMatchmakingCheckout } from "./personalMatchmakingResume";
 import { requestMemberCheckoutLink } from "./personalMatchmakingMemberAccess";
 import { externalPersonalProposalInputSchema, saveExternalPersonalProposal } from "./personalMatchmakingExternal";
 import { listPersonalCandidates, personalCandidateInputSchema, personalCandidateOwnerInputSchema, personalCandidateSearchInputSchema, savePersonalCandidate, searchPersonalCandidates } from "./personalMatchmakingCandidates";
 import { personalRecommendationInputSchema, personalRecommendationOwnerInputSchema } from "../shared/personalMatchmakingRecommendations";
 import { listPersonalRecommendations, savePersonalRecommendation } from "./personalMatchmakingRecommendations";
+import { getDb } from "./db";
+import { listClickGoldResponses, markClickGoldResponsesRead } from "./clickGoldTracking";
+import { getClickServiceFrames } from "./personalClickWorkspace";
+
+async function clickTrackingDb() {
+  const db = await getDb();
+  if (!db) throw new Error("click_tracking_database_unavailable");
+  return db;
+}
 
 const privateTeamProcedure = publicProcedure.use(({ ctx, next }) => {
   ctx.res.setHeader("Cache-Control", "private, no-store");
@@ -21,6 +30,12 @@ const privateTeamProcedure = publicProcedure.use(({ ctx, next }) => {
 
 export const personalMatchmakingRouter = router({
   recommendations: privateTeamProcedure.input(personalRecommendationOwnerInputSchema).query(({ input }) => listPersonalRecommendations(input)),
+  serviceFrames: privateTeamProcedure.input(z.object({ singleId: z.number().int().positive() }).strict()).query(({ input }) => getClickServiceFrames(input.singleId)),
+  goldResponses: privateTeamProcedure.query(async () => listClickGoldResponses(await clickTrackingDb())),
+  markGoldResponsesRead: privateTeamProcedure.input(z.object({ responses: z.array(z.object({
+    matchId: z.number().int().positive(), singleId: z.number().int().positive(), respondedAt: z.number().int().positive(),
+    response: z.enum(["yes", "no"]),
+  }).strict()).min(1).max(100) }).strict()).mutation(async ({ input }) => markClickGoldResponsesRead(await clickTrackingDb(), input)),
   saveRecommendation: privateTeamProcedure.input(personalRecommendationInputSchema).mutation(({ input, ctx }) => savePersonalRecommendation(input, ctx.user
     ? { type: "admin", id: ctx.user.id } : { type: "team", id: ctx.teamMember!.id })),
   candidates: privateTeamProcedure.input(personalCandidateOwnerInputSchema).query(({ input }) => listPersonalCandidates(input)),
@@ -43,6 +58,9 @@ export const personalMatchmakingRouter = router({
     .mutation(({ input }) => setPersonalMatchmakingMeeting(input)),
   assignProposal: teamProcedure.input(z.object({ purchaseId: z.number().int().positive(), matchId: z.number().int().positive() }))
     .mutation(({ input }) => assignPersonalProposal(input)),
+  tagSentProposal: privateTeamProcedure.input(z.object({ purchaseId: z.number().int().positive(), matchId: z.number().int().positive(),
+    singleId: z.number().int().positive(), candidateSingleId: z.number().int().positive() }).strict())
+    .mutation(({ input }) => tagSentPersonalProposalAsClickGold(input)),
   saveExternalProposal: teamProcedure.input(externalPersonalProposalInputSchema)
     .mutation(({ input, ctx }) => saveExternalPersonalProposal(input, ctx.user
       ? { type: "admin", id: ctx.user.id } : { type: "team", id: ctx.teamMember!.id })),

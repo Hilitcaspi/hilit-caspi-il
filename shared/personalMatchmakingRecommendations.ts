@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const singleIdSchema = z.number().int().positive().max(2147483647);
 const boundedText = (max: number) => z.string().trim().min(1).max(max);
-export const personalRecommendationOwnerInputSchema = z.object({ singleId: singleIdSchema }).strict();
+export const personalRecommendationOwnerInputSchema = z.object({ singleId: singleIdSchema, discover: z.boolean().optional() }).strict();
 export const personalRecommendationInputSchema = z.object({
   id: z.string().uuid().transform(value => value.toLowerCase()),
   singleId: singleIdSchema,
@@ -26,6 +26,9 @@ export const clickRecommendationSendInputSchema = z.object({
 export type PersonalRecommendationInput = z.infer<typeof personalRecommendationInputSchema>;
 export type ClickRecommendationSendInput = z.infer<typeof clickRecommendationSendInputSchema>;
 export interface PersonalRecommendationView {
+  /** Read-only current-corpus suggestion; never a saved/frozen recommendation send context.
+   * Generated entries use revision 0, and mapRevision 0 when no readable current map exists. */
+  generated?: boolean;
   id: string;
   singleId: number;
   candidateSingleId: number;

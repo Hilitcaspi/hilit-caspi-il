@@ -52,7 +52,7 @@ afterEach(async () => { expect(mocks.mutation).not.toHaveBeenCalled(); await act
 describe("read-only Click recommendations", () => {
   it("does not mount a recommendation query before explicit expansion; folding disables it", async () => {
     await render(); expect(mocks.query).not.toHaveBeenCalled(); expect(host.querySelector("article")).toBeNull();
-    await click("המלצות מערכת לקליק"); expect(mocks.query.mock.calls.at(-1)![0]).toEqual({ singleId: 7 });
+    await click("המלצות מערכת לקליק"); expect(mocks.query.mock.calls.at(-1)![0]).toEqual({ singleId: 7, discover: true });
     expect(options()).toMatchObject({ enabled: true, staleTime: 0, retry: false, refetchOnMount: "always" });
     await click("המלצות מערכת לקליק"); expect(options().enabled).toBe(false);
     expect(host.querySelector('[aria-controls]')?.getAttribute("aria-expanded")).toBe("false");
@@ -67,14 +67,15 @@ describe("read-only Click recommendations", () => {
     mocks.auth.user = { id: 101, role: "user", isTeamMember: true }; await open(); expect(host.querySelectorAll("article")).toHaveLength(1);
     mocks.auth.user.isTeamMember = "true" as any; await render(); expect(host.textContent).toBe("");
   });
-  it("renders only five current database items in rank order without inventing more", async () => {
-    mocks.items = [fixture(1, { singleId: 8 }), fixture(1, { status: "archived" }), fixture(1, { candidateSingleId: 7 }), ...[6, 4, 2, 5, 1, 3].map(rank => fixture(rank))];
-    await open(); const rows = [...host.querySelectorAll("article")]; expect(rows).toHaveLength(5);
-    expect(rows.map(row => row.querySelector("h3")?.textContent)).toEqual([1, 2, 3, 4, 5].map(rank => `SYNTHETIC_CANDIDATE_${rank}`));
-    expect(host.textContent).not.toContain("SYNTHETIC_CANDIDATE_6");
+  it("renders up to fifteen distinct current items in rank order without inventing more", async () => {
+    mocks.items = [fixture(1, { singleId: 8 }), fixture(1, { status: "archived" }), fixture(1, { candidateSingleId: 7 }), fixture(1, { candidateSingleId: -1 }), ...Array.from({ length: 17 }, (_, index) => fixture(17 - index)), fixture(2)];
+    await open(); const rows = [...host.querySelectorAll("article")]; expect(rows).toHaveLength(15);
+    expect(rows.map(row => row.querySelector("h3")?.textContent)).toEqual(Array.from({ length: 15 }, (_, index) => `SYNTHETIC_CANDIDATE_${index + 1}`));
+    expect(host.textContent).toContain("SYNTHETIC_CANDIDATE_6");
+    expect(host.textContent).not.toContain("SYNTHETIC_CANDIDATE_16");
   });
   it("shows an honest empty state and no placeholder people", async () => {
-    mocks.items = []; await open(); expect(host.textContent).toContain("אין כרגע המלצות מערכת שמורות לפרופיל הזה");
+    mocks.items = []; await open(); expect(host.textContent).toContain("אין כרגע אפשרויות רלוונטיות מהמאגר הנוכחי או המלצות שמורות לפרופיל הזה");
     expect(host.querySelector("article")).toBeNull(); expect(button("הכנה לשליחה")).toBeUndefined();
   });
   it("keeps meeting narrative only inside its separately labelled owner section", async () => {
@@ -135,5 +136,50 @@ describe("ordered recipient safety and pending preview", () => {
     expect(host.querySelector('[data-click-other-narrative]')?.textContent).toContain("OTHER_NORMAL");
     expect(host.querySelector('[data-click-other-narrative]')?.textContent).not.toContain("OWNER_MEETING_DETAILS");
     expect(host.querySelector("textarea, input, button")).toBeNull();
+  });
+});
+
+describe("current-corpus provenance and parent-controlled embedded mode", () => {
+  it("mounts visibly and queries immediately in embedded mode without a disclosure", async () => {
+    await act(async () => root.render(createElement(ClickSystemRecommendations, {
+      singleId: 7, embedded: true, onInspectPair: inspect, onPrepareForSend: prepare,
+    })));
+    expect(host.querySelectorAll("article")).toHaveLength(1);
+    expect(host.querySelector("[aria-expanded]")).toBeNull();
+    expect(mocks.query.mock.calls.at(-1)![0]).toEqual({ singleId: 7, discover: true });
+    expect(options().enabled).toBe(true);
+  });
+  it("still applies staff guards in embedded mode", async () => {
+    mocks.auth.user = null;
+    await act(async () => root.render(createElement(ClickSystemRecommendations, {
+      singleId: 7, embedded: true, onInspectPair: inspect, onPrepareForSend: prepare,
+    })));
+    expect(mocks.query).not.toHaveBeenCalled(); expect(host.textContent).toBe("");
+  });
+  it("labels generated items unsaved and passes them unchanged for ordinary pair preparation", async () => {
+    mocks.items = [fixture(6, { generated: true, revision: 0, mapRevision: 0, createdAt: 0, updatedAt: 0 })];
+    await open();
+    expect(host.textContent).toContain("מהמאגר הנוכחי · לא שמורה");
+    expect(host.textContent).toContain("ללא גרסת המלצה שמורה");
+    expect(host.textContent).toContain("אין מפת קליק תקינה זמינה");
+    expect(host.textContent).not.toContain("גרסת המלצה 0");
+    expect(button("הכנה לשליחה")).toBeUndefined();
+    await click("הכנה לבדיקת זוג"); expect(prepare).toHaveBeenCalledWith(mocks.items[0]);
+    expect(host.querySelector("details summary")?.textContent).toContain("טיוטות לעיון בלבד");
+  });
+  it("keeps unavailable generated future candidates visible and inspectable", async () => {
+    mocks.items = [fixture(6, { generated: true, revision: 0, available: false, availabilityReason: "OWNER_BUSY" })];
+    await open(); expect(host.querySelectorAll("article")).toHaveLength(1);
+    expect(button("הכנה לבדיקת זוג").disabled).toBe(true);
+    await click("בדיקת הזוג"); expect(inspect).toHaveBeenCalledWith(mocks.items[0]);
+    await click("הכנה לבדיקת זוג"); expect(prepare).not.toHaveBeenCalled();
+  });
+  it("never accepts a generated item as a pending saved recommendation context", () => {
+    const pending = { ...fixture(1), generated: true, expectedRevision: 1, ownerName: "SYNTHETIC_OWNER" };
+    expect(matchesClickRecommendationPair(pending, 7, 81)).toBe(false);
+  });
+  it("does not claim a meeting occurred in the common narrative heading", async () => {
+    await open(); expect(host.querySelector("[data-click-owner-narrative]")?.textContent).toContain("אין בכך אישור שנערכה פגישה");
+    expect(host.textContent).not.toContain("מבוסס על ההיכרות בפגישה");
   });
 });

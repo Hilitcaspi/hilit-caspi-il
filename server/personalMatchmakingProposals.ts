@@ -6,6 +6,7 @@ import { wasMatchProposalSent } from "../shared/matchDelivery";
 import type { PersonalMatchmakingPurchaseView } from "../shared/personalMatchmakingLaunch";
 import { externalProposalCandidateKey, externalProposalCountsTowardTarget, externalProposalView, normalizeExternalProposalPhone } from "./personalMatchmakingExternal";
 import { savedCandidateCountsTowardTarget } from "./personalMatchmakingCandidates";
+import { clickGoldAssignmentSentAt, clickGoldCounterpart, retrospectiveClickGoldAssignedAt } from "../shared/clickGoldTracking";
 
 export type PersonalCandidateIdentity = { id: number; candidateName: string; phone: string | null };
 type ProgressOptions = { includeExternalDetails?: boolean; now?: number; savedCandidates?: PersonalMatchmakingSavedCandidate[]; candidateIdentities?: PersonalCandidateIdentity[] };
@@ -30,22 +31,14 @@ export function canAssignPersonalProposal(purchase: PersonalMatchmakingPurchase,
 export function personalProposalProgress(purchase: PersonalMatchmakingPurchase, assignments: PersonalMatchmakingAssignment[], matchRows: Match[], events: MatchDeliveryEvent[], boostIds: Set<number> = new Set(), names: Map<number, string> = new Map(), externalRows: PersonalMatchmakingExternalProposal[] = [], options: ProgressOptions = {}) {
   const byMatch = new Map(matchRows.map(m => [m.id, m]));
   const deliveredCandidates = new Set<number>();
+  const now = options.now ?? Date.now();
   const assignedProposals: PersonalMatchmakingPurchaseView["assignedProposals"] = assignments.map(assignment => {
     const match = byMatch.get(assignment.matchId);
-    const side = match?.singleAId === assignment.singleId ? "A" : match?.singleBId === assignment.singleId ? "B" : null;
-    const counterpart = side === "A" ? match?.singleBId : side === "B" ? match?.singleAId : null;
-    const accepted = assignment.purchaseId === purchase.id && assignment.singleId === purchase.singleId && counterpart === assignment.candidateSingleId &&
-      match && side && match.ownerApprovedAt && !boostIds.has(match.id) && !String(match.autoExplanation || "").includes("[BOOST]")
-      ? events.filter(event => event.matchId === assignment.matchId && event.singleId === assignment.singleId && event.side === side &&
-        event.status === "accepted" && !!event.acceptedAt &&
-        event.acceptedAt >= assignment.assignedAt && event.acceptedAt >= (purchase.meetingAt || Number.MAX_SAFE_INTEGER) &&
-        event.acceptedAt >= match.ownerApprovedAt!) : [];
-    const sentAt = accepted.length ? Math.min(...accepted.map(e => e.acceptedAt!)) : null;
+    const sentAt = match ? clickGoldAssignmentSentAt(purchase, assignment, match, events, boostIds.has(match.id), now) : null;
     if (sentAt != null) deliveredCandidates.add(assignment.candidateSingleId);
     return { id: assignment.id, matchId: assignment.matchId, candidateName: names.get(assignment.candidateSingleId) || "", sentAt,
       status: sentAt != null ? "delivered" as const : "assigned" as const };
   });
-  const now = options.now ?? Date.now();
   const purchaseExternalRows = externalRows.filter(row => row.purchaseId === purchase.id);
   for (const row of options.savedCandidates || []) if (savedCandidateCountsTowardTarget(purchase, row, now)) deliveredCandidates.add(row.candidateSingleId);
   const identities = new Map((options.candidateIdentities || []).map(person => [person.id, person]));
@@ -81,7 +74,17 @@ export async function loadPersonalProposalProgress(purchases: PersonalMatchmakin
   return result;
 }
 
-export async function assignPersonalProposal(input: { purchaseId: number; matchId: number }) {
+export type PersonalProposalAssignmentInput = { purchaseId: number; matchId: number } &
+  ({ mode?: "pending" } | { mode: "sent"; singleId: number; candidateSingleId: number });
+
+/** Explicit team action only. Does not approve, resend, or contact either customer. */
+export function tagSentPersonalProposalAsClickGold(input: { purchaseId: number; matchId: number; singleId: number; candidateSingleId: number }) {
+  return assignPersonalProposal({ ...input, mode: "sent" });
+}
+
+export async function assignPersonalProposal(input: PersonalProposalAssignmentInput) {
+  if (![input.purchaseId, input.matchId, ...(input.mode === "sent" ? [input.singleId, input.candidateSingleId] : [])]
+    .every(id => Number.isSafeInteger(id) && id > 0)) throw new TRPCError({ code: "BAD_REQUEST", message: "יש לבחור רכישה, חבר ומועמד תקינים" });
   const db = await getDb(); if (!db) throw new Error("personal_proposals_database_unavailable");
   try {
     return await db.transaction(async tx => {
@@ -89,21 +92,46 @@ export async function assignPersonalProposal(input: { purchaseId: number; matchI
       const [purchase] = await tx.select().from(personalMatchmakingPurchases).where(eq(personalMatchmakingPurchases.id, input.purchaseId)).limit(1).for("update");
       const [match] = await tx.select().from(matches).where(eq(matches.id, input.matchId)).limit(1).for("update");
       if (!purchase || !match) throw new TRPCError({ code: "NOT_FOUND", message: "רכישה או התאמה לא נמצאו" });
-      const [boost] = await tx.select({ id: matchBoostRequests.id }).from(matchBoostRequests).where(eq(matchBoostRequests.matchId, match.id)).limit(1);
-      const [delivery] = await tx.select({ id: matchDeliveryEvents.id }).from(matchDeliveryEvents).where(and(eq(matchDeliveryEvents.matchId, match.id), eq(matchDeliveryEvents.status, "accepted"))).limit(1);
-      if (!canAssignPersonalProposal(purchase, match, !!boost, !!delivery)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "ניתן לשייך רק טיוטה ממתינה שלא נשלחה ואינה Boost, לאחר פגישה בפועל ובשירות פעיל" });
-      const candidateSingleId = match.singleAId === purchase.singleId ? match.singleBId : match.singleAId;
-      if (!candidateSingleId || candidateSingleId === purchase.singleId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "ההתאמה אינה תקינה" });
-      const [prior] = await tx.select({ id: personalMatchmakingAssignments.id }).from(personalMatchmakingAssignments).where(or(
+      const candidateSingleId = clickGoldCounterpart(match, purchase.singleId!);
+      if (!candidateSingleId || (input.mode === "sent" && (input.singleId !== purchase.singleId || input.candidateSingleId !== candidateSingleId))) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "ההתאמה אינה שייכת לחבר ולמועמד שנבחרו" });
+      }
+      const priors = await tx.select().from(personalMatchmakingAssignments).where(or(
         and(eq(personalMatchmakingAssignments.singleId, purchase.singleId!), eq(personalMatchmakingAssignments.matchId, match.id)),
         and(eq(personalMatchmakingAssignments.purchaseId, purchase.id), eq(personalMatchmakingAssignments.candidateSingleId, candidateSingleId)),
-      )).limit(1);
-      if (prior) throw new TRPCError({ code: "CONFLICT", message: "ההצעה או המועמד כבר משויכים לשירות" });
+      ));
+      const exact = priors.find(prior => prior.purchaseId === purchase.id && prior.matchId === match.id && prior.singleId === purchase.singleId && prior.candidateSingleId === candidateSingleId);
+      if (priors.some(prior => prior !== exact)) throw new TRPCError({ code: "CONFLICT", message: "ההצעה או המועמד כבר משויכים לשירות אחר" });
+      // Exact retries never rewrite effective assignment time or move a purchase.
+      if (exact) return { success: true as const, purchaseId: purchase.id, matchId: match.id };
+      const now = Date.now();
+      const [boost] = await tx.select({ id: matchBoostRequests.id }).from(matchBoostRequests).where(eq(matchBoostRequests.matchId, match.id)).limit(1);
+      let assignedAt = now;
+      if (input.mode === "sent") {
+        const deliveries = await tx.select().from(matchDeliveryEvents).where(and(eq(matchDeliveryEvents.matchId, match.id), eq(matchDeliveryEvents.status, "accepted")));
+        const proofAt = retrospectiveClickGoldAssignedAt(purchase, match, deliveries, !!boost, now);
+        if (proofAt === null) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "נדרש אישור בעלים ומשלוח שהתקבל בפועל לחבר לאחר הפגישה והרכישה, ללא Boost" });
+        const cycles = await tx.select().from(personalMatchmakingPurchases).where(eq(personalMatchmakingPurchases.singleId, purchase.singleId!));
+        if (cycles.some(cycle => cycle.id !== purchase.id && cycle.paidAt <= proofAt &&
+          (cycle.paidAt > purchase.paidAt || (cycle.paidAt === purchase.paidAt && cycle.id > purchase.id)))) {
+          throw new TRPCError({ code: "CONFLICT", message: "המשלוח שייך למחזור רכישה מאוחר יותר; אין לשייך לרכישה הישנה" });
+        }
+        assignedAt = proofAt;
+      } else {
+        const [delivery] = await tx.select({ id: matchDeliveryEvents.id }).from(matchDeliveryEvents).where(and(eq(matchDeliveryEvents.matchId, match.id), eq(matchDeliveryEvents.status, "accepted"))).limit(1);
+        if (!canAssignPersonalProposal(purchase, match, !!boost, !!delivery, now)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "ניתן לשייך רק טיוטה ממתינה שלא נשלחה ואינה Boost, לאחר פגישה בפועל ובשירות פעיל" });
+      }
       const [recipient] = await tx.select().from(singles).where(eq(singles.id, purchase.singleId!)).limit(1);
-      if (!recipient?.isPaid || !recipient.isActive || recipient.isSeed || !recipient.questionnaireCompletedAt || !recipient.photoUrl || !recipient.dnaType) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "יש להשלים פרופיל תקין לפני שיוך הצעה" });
+      // Retrospective tagging does not send anything: a real completed-service
+      // member may now be inactive or have removed profile fields. Keep the
+      // stricter current delivery eligibility only for the original draft path.
+      if (!recipient || recipient.isSeed || (input.mode !== "sent" &&
+        (!recipient.isPaid || !recipient.isActive || !recipient.questionnaireCompletedAt || !recipient.photoUrl || !recipient.dnaType))) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "יש להשלים פרופיל תקין לפני שיוך הצעה" });
+      }
       // The service target is a minimum. Failed/cancelled drafts must never block
       // replacement candidates or continuation beyond the three-month window.
-      await tx.insert(personalMatchmakingAssignments).values({ purchaseId: purchase.id, singleId: purchase.singleId!, candidateSingleId, matchId: match.id, assignedAt: Date.now() });
+      await tx.insert(personalMatchmakingAssignments).values({ purchaseId: purchase.id, singleId: purchase.singleId!, candidateSingleId, matchId: match.id, assignedAt });
       return { success: true as const, purchaseId: purchase.id, matchId: match.id };
     });
   } catch (error: any) {

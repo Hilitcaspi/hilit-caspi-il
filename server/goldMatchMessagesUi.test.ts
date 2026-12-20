@@ -84,41 +84,48 @@ describe("CRM gold pair action placement", () => {
     ts.forEachChild(node, walk);
   };
   walk(file);
-  const find = (text: string) => actions.find(node => node.getText(file).includes(text))!;
-  const ancestors = (node: ts.Node) => {
-    const result: ts.Node[] = [];
-    for (let parent = node.parent; parent; parent = parent.parent) result.push(parent);
-    return result;
-  };
-  it("has one action per pair surface without a second buried instance", () => expect(actions).toHaveLength(4));
-  it("places advanced action before the long comparison and allows precheck preparation only", () => {
-    const action = find("asMatchProfile(filterTargetProfile)");
-    expect(action).toBeDefined();
-    expect(action.getStart(file)).toBeLessThan(source.indexOf("השוואה זוגית ·"));
-    expect(action.getText(file)).toContain("!compatData ||");
-    expect(action.getText(file)).toContain("isCurrentAdvancedPreview");
-    expect(ancestors(action).some(node => ts.isJsxElement(node) && node.openingElement.tagName.getText(file) === "details")).toBe(false);
+  it("centralizes the only Gold component behind the explicit Click workspace prop", () => {
+    expect(actions).toHaveLength(1);
+    expect(source).toContain("{showGoldMessages && comparisonProfiles?.[0]");
+    expect(source).toContain("showGoldMessages={clickWorkspace}");
+    expect(source).toContain("{renderCompatibilityPanel(true)}");
+    expect(source).toContain("{renderCompatibilityPanel(false)}");
   });
-  it("places manual action after selectors, outside the result-only branch", () => {
-    const action = find("comparisonProfiles[0]");
-    expect(action).toBeDefined();
-    expect(action.getStart(file)).toBeLessThan(source.indexOf("{/* Results */}", source.indexOf("function CompatibilityCheckTab(")));
-    expect(action.getText(file)).toContain("!compatResult || !canSendDirectly || hasNonOverridableBlock");
+  it("keeps the pair button before the long comparison without coupling WhatsApp to sending", () => {
+    expect(actions[0].getStart(file)).toBeLessThan(source.indexOf("{/* Results */}", source.indexOf("function CompatibilityCheckTab(")));
+    expect(actions[0].getText(file)).not.toContain("communicationBlocked");
+    expect(actions[0].getText(file)).not.toMatch(/\.mutate\(/);
     expect(source).toContain("comparisonProfiles={[compatPersonA, compatPersonB].map(id =>");
   });
-  it("makes existing proposals accessible before expanded content without authorizing stale communication", () => {
-    const action = find("goldPairProfiles[0]");
-    expect(action).toBeDefined();
-    expect(action.getStart(file)).toBeLessThan(source.indexOf("{/* Expanded content */}"));
-    expect(action.getText(file)).toContain("communicationBlocked");
-    expect(action.getText(file)).toContain("onVerifyPair");
-    expect(action.getText(file)).not.toMatch(/\.mutate\(/);
+  it("does not mount maps or notebooks in ordinary profile actions", () => {
+    const start = source.indexOf("data-profile-card-actions=");
+    const end = source.indexOf("{/* Expanded", start);
+    const actions = source.slice(start, end > start ? end : start + 9000);
+    expect(actions).toContain("ClickPotentialToMember");
+    expect(actions).not.toContain("ClickMapQuickShare");
+    expect(source).not.toContain('key={`profile-click-share-');
+    expect(source).not.toContain('key={`click-candidates-${single.id}`}');
   });
-  it("covers top candidate pairs without using preview warnings as send authorization", () => {
-    const action = find("comparisonProfile(m.opponent)");
-    expect(action).toBeDefined();
-    expect(action.getText(file)).toContain("communicationBlocked");
-    expect(action.getText(file)).toContain("onVerifyPair");
-    expect(action.getText(file)).not.toMatch(/\.mutate\(/);
+  it("opens a recommendation inside the Click tab and never gives generated results saved-send authority", () => {
+    const start = source.indexOf("const openClickRecommendationPair =");
+    const end = source.indexOf("// Prefill", start);
+    const body = source.slice(start, end > start ? end : start + 2300);
+    expect(body).toContain('setActiveTab("unmatched")');
+    expect(body).toContain('setUnmatchedView("personalMatchmaking")');
+    expect(body).not.toContain('setActiveTab("compatibility")');
+    expect(body).toContain("prepareForSend && !recommendation.generated");
+  });
+  it("retains current-pair and availability gates for actual server dispatch", () => {
+    expect(source).toContain("!matchIndexReady || !isCurrentManualPreview(displayedCompatResult)");
+    expect(source).toContain("matchesClickRecommendationPair(pendingClickRecommendation, compatPersonA, compatPersonB)");
+    expect(source).toContain("createAndSendMatch.mutate");
+  });
+  it("keeps manual WhatsApp links active with an explicit recipient review instead of send-state blocking", () => {
+    const gold = readFileSync(new URL("../client/src/components/GoldMatchMessages.tsx", import.meta.url), "utf8");
+    expect(gold).toContain("const disabled = !message.trim() || !url;");
+    expect(gold).not.toContain("!reviewed || communicationBlocked");
+    expect(gold.indexOf("checked={reviewed}")).toBeLessThan(gold.indexOf('grid min-w-0 grid-cols-1'));
+    expect(gold).toContain("window.confirm");
+    expect(gold).toContain('referrerPolicy="no-referrer"');
   });
 });

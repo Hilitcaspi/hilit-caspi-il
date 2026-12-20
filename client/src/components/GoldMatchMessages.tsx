@@ -91,20 +91,21 @@ function GoldPairMessages({ personA, personB, warnings = [], communicationBlocke
       <DialogContent dir="rtl" className="z-[90] max-h-[90dvh] w-[calc(100vw-2rem)] max-w-4xl overflow-y-auto rounded-2xl bg-[#faf8f2] p-4 font-rubik sm:max-w-4xl sm:p-6">
         <DialogTitle className="pr-8 text-xl font-bold text-[#191265]">הודעות התאמת זהב</DialogTitle>
         <DialogDescription className="text-sm leading-6 text-[#60566d]">{personA.firstName} ו{personB.firstName}. שתי הודעות אישיות מהילית, להכנה ולבדיקה. אין שליחה אוטומטית, יצירת התאמה או שינוי במניין הקליק.</DialogDescription>
-        {communicationBlocked && onVerifyPair && <button type="button" onClick={() => { setOpen(false); setReviewed(false); onVerifyPair(); }} className="rounded-xl bg-[#191265] px-4 py-3 text-sm font-bold text-white hover:bg-[#1800ad]">בדיקת הזוג לפני פתיחת WhatsApp</button>}
+        {communicationBlocked && onVerifyPair && <button type="button" onClick={() => { setOpen(false); setReviewed(false); onVerifyPair(); }} className="rounded-xl border border-[#191265]/20 px-4 py-3 text-sm font-bold text-[#191265]">פתיחת בדיקת הזוג במערכת</button>}
         {!ready && !identityError && <p role="status" className="flex items-center gap-2 text-sm text-[#191265]"><RefreshCw size={16} className="animate-spin" />טוענת את מפת הקליק הפרטית כדי להכין את הנוסחים...</p>}
         {identityError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">המפה שהתקבלה אינה שייכת לזוג הזה. ההודעות חסומות. סגרי את החלון ובדקי את הזוג מחדש.</p>}
         {ready && sourceFailed && <p className="rounded-xl bg-amber-50 p-3 text-xs leading-6 text-amber-900">המפה לא נטענה. הנוסח מבוסס על הפרופילים בלבד ואינו טוען שהתקיימה פגישה אישית. לפני השיתוף כדאי לנסות שוב.</p>}
         {ready && correction && <p className="rounded-xl bg-amber-50 p-3 text-xs leading-6 text-amber-900">במפה יש תגובה שמבקשת דיוק. פרטי הסיכום לא הוכנסו אוטומטית להודעה. בדקי את העדכון בעורך המפה לפני שיתוף.</p>}
         {allWarnings.length > 0 && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-6 text-amber-900"><b>לבדיקה שלך בלבד</b>{Array.from(new Set(allWarnings)).map((warning, index) => <p key={index}>{warning}</p>)}</div>}
         {ready && drafts && messages && <>
+          <label className="flex items-start gap-2 rounded-xl bg-[#f0eadc] p-3 text-sm leading-6 text-[#191265]"><input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} className="mt-1 shrink-0" />בדקתי את ההודעות והנמענים. אפשר גם לפתוח ישירות ולאשר את הבדיקה בלחיצה.</label>
           <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
             {[personA, personB].map((person, index) => {
               const data = index === 0 ? mapA.data : mapB.data;
               const phone = person.phone || (person.isPersonalMatchmaking && data?.profile.id === person.id ? data.profile.phone : null);
               const message = messages[index];
               const url = goldMatchWhatsAppUrl(phone, message);
-              const disabled = !reviewed || communicationBlocked || !message.trim() || !url;
+              const disabled = !message.trim() || !url;
               return <section key={person.id} className="min-w-0 rounded-xl border border-[#d9d2e2] bg-white p-3">
                 <h3 className="mb-2 font-bold text-[#191265]">הודעה ל{person.firstName} {person.lastName}</h3>
                 <p className="mb-2 text-xs text-[#766a82]">{person.isPersonalMatchmaking ? "צד הקליק: התייחסות למפה האישית שלו בלבד." : "הצד השני: פרופילים ועצם ההיכרות האישית בלבד, בלי תוכן המפה."}</p>
@@ -115,14 +116,15 @@ function GoldPairMessages({ personA, personB, warnings = [], communicationBlocke
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button type="button" onClick={() => void copy(message)} className="inline-flex items-center gap-1 rounded-full border border-[#191265]/20 px-3 py-2 text-xs font-bold text-[#191265]"><Copy size={13} />העתקת הודעה</button>
                   {disabled ? <button type="button" disabled className="inline-flex items-center gap-1 rounded-full bg-[#e6e9e4] px-3 py-2 text-xs font-bold text-[#71796c]"><MessageSquareText size={13} />פתיחה ב־WhatsApp</button>
-                    : <a href={url!} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="inline-flex items-center gap-1 rounded-full bg-[#267b4b] px-3 py-2 text-xs font-bold text-white"><MessageSquareText size={13} />פתיחה ב־WhatsApp</a>}
+                    : <a href={url!} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" onClick={event => {
+                      if (!reviewed && !window.confirm(`בדקת את ההודעה ואת הנמען ${person.firstName} ${person.lastName || ""}? פתיחת WhatsApp מכינה הודעה בלבד ואינה שולחת התאמה במערכת.`)) event.preventDefault();
+                    }} className="inline-flex items-center gap-1 rounded-full bg-[#267b4b] px-3 py-2 text-xs font-bold text-white"><MessageSquareText size={13} />פתיחה ב־WhatsApp</a>}
                 </div>
                 {!url && <p className="mt-2 text-xs text-[#766a82]">אין מספר טלפון תקין לנמען הזה. אפשר להעתיק ולבחור את הנמען ידנית ב־WhatsApp.</p>}
               </section>;
             })}
           </div>
-          <label className="flex items-start gap-2 rounded-xl bg-[#f0eadc] p-3 text-sm leading-6 text-[#191265]"><input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} className="mt-1 shrink-0" />בדקתי את שתי ההודעות, את הנמענים ואת ההתראות. הנוסחים מוכנים לשיתוף ידני.</label>
-          {communicationBlocked && <p className="text-xs leading-6 text-red-800">פתיחת WhatsApp חסומה בגלל מצב הזוג או נתוני ההשוואה. הכנה והעתקה אינן אישור לשליחת התאמה.</p>}
+          {communicationBlocked && <p className="text-xs leading-6 text-amber-800">מצב הזוג עדיין דורש בדיקה לפני שליחת התאמה במערכת. אפשר להכין ולפתוח הודעת WhatsApp ידנית בנפרד.</p>}
           <p className="text-xs leading-6 text-[#766a82]">פתיחת WhatsApp מכינה הודעה בלבד. השיתוף מתבצע על ידך שם. את ההתאמה עצמה יש לשלוח בפעולת אישור ההתאמה הקיימת; רק מסירה מאומתת במסלול קליק נספרת. העריכות נשמרות בחלון הזה בלבד, לא לאחר רענון או החלפת זוג.</p>
           <button type="button" onClick={regenerate} className="justify-self-start text-xs font-bold text-[#191265] underline">הכנה מחדש של שתי הטיוטות</button>
         </>}
