@@ -1734,6 +1734,12 @@ export default function CRMMatchmaking() {
                               {checkCompatForFilter.isPending ? "..." : compatData?.narrativeDeferred ? "הסבר מפורט" : "בדוק התאמה"}
                             </button>
                           )}
+                          {filterTargetProfile && filterTargetProfile.id !== single.id && <GoldMatchMessages
+                            personA={{ ...asMatchProfile(filterTargetProfile), phone: filterTargetProfile.phone }}
+                            personB={{ ...asMatchProfile(single), phone: single.phone }}
+                            warnings={compatibilityWarnings}
+                            communicationBlocked={!compatData || hasNonOverridableBlock || !isCurrentAdvancedPreview(compatData, filterTargetProfile.id, single.id) || advancedExclusions.unavailableIds.has(filterTargetProfile.id) || advancedExclusions.unavailableIds.has(single.id)}
+                          />}
                           {compatData && (
                             <div className="flex flex-col gap-1 items-end">
                               {/* Score breakdown */}
@@ -1815,12 +1821,6 @@ export default function CRMMatchmaking() {
                         <summary className="cursor-pointer text-sm font-bold text-[#191265]">הסבר ההתאמה</summary>
                         <p className="mt-2 whitespace-pre-wrap text-xs leading-6 text-[#555]">{compatData.narrative}</p>
                       </details>}
-                      {compatData && filterTargetProfile && <GoldMatchMessages
-                        personA={{ ...asMatchProfile(filterTargetProfile), phone: filterTargetProfile.phone }}
-                        personB={{ ...asMatchProfile(single), phone: single.phone }}
-                        warnings={compatibilityWarnings}
-                        communicationBlocked={hasNonOverridableBlock || !isCurrentAdvancedPreview(compatData, filterCompatTarget!, single.id) || advancedExclusions.unavailableIds.has(filterTargetProfile.id) || advancedExclusions.unavailableIds.has(single.id)}
-                      />}
                     </div>
                   );
                 })
@@ -2525,6 +2525,16 @@ export default function CRMMatchmaking() {
                                       {m.opponent?.phone && (
                                         <div className="mt-1 text-[10px] text-[#727272]">📱 {m.opponent.phone}</div>
                                       )}
+                                      {m.opponent && <GoldMatchMessages
+                                        personA={{ ...asMatchProfile(single), phone: single.phone }}
+                                        personB={{ ...comparisonProfile(m.opponent), firstName: comparisonProfile(m.opponent).firstName ?? m.opponent.name?.split(" ")[0], phone: profileById.get(m.opponent.id)?.phone ?? m.opponent.phone }}
+                                        warnings={m.warnings ?? []}
+                                        communicationBlocked
+                                        onVerifyPair={() => {
+                                          selectCompatPersonB(null); selectCompatPersonA(single.id); selectCompatPersonB(m.opponent.id);
+                                          setActiveTab("compatibility");
+                                        }}
+                                      />}
                                       {m.status === "preview" && (
                                         <div className="mt-2">
                                           <p className="text-[10px] text-[#727272]">מועמדות לבדיקה בלבד, טרם נוצרה או נשלחה התאמה</p>
@@ -2782,6 +2792,10 @@ export default function CRMMatchmaking() {
                 },
               ];
 
+              const goldPairProfiles = persons.map(person => {
+                const profile = comparisonProfile(person);
+                return { ...profile, firstName: profile.firstName ?? person.name?.split(" ")[0], phone: profileById.get(person.id)?.phone ?? person.phone };
+              });
               const hasCoachingClient = (match as any).singleAIsCoachingClient || (match as any).singleBIsCoachingClient;
 
               return (
@@ -2879,6 +2893,17 @@ export default function CRMMatchmaking() {
                       <span className="text-[#727272] text-sm">{isExpanded ? "▲" : "▼"}</span>
                     </div>
                   </div>
+                  {goldPairProfiles.some(profile => profile.isPersonalMatchmaking === true) && <div className="flex flex-wrap items-center gap-2 px-4 pb-3" data-existing-match-gold-actions={match.id}>
+                    <GoldMatchMessages
+                      personA={goldPairProfiles[0]}
+                      personB={goldPairProfiles[1]}
+                      communicationBlocked
+                      onVerifyPair={() => {
+                        selectCompatPersonB(null); selectCompatPersonA(match.singleAId); selectCompatPersonB(match.singleBId);
+                        setActiveTab("compatibility");
+                      }}
+                    />
+                  </div>}
 
                   {/* Expanded content */}
                   {isExpanded && (
@@ -3681,10 +3706,11 @@ export default function CRMMatchmaking() {
             setCompatDropdownB={setCompatDropdownB}
             compatResult={displayedCompatResult}
             pendingClickRecommendation={matchesClickRecommendationPair(pendingClickRecommendation, compatPersonA, compatPersonB) ? pendingClickRecommendation : null}
-            comparisonProfiles={[displayedCompatResult?.personA, displayedCompatResult?.personB].map(person => {
-              if (!person) return undefined;
-              const current = profileById.get(person.id);
-              return current ? asMatchProfile(current) : person as MatchProfile;
+            comparisonProfiles={[compatPersonA, compatPersonB].map(id => {
+              if (id === null) return undefined;
+              const current = profileById.get(id);
+              const person = [displayedCompatResult?.personA, displayedCompatResult?.personB].find(person => person?.id === id);
+              return current ? asMatchProfile(current) : person as MatchProfile | undefined;
             })}
             onPhoto={setLightboxUrl}
             isLoading={checkCompatMutation.isPending}
@@ -4419,6 +4445,14 @@ function CompatibilityCheckTab({
             </>
           )}
         </button>
+        {comparisonProfiles?.[0] && comparisonProfiles?.[1] && <div className="mt-3" data-manual-gold-actions>
+          <GoldMatchMessages
+            personA={{ ...comparisonProfiles[0], phone: allSingles.find(single => single.id === comparisonProfiles[0]!.id)?.phone }}
+            personB={{ ...comparisonProfiles[1], phone: allSingles.find(single => single.id === comparisonProfiles[1]!.id)?.phone }}
+            warnings={compatibilityWarnings}
+            communicationBlocked={!compatResult || !canSendDirectly || hasNonOverridableBlock}
+          />
+        </div>}
       </div>
 
       {pendingClickRecommendation && !compatResult && <div className="rounded-xl border border-violet-200 bg-[#f3eef8] p-3 text-xs leading-6 text-[#191265]" role="status">המלצה לקליק הוכנה עבור {pendingClickRecommendation.ownerName} ו{pendingClickRecommendation.candidateName}. לא נשלחה הודעה ולא נוצרה התאמה. לחצי על בדיקת התאמה לפני אישור השליחה.</div>}
@@ -4539,13 +4573,6 @@ function CompatibilityCheckTab({
             <ClickRecommendationNarratives {...pendingClickRecommendation} />
             <p className="text-xs leading-6 text-[#766a82]">הכנה בלבד, ללא שליחה. אישור בכפתור השליחה מתייחס לזוג הזה ולגרסת המלצה {pendingClickRecommendation.expectedRevision}. השרת יבדוק שוב זמינות וגרסה וישתמש בנוסחים השמורים, לא בנימוק לצוות.</p>
           </div>}
-
-          {comparisonProfiles?.[0] && comparisonProfiles?.[1] && <GoldMatchMessages
-            personA={{ ...comparisonProfiles[0], phone: allSingles.find(single => single.id === comparisonProfiles[0]!.id)?.phone }}
-            personB={{ ...comparisonProfiles[1], phone: allSingles.find(single => single.id === comparisonProfiles[1]!.id)?.phone }}
-            warnings={compatibilityWarnings}
-            communicationBlocked={!canSendDirectly || hasNonOverridableBlock}
-          />}
 
           {/* Send Match Button */}
           {compatResult.matchId ? (

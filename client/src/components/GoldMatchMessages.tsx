@@ -34,17 +34,18 @@ type Props = {
   personB: MatchProfile & { phone?: string | null };
   warnings?: string[];
   communicationBlocked?: boolean;
+  onVerifyPair?: () => void;
 };
 
 export default function GoldMatchMessages(props: Props) {
   const { personA, personB } = props;
   if (!Number.isSafeInteger(personA.id) || !Number.isSafeInteger(personB.id) || personA.id <= 0 || personB.id <= 0 || personA.id === personB.id
-    || (!personA.isPersonalMatchmaking && !personB.isPersonalMatchmaking)) return null;
+    || (personA.isPersonalMatchmaking !== true && personB.isPersonalMatchmaking !== true)) return null;
   // A new pair or changed profile must never reuse edits or a recipient from the previous pair.
   return <GoldPairMessages key={JSON.stringify([personA, personB])} {...props} />;
 }
 
-function GoldPairMessages({ personA, personB, warnings = [], communicationBlocked = false }: Props) {
+function GoldPairMessages({ personA, personB, warnings = [], communicationBlocked = false, onVerifyPair }: Props) {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<[string, string] | null>(null);
   const [edited, setEdited] = useState(false);
@@ -82,14 +83,15 @@ function GoldPairMessages({ personA, personB, warnings = [], communicationBlocke
   const allWarnings = [...warnings, ...(drafts?.warnings ?? [])];
   const sourceFailed = (personA.isPersonalMatchmaking && mapA.isError) || (personB.isPersonalMatchmaking && mapB.isError);
   const correction = [mapA.data, mapB.data].some(data => data?.response?.revision === data?.publishedRevision && data?.response?.status !== undefined && data.response.status !== "approved");
-  return <div className="mt-3" data-gold-match-pair={`${personA.id}:${personB.id}`}>
-    <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center justify-center gap-2 rounded-full border border-[#bc9854] bg-[#fff8e8] px-4 py-2.5 text-sm font-bold text-[#705425] transition-colors hover:bg-[#f8edce]">
+  return <div data-gold-match-pair={`${personA.id}:${personB.id}`}>
+    <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-[#b78c37] bg-[#ffe27c] px-4 py-2.5 text-sm font-bold text-[#191265] shadow-sm transition-colors hover:bg-[#ffd84a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191265] focus-visible:ring-offset-2">
       <Sparkles size={16} aria-hidden="true" />הודעות התאמת זהב
     </button>
     <Dialog open={open} onOpenChange={value => { setOpen(value); setReviewed(false); }}>
       <DialogContent dir="rtl" className="z-[90] max-h-[90dvh] w-[calc(100vw-2rem)] max-w-4xl overflow-y-auto rounded-2xl bg-[#faf8f2] p-4 font-rubik sm:max-w-4xl sm:p-6">
         <DialogTitle className="pr-8 text-xl font-bold text-[#191265]">הודעות התאמת זהב</DialogTitle>
         <DialogDescription className="text-sm leading-6 text-[#60566d]">{personA.firstName} ו{personB.firstName}. שתי הודעות אישיות מהילית, להכנה ולבדיקה. אין שליחה אוטומטית, יצירת התאמה או שינוי במניין הקליק.</DialogDescription>
+        {communicationBlocked && onVerifyPair && <button type="button" onClick={() => { setOpen(false); setReviewed(false); onVerifyPair(); }} className="rounded-xl bg-[#191265] px-4 py-3 text-sm font-bold text-white hover:bg-[#1800ad]">בדיקת הזוג לפני פתיחת WhatsApp</button>}
         {!ready && !identityError && <p role="status" className="flex items-center gap-2 text-sm text-[#191265]"><RefreshCw size={16} className="animate-spin" />טוענת את מפת הקליק הפרטית כדי להכין את הנוסחים...</p>}
         {identityError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">המפה שהתקבלה אינה שייכת לזוג הזה. ההודעות חסומות. סגרי את החלון ובדקי את הזוג מחדש.</p>}
         {ready && sourceFailed && <p className="rounded-xl bg-amber-50 p-3 text-xs leading-6 text-amber-900">המפה לא נטענה. הנוסח מבוסס על הפרופילים בלבד ואינו טוען שהתקיימה פגישה אישית. לפני השיתוף כדאי לנסות שוב.</p>}
