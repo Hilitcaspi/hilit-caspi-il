@@ -10,6 +10,7 @@ import ClickMapActivity from "@/components/ClickMapActivity";
 import ClickMapQuickShare from "@/components/ClickMapQuickShare";
 import ClickCandidatesDisclosure from "@/components/ClickCandidatesDisclosure";
 import ClickSystemRecommendations, { ClickRecommendationNarratives, matchesClickRecommendationPair, type PendingClickRecommendation } from "@/components/ClickSystemRecommendations";
+import GoldMatchMessages from "@/components/GoldMatchMessages";
 import type { PersonalRecommendationView } from "@shared/personalMatchmakingRecommendations";
 import type { WaitingQueueSortOrder } from "@shared/unmatchedQueuePresentation";
 /**
@@ -1814,6 +1815,12 @@ export default function CRMMatchmaking() {
                         <summary className="cursor-pointer text-sm font-bold text-[#191265]">הסבר ההתאמה</summary>
                         <p className="mt-2 whitespace-pre-wrap text-xs leading-6 text-[#555]">{compatData.narrative}</p>
                       </details>}
+                      {compatData && filterTargetProfile && <GoldMatchMessages
+                        personA={{ ...asMatchProfile(filterTargetProfile), phone: filterTargetProfile.phone }}
+                        personB={{ ...asMatchProfile(single), phone: single.phone }}
+                        warnings={compatibilityWarnings}
+                        communicationBlocked={hasNonOverridableBlock || !isCurrentAdvancedPreview(compatData, filterCompatTarget!, single.id) || advancedExclusions.unavailableIds.has(filterTargetProfile.id) || advancedExclusions.unavailableIds.has(single.id)}
+                      />}
                     </div>
                   );
                 })
@@ -4532,6 +4539,13 @@ function CompatibilityCheckTab({
             <ClickRecommendationNarratives {...pendingClickRecommendation} />
             <p className="text-xs leading-6 text-[#766a82]">הכנה בלבד, ללא שליחה. אישור בכפתור השליחה מתייחס לזוג הזה ולגרסת המלצה {pendingClickRecommendation.expectedRevision}. השרת יבדוק שוב זמינות וגרסה וישתמש בנוסחים השמורים, לא בנימוק לצוות.</p>
           </div>}
+
+          {comparisonProfiles?.[0] && comparisonProfiles?.[1] && <GoldMatchMessages
+            personA={{ ...comparisonProfiles[0], phone: allSingles.find(single => single.id === comparisonProfiles[0]!.id)?.phone }}
+            personB={{ ...comparisonProfiles[1], phone: allSingles.find(single => single.id === comparisonProfiles[1]!.id)?.phone }}
+            warnings={compatibilityWarnings}
+            communicationBlocked={!canSendDirectly || hasNonOverridableBlock}
+          />}
 
           {/* Send Match Button */}
           {compatResult.matchId ? (
