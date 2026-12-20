@@ -521,7 +521,7 @@ export default function CRMMatchmaking() {
   }, [unmatchedPage, unmatchedView]);
 
   // Queries
-  const { data: singles = [], refetch: refetchSingles, isLoading: singlesLoading } = trpc.matchmaking.listSingles.useQuery(undefined, {
+  const { data: singles = [], refetch: refetchSingles, isLoading: singlesLoading, isError: singlesError, isSuccess: singlesHasData } = trpc.matchmaking.listSingles.useQuery(undefined, {
     enabled: !!user && user.role === "admin",
     staleTime: 30_000,
     refetchOnWindowFocus: true,
@@ -532,6 +532,7 @@ export default function CRMMatchmaking() {
     refetch: refetchMatchIndex,
     isLoading: matchIndexLoading,
     isError: matchIndexError,
+    isSuccess: matchIndexHasData,
     dataUpdatedAt: matchIndexUpdatedAt,
   } = trpc.matchmaking.getCrmMatchIndex.useQuery(undefined, {
     // The full compact index remains in memory so profile history, counts, and
@@ -572,7 +573,7 @@ export default function CRMMatchmaking() {
       trpcUtils.matchmaking.getSinglesWithoutMatches.invalidate(),
     ]);
   }, [refetchMatchIndex, refetchResponses, trpcUtils]);
-  const matchIndexReady = !matchIndexLoading && !matchIndexError;
+  const matchIndexReady = matchIndexHasData && !matchIndexLoading && !matchIndexError;
   const { data: tokens = [], refetch: refetchTokens } = trpc.invites.getAll.useQuery(undefined, {
     enabled: !!user && user.role === "admin" && activeTab === "tokens",
     staleTime: 30_000,
@@ -1455,7 +1456,7 @@ export default function CRMMatchmaking() {
     applyPreferredSearchFilters(single);
   };
   const checkOneVisible = async (candidateId: number) => {
-    if (!filterCompatTarget) return;
+    if (!filterCompatTarget || !matchIndexReady || !singlesHasData || singlesError) return;
     const targetId = filterCompatTarget;
     const generation = batchGeneration.current;
     const revision = scoringInputsRevision.current;
@@ -1472,7 +1473,7 @@ export default function CRMMatchmaking() {
     }
   };
   const checkAllVisible = async (candidates: typeof typedSingles) => {
-    if (!filterCompatTarget || batchProgress || checkCompatForFilter.isPending) return;
+    if (!filterCompatTarget || !matchIndexReady || !singlesHasData || singlesError || batchProgress || checkCompatForFilter.isPending) return;
     const targetId = filterCompatTarget;
     const revision = scoringInputsRevision.current;
     const signature = scoringInputsSignature;
@@ -1529,18 +1530,12 @@ export default function CRMMatchmaking() {
     });
 
   const renderAdvancedSearch = (embedded = false) => {
-
-          if (!matchIndexReady) {
-            return (
-              <div className="rounded-2xl border border-[#191265]/15 bg-white p-6 text-center shadow-sm" role="status">
-                <p className="font-bold text-[#191265]">בודקת התאמות והיסטוריה…</p>
-                <p className="mt-1 text-sm text-[#727272]">החיפוש המתקדם ייפתח לאחר טעינת נתוני הזמינות והיסטוריית ההצעות.</p>
-                {matchIndexError && <button type="button" onClick={() => void refetchMatches()} className="mt-3 rounded-lg border border-[#191265]/20 px-3 py-1.5 text-xs font-bold text-[#191265]">נסי שוב</button>}
-              </div>
-            );
-          }
-
-          const allSinglesForFilter = typedSingles;
+          // Keep the workspace and editable filters mounted while either query
+          // loads/fails. Never turn an unverified availability index or a failed
+          // profile request into an empty (or unsafe) candidate search.
+          const searchDataReady = matchIndexReady && singlesHasData && !singlesError;
+          const searchDataError = matchIndexError || singlesError;
+          const allSinglesForFilter = searchDataReady ? typedSingles : [];
           const eligibleFilterResults = allSinglesForFilter.filter(s => {
             if (!isAdvancedMatchCandidate(s, advancedExclusions, filterCompatTarget ?? undefined)) return false;
             if (freshFilterCompatResult[s.id]?.alreadySent) return false;
@@ -1742,11 +1737,11 @@ export default function CRMMatchmaking() {
                   <button type="button" onClick={() => { batchGeneration.current += 1; setBatchProgress(null); setFilterVisibleLimit(10); setFilterGender(""); setFilterMinAge(""); setFilterMaxAge(""); setFilterCity(""); setFilterReligiosity(""); setFilterDna(""); setFilterName(""); if (!embedded) { setFilterCompatTarget(null); setFilterCompatSearch(""); } setFilterCompatResult({}); setFilterMinHeight(""); setFilterMaxHeight(""); setFilterMaritalStatus(""); setFilterWantsKids(""); setFilterHasKids(""); setFilterShabbatOnly(false); setFilterRegions([]); }}
                     className="min-h-11 px-2 text-xs text-[#727272] underline">נקה הכל</button>
                   {embedded && <button type="button" onClick={closeWaitingSearch} className="text-xs underline text-[#191265]">סגור חיפוש</button>}
-                  <span className="text-sm font-bold text-[#191265]">{filteredResults.length} תוצאות · מוצגות {Math.min(filterVisibleLimit, filteredResults.length)}</span>
+                  <span className="text-sm font-bold text-[#191265]">{searchDataReady ? `${filteredResults.length} תוצאות · מוצגות ${Math.min(filterVisibleLimit, filteredResults.length)}` : searchDataError ? "נתוני החיפוש לא נטענו" : "טוענת את נתוני החיפוש…"}</span>
                   {filterCompatTarget && (
                     <button
                       onClick={() => void checkAllVisible(filteredResults)}
-                      disabled={!!batchProgress || checkCompatForFilter.isPending || !filteredResults.some(single => !freshFilterCompatResult[single.id]) || advancedExclusions.unavailableIds.has(filterCompatTarget!)}
+                      disabled={!searchDataReady || !!batchProgress || checkCompatForFilter.isPending || !filteredResults.some(single => !freshFilterCompatResult[single.id]) || advancedExclusions.unavailableIds.has(filterCompatTarget!)}
                       className="text-xs bg-[#191265] text-white font-bold px-4 py-1.5 rounded-full hover:bg-[#191265]/80 transition-colors"
                     >
                       {batchProgress ? `מדרג ${batchProgress.total} התאמות…` : `דרג התאמה לכולם (${filteredResults.filter(s => !freshFilterCompatResult[s.id]).length})`}
@@ -1778,7 +1773,13 @@ export default function CRMMatchmaking() {
               {embedded && <p className="text-xs text-[#191265]">בחרי מסננים ואז לחצי ״דרג התאמה לכולם״. הדירוג מחשב את כל המועמדים ומציג את 10 הגבוהים ביותר; ״עוד 5״ אינו מחשב מחדש.</p>}
               <p className="text-xs text-[#727272]">{filterCompatTarget && filteredResults.every(single => Boolean(freshFilterCompatResult[single.id])) ? "הרשימה ממוינת לפי הציון של כל המועמדים בחיפוש, מהגבוה לנמוך." : "אפשר לדרג את כל המועמדים בבקשה מהירה אחת. הסבר מפורט נבדק רק לפי דרישה."}</p>
               {/* Results */}
-              {filteredResults.length === 0 ? (
+              {!searchDataReady ? (
+                <div className="rounded-2xl border border-[#191265]/15 bg-white p-6 text-center shadow-sm" role={searchDataError ? "alert" : "status"}>
+                  <p className="font-bold text-[#191265]">{singlesError ? "לא ניתן לטעון את הפרופילים כרגע." : matchIndexError ? "לא ניתן לבדוק זמינות והיסטוריית התאמות כרגע." : "טוענת פרופילים ובודקת התאמות והיסטוריה…"}</p>
+                  <p className="mt-1 text-sm text-[#727272]">אפשר לערוך את המסננים. תוצאות ודירוג יוצגו רק לאחר טעינת הפרופילים ונתוני הזמינות; המסננים נשמרים בניסיון נוסף.</p>
+                  {searchDataError && <button type="button" onClick={() => { void refetchSingles(); void refetchMatches(); }} className="mt-3 rounded-lg border border-[#191265]/20 px-3 py-1.5 text-xs font-bold text-[#191265]">נסי שוב</button>}
+                </div>
+              ) : filteredResults.length === 0 ? (
                 <div className="bg-white rounded-xl p-8 text-center text-[#727272]">
                   <div className="text-4xl mb-2">🔍</div>
                   <p>לא נמצאו תוצאות לפי השם והמסננים הנוכחיים.</p>

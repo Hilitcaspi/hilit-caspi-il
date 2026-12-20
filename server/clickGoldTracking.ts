@@ -44,7 +44,7 @@ export async function loadClickGoldMatchTracking(db: Db, matchIds: number[], now
         OR (a.single_id = m.singleBId AND a.candidate_single_id = m.singleAId))
       AND COALESCE(m.autoExplanation, '') NOT LIKE '%[BOOST]%'
       AND COALESCE(m.notes, '') NOT LIKE '%[BOOST%'
-      AND NOT EXISTS (SELECT 1 FROM match_boost_requests b WHERE b.matchId = m.id)
+      AND NOT EXISTS (SELECT 1 FROM match_boost_requests b WHERE b.match_id = m.id)
       AND EXISTS (SELECT 1 FROM match_delivery_events e
         WHERE e.matchId = m.id AND e.singleId = a.single_id
           AND e.side = CASE WHEN a.single_id = m.singleAId THEN 'A' ELSE 'B' END

@@ -9,6 +9,7 @@ vi.mock("./brevo", () => ({ sendEmail: forbidden.operation }));
 import { clickGoldResponseId, confirmedClickGoldResponses } from "../shared/clickGoldTracking";
 import { loadClickGoldMatchTracking, listClickGoldResponses, markClickGoldResponseRead, markClickGoldResponsesRead } from "./clickGoldTracking";
 import { buildCrmMatchRow, getCrmMatchDetails, getCrmMatchIndex } from "./crmMatchReadModel";
+import { matchBoostRequests } from "../drizzle/schema";
 const NOW = 1800000000000;
 const gold = { purchaseId: 1, singleId: 7, candidateSingleId: 9, assignedAt: NOW - 1000, matchId: 22, singleAId: 7, singleBId: 9,
   tokenAUsedAt: NOW - 500, tokenBUsedAt: NOW - 250, approvedByA: true, approvedByB: false };
@@ -25,6 +26,7 @@ function ledgerDb(goldRows: any[] = [gold], initial: Array<[string, number]> = [
       if (/SELECT message_key, created_at FROM lifecycle_message_keys/.test(query.sql)) return [query.params.filter((param: any) => persisted.has(param)).map((param: any) => ({ message_key: param, created_at: persisted.get(param) })), []];
       if (/INSERT IGNORE INTO lifecycle_message_keys/.test(query.sql)) {
         const [key, at] = query.params;
+        if (typeof key !== "string" || typeof at !== "number") throw new Error("Invalid read marker SQL parameters");
         if (persisted.has(key)) return [{ affectedRows: 0 }];
         persisted.set(key, at); await Promise.resolve(); return [{ affectedRows: 1 }];
       }
@@ -116,6 +118,13 @@ describe("Click Gold CRM integration", () => {
     const h = ledgerDb([]); await loadClickGoldMatchTracking(h.db, [22], NOW); const query = h.statements[0];
     for (const required of ["p.single_id = a.single_id", "a.candidate_single_id = m.singleBId", "a.candidate_single_id = m.singleAId", "e.singleId = a.single_id", "e.side = CASE", "e.status = 'accepted'", "e.acceptedAt >= a.assigned_at", "e.acceptedAt >= p.meeting_at", "e.acceptedAt >= m.ownerApprovedAt", "NOT EXISTS (SELECT 1 FROM match_boost_requests"]) expect(query.sql).toContain(required);
     expect(query.params).toContain(22); expect(query.sql).not.toContain("approvalToken"); expect(query.sql).not.toContain("isPersonalMatchmaking"); expect(query.sql).not.toContain("saved_candidates");
+  });
+  it("uses the physical Boost match column from the schema, so a Gold read cannot break the CRM index", async () => {
+    const h = ledgerDb([]);
+    await loadClickGoldMatchTracking(h.db, [22], NOW);
+    expect(h.statements[0].sql).toContain(`b.${matchBoostRequests.matchId.name} = m.id`);
+    expect(h.statements[0].sql).not.toContain("b.matchId");
+    expect(h.persisted.size).toBe(0);
   });
   it("server dashboard service has no external notify/email/scheduler path", () => {
     const source = readFileSync(new URL("./clickGoldTracking.ts", import.meta.url), "utf8"); expect(source).not.toMatch(/notifyOwner|sendEmail|sendSMS|fetch\(|scheduler|setInterval/);

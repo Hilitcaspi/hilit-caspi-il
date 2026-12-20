@@ -60,16 +60,6 @@ const RELIGIOSITY_LABELS: Record<string, string> = {
   datlash: "יציאה מהדת",
 };
 
-const EDUCATION_LABELS: Record<string, string> = {
-  high_school: "תיכונית",
-  vocational: "מקצועית",
-  technician: "טכנאות",
-  student: "לימודים בהווה",
-  bachelor: "תואר ראשון",
-  master: "תואר שני",
-  phd: "דוקטורט",
-};
-
 /** Single-line, bounded plain text, never contact details or active formatting. */
 function plainText(value: unknown, limit: number): string {
   if (typeof value !== "string") return "";
@@ -155,20 +145,17 @@ function ageWarnings(owner: GoldMatchProfile, candidate: GoldMatchProfile): stri
   return warnings;
 }
 
-function ownContext(profile: GoldMatchProfile, map?: GoldMatchPersonalContext | null): string[] {
-  if (profile.isPersonalMatchmaking !== true || !map) return [];
-  const relationship = plainText(map.relationship, 500);
-  const priorities = Array.isArray(map.priorities)
-    ? map.priorities.slice(0, 2).map(priority => {
-        const title = plainText(priority?.title, 80);
-        const detail = plainText(priority?.detail, 160);
-        return [title, detail].filter(Boolean).join(": ");
-      }).filter(Boolean)
-    : [];
-  return [
-    relationship ? `במפת הקליק שלך כתבת על הזוגיות הרצויה: ״${relationship}״.` : "",
-    priorities.length ? `במפת הקליק שלך הודגשו: ${priorities.join("; ")}.` : "",
-  ].filter(Boolean);
+/** One explicit shared value, not a profile summary or inferred personality. */
+function shortReason(a: GoldMatchProfile, b: GoldMatchProfile): string {
+  if (a.wantsKids === "yes" && b.wantsKids === "yes") return "שניכם ציינתם רצון בילדים.";
+  if (a.shomerShabbat === true && b.shomerShabbat === true) return "שניכם שומרים שבת.";
+  return "";
+}
+
+function invitation(recipient: GoldMatchProfile): string {
+  if (recipient.gender === "male") return "ואשמח שתבחן את ההצעה בעיניים מיטיבות ותיתן לה הזדמנות אמיתית.";
+  if (recipient.gender === "female") return "ואשמח שתבחני את ההצעה בעיניים מיטיבות ותיתני לה הזדמנות אמיתית.";
+  return "ואשמח שההצעה תקבל ממך מבט מיטיב והזדמנות אמיתית.";
 }
 
 function makeDraft(
@@ -176,32 +163,18 @@ function makeDraft(
   other: GoldMatchProfile,
   ownMap: GoldMatchPersonalContext | null | undefined,
   otherMet: boolean,
-  facts: string[],
+  reason: string,
 ): GoldMatchDraft {
   const ownMet = hasMeeting(recipient, ownMap);
   const otherName = nameOf(other);
-  const details = [
-    validAge(other.age) ? `גיל ${other.age}` : "",
-    plainText(other.city, 80),
-    typeof other.height === "number" && Number.isInteger(other.height) && other.height >= 100 && other.height <= 250
-      ? `גובה ${other.height} ס״מ` : "",
-    plainText(other.occupation, 120),
-    typeof other.education === "string" && Object.prototype.hasOwnProperty.call(EDUCATION_LABELS, other.education)
-      ? `השכלה: ${EDUCATION_LABELS[other.education]}` : "",
-  ].filter(Boolean);
   const paragraphs = [
-    `היי ${nameOf(recipient)}, זו הילית.`,
-    "חשבתי להציע לך התאמת זהב. זו בחירה אישית שלי בהיכרות שכדאי לבדוק, לא שדרוג של ציון מספרי.",
-    ownMet ? "מתוך ההיכרות האישית שלנו בפגישה שקיימנו, בחרתי להציע לך את ההיכרות הזו."
-      : "זו הצעה במסגרת קליק אישי, על בסיס המידע הקיים בפרופילים.",
-    otherMet ? `את ${otherName} אני מכירה באופן אישי מפגישה שקיימנו.` : "",
-    `ההצעה היא להיכרות עם ${otherName}${details.length ? ` (${details.join(", ")})` : ""}.`,
-    facts.length ? `כמה נקודות מהפרופילים: ${facts.join(" ")}` : "",
-    ...descriptions(other),
-    ...ownContext(recipient, ownMap),
-    "בעיניי, הרצונות שמופיעים בפרופילים נותנים לנו נקודת פתיחה לשיחה על הקשר שחשוב לך לבנות. זו הסיבה שאני מבקשת להסתכל על ההצעה בסקרנות ולבדוק את החיבור ביניכם, מעבר לפרטים היבשים.",
-    "אם ההצעה מעניינת אותך, אשמח שההיכרות תקבל הזדמנות אמיתית, בלי לחץ. ההיכרות ביניכם היא שתראה אם זה מתאים. רק כשההצעה תגיע במערכת ההצעות, אפשר יהיה לאשר אותה שם בלבד.",
-    "בחום, הילית",
+    `היי ${nameOf(recipient)}, זו הילית. חשבתי להציע לך ✨ התאמת זהב.`,
+    otherMet ? `זו התאמה מיוחדת שבחרתי באופן אישי, מתוך ההיכרות שלי עם ${otherName}.`
+      : ownMet ? `זו התאמה מיוחדת עם ${otherName} שבחרתי באופן אישי, מתוך ההיכרות שלנו.`
+        : `זו התאמה מיוחדת עם ${otherName} שבחרתי להציע לך באופן אישי.`,
+    reason,
+    `אני מזהה כאן חיבור שחשוב לי באופן אישי, ${invitation(recipient)}`,
+    "כשההצעה מופיעה במערכת ההצעות, אפשר לאשר אותה שם בלבד.",
   ].filter(Boolean);
   return {
     recipientId: recipient.id,
@@ -219,6 +192,7 @@ export function buildGoldMatchDrafts({ personA, personB, mapA, mapB }: GoldMatch
   // Stable public ordering also makes reversing A/B preserve each recipient's draft.
   const ordered = [personA, personB].sort((a, b) => a.id - b.id);
   const facts = sharedFacts(ordered[0], ordered[1]);
+  const reason = shortReason(ordered[0], ordered[1]);
   const warnings = ordered.flatMap(profile => {
     const other = profile.id === personA.id ? personB : personA;
     return [
@@ -229,8 +203,8 @@ export function buildGoldMatchDrafts({ personA, personB, mapA, mapB }: GoldMatch
     ];
   });
   return {
-    personA: makeDraft(personA, personB, mapA, hasMeeting(personB, mapB), facts),
-    personB: makeDraft(personB, personA, mapB, hasMeeting(personA, mapA), facts),
+    personA: makeDraft(personA, personB, mapA, hasMeeting(personB, mapB), reason),
+    personB: makeDraft(personB, personA, mapB, hasMeeting(personA, mapA), reason),
     publicReasons: [...facts, ...ordered.flatMap(descriptions)],
     warnings,
   };
