@@ -2039,9 +2039,9 @@ export default function CRMMatchmaking() {
             >
             {single => (
               <div key={single.id} className={`rounded-xl p-4 shadow-sm border-r-4 ${(single as any).isCoachingClient ? "bg-pink-50 border-pink-400 ring-1 ring-pink-200" : single.isActive ? "bg-white border-green-400" : "bg-white border-gray-200"}`}>
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
+                <div data-profile-card-header={single.id} className="flex min-w-0 flex-col gap-3">
+                  <div data-profile-card-info={single.id} className="w-full min-w-0">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2 [overflow-wrap:anywhere] [&>*]:max-w-full">
                       {/* Clickable photo thumbnail */}
                       {single.photoUrl && (
                         <button
@@ -2058,7 +2058,7 @@ export default function CRMMatchmaking() {
                           />
                         </button>
                       )}
-                      <span className="font-bold text-[#191265]">{single.firstName} {single.lastName || ""}</span>
+                      <span className="min-w-0 break-words font-bold text-[#191265]">{single.firstName} {single.lastName || ""}</span>
                       <ProfileStaffMarkers profile={single} compact />
                       {!responsesError && responseSummaries[single.id]?.needsFollowup && (
                         <span className="text-[9px] bg-red-200 text-red-800 font-bold px-1.5 py-0.5 rounded-full" title="הצעות אחרונות שנמסרו ונשארו ללא תגובה אחרי זמן המענה. סירוב נחשב תגובה.">
@@ -2101,12 +2101,12 @@ export default function CRMMatchmaking() {
                       })()}
                     </div>
                     <div className="mt-2"><MatchPreferenceFacts profile={single} /></div>
-                    <div className="flex gap-3 mt-1 text-xs text-[#727272]">
-                      {single.email && <span>✉️ {single.email}</span>}
-                      {single.phone && <span>📞 {single.phone}</span>}
+                    <div className="mt-1 flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs text-[#727272]">
+                      {single.email && <span className="min-w-0 [overflow-wrap:anywhere]">✉️ {single.email}</span>}
+                      {single.phone && <span className="min-w-0 [overflow-wrap:anywhere]">📞 {single.phone}</span>}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div data-profile-card-actions={single.id} className="flex w-full min-w-0 flex-wrap items-center gap-2 border-t border-[#191265]/10 pt-3 [&>*]:max-w-full">
                     {single.plusStatus === "active" && single.plusBillingStatus === "active" && (
                       <span className="rounded-full bg-[#191265] px-2.5 py-1 text-[10px] font-black tracking-wide text-[#ffe27c] shadow-sm" title="חבר/ת Database Plus פעיל/ה">
                         PLUS
@@ -3443,9 +3443,9 @@ export default function CRMMatchmaking() {
                 </>;
                 return <section key={s.id} data-waiting-member={s.id} className={`rounded-xl shadow-sm overflow-hidden ${profile.isCoachingClient ? "bg-pink-50 border border-pink-200" : isPersonalQueue ? "bg-[#fdfbff] border border-violet-200" : "bg-white border border-orange-100"}`}>
                   <div className={isPersonalQueue ? "p-3" : "p-4"}>
-                    <div className="flex flex-col sm:flex-row items-start gap-3">
+                    <div className="flex min-w-0 flex-wrap items-start gap-3">
                       <ProfilePhoto profile={profile} onPhoto={setLightboxUrl} size="comparison" />
-                      <div className="flex-1 min-w-0">
+                      <div data-waiting-member-info={s.id} className="min-w-[min(100%,16rem)] flex-1 [overflow-wrap:anywhere]">
                         <div className="flex flex-wrap gap-2 items-center">
                           <h3 className="font-bold text-[#191265]">{s.firstName} {s.lastName || ""}</h3><ProfileStaffMarkers profile={profile} compact />
                           <span className="rounded-full bg-orange-100 px-2 py-1 text-xs font-bold text-orange-800">{s.waitingDays} ימים ללא התאמה שנשלחה</span>
@@ -3463,7 +3463,7 @@ export default function CRMMatchmaking() {
                         {full && missing.length > 0 && <p className="text-xs text-red-700 mt-2">פרטים חסרים: {missing.join(", ")}</p>}
                         {!full && <p className="text-xs text-[#727272] mt-2">{singlesLoading ? "טוענת את פרטי הפרופיל המלאים..." : "פרטי הפרופיל המלאים לא נטענו. לחצי רענן כדי לנסות שוב."}</p>}
                       </div>
-                      <div className="flex w-full min-w-0 flex-wrap gap-2 sm:w-auto sm:max-w-[25rem] sm:shrink-0">
+                      <div data-waiting-member-actions={s.id} className="flex w-full min-w-0 flex-wrap items-center gap-2 border-t border-[#191265]/10 pt-3 [&>*]:max-w-full">
                         {(isPersonalQueue || profile.isPersonalMatchmaking) && <a href={`/crm/click-map/${s.id}`} onClick={event => event.stopPropagation()} className="inline-flex min-h-11 items-center justify-center rounded-lg border border-violet-300 bg-[#f3eef8] px-3 py-2 text-xs font-bold text-[#191265] hover:bg-violet-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#191265]" title="פתיחת מפת הקליק בסביבת הצוות">מפת קליק</a>}
                         {(isPersonalQueue || profile.isPersonalMatchmaking) && <ClickMapQuickShare key={`waiting-click-share-${s.id}`} singleId={s.id} direct />}
                         {isPersonalQueue ? <details className="group min-w-0 rounded-lg border border-violet-200 bg-white"><summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-[#191265] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300 [&::-webkit-details-marker]:hidden"><span>פעולות צוות</span><ChevronDown size={13} aria-hidden="true" className="shrink-0 transition-transform group-open:rotate-180" /></summary><div className="flex flex-wrap gap-2 border-t border-violet-100 p-2">{staffActions}</div></details> : staffActions}
