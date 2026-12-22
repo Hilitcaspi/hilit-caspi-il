@@ -35,6 +35,7 @@ type Props = {
   warnings?: string[];
   communicationBlocked?: boolean;
   onVerifyPair?: () => void;
+  compact?: boolean;
 };
 
 export default function GoldMatchMessages(props: Props) {
@@ -45,7 +46,7 @@ export default function GoldMatchMessages(props: Props) {
   return <GoldPairMessages key={JSON.stringify([personA, personB])} {...props} />;
 }
 
-function GoldPairMessages({ personA, personB, warnings = [], communicationBlocked = false, onVerifyPair }: Props) {
+function GoldPairMessages({ personA, personB, warnings = [], communicationBlocked = false, onVerifyPair, compact = false }: Props) {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<[string, string] | null>(null);
   const [edited, setEdited] = useState(false);
@@ -83,9 +84,9 @@ function GoldPairMessages({ personA, personB, warnings = [], communicationBlocke
   const allWarnings = [...warnings, ...(drafts?.warnings ?? [])];
   const sourceFailed = (personA.isPersonalMatchmaking && mapA.isError) || (personB.isPersonalMatchmaking && mapB.isError);
   const correction = [mapA.data, mapB.data].some(data => data?.response?.revision === data?.publishedRevision && data?.response?.status !== undefined && data.response.status !== "approved");
-  return <div data-gold-match-pair={`${personA.id}:${personB.id}`}>
-    <button type="button" onClick={() => setOpen(true)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-[#b78c37] bg-[#ffe27c] px-4 py-2.5 text-sm font-bold text-[#191265] shadow-sm transition-colors hover:bg-[#ffd84a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191265] focus-visible:ring-offset-2">
-      <Sparkles size={16} aria-hidden="true" />הודעות התאמת זהב
+  return <div data-gold-match-pair={`${personA.id}:${personB.id}`} className="min-w-0 max-w-full" onClick={event => event.stopPropagation()}>
+    <button type="button" onClick={() => setOpen(true)} title={`הודעות זהב עבור ${personA.firstName || personA.name || "אדם א"} ו${personB.firstName || personB.name || "אדם ב"}`} className={`inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-full border border-[#b78c37] bg-[#ffe27c] py-2.5 font-bold leading-5 text-[#191265] shadow-sm transition-colors hover:bg-[#ffd84a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191265] focus-visible:ring-offset-2 ${compact ? "px-3 text-xs" : "px-4 text-sm"}`}>
+      <Sparkles size={16} aria-hidden="true" className="shrink-0" /><span>הודעות התאמת זהב</span>
     </button>
     <Dialog open={open} onOpenChange={value => { setOpen(value); setReviewed(false); }}>
       <DialogContent dir="rtl" className="z-[90] max-h-[90dvh] w-[calc(100vw-2rem)] max-w-4xl overflow-y-auto rounded-2xl bg-[#faf8f2] p-4 font-rubik sm:max-w-4xl sm:p-6">

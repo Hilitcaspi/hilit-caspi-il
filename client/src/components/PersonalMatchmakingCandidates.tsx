@@ -44,6 +44,7 @@ export type PersonalMatchmakingCandidatesProps = {
   onViewProfile?: (singleId: number) => void;
   /** Opens the pair in the parent's focused Click workspace; does not dispatch here. */
   onInspectPair?: (candidateSingleId: number) => void;
+  renderGoldActions?: (candidateSingleId: number) => ReactNode;
   onFindMatch?: (singleId: number) => void;
   /** Maps / WhatsApp controls scoped by the parent to this member only. */
   children?: ReactNode;
@@ -84,6 +85,7 @@ function CandidateWorkspace({
   onSaved,
   onViewProfile,
   onInspectPair,
+  renderGoldActions,
   onFindMatch,
   children,
   sentContent,
@@ -860,6 +862,7 @@ function CandidateWorkspace({
                         {cycleLabel(row)}
                       </p>
                       <div className="mt-2 flex flex-wrap gap-1.5">
+                        {renderGoldActions?.(row.candidateSingleId)}
                         {row.status === "potential" && onInspectPair && (
                           <button
                             type="button"

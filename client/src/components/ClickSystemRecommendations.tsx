@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -46,6 +46,7 @@ type Props = {
   onViewProfile?: (singleId: number) => void;
   onInspectPair: (recommendation: PersonalRecommendationView) => void;
   onPrepareForSend: (recommendation: PersonalRecommendationView) => void;
+  renderGoldActions?: (candidateSingleId: number) => ReactNode;
 };
 
 /** Staff-only, read-only recommendations. No mutations are mounted here. */
@@ -73,7 +74,7 @@ function RecommendationsDisclosure(props: Props) {
   </div>;
 }
 
-function RecommendationsList({ singleId, firstName, onViewProfile, onInspectPair, onPrepareForSend, open }: Props & { open: boolean }) {
+function RecommendationsList({ singleId, firstName, onViewProfile, onInspectPair, onPrepareForSend, renderGoldActions, open }: Props & { open: boolean }) {
   const query = trpc.personalMatchmaking.recommendations.useQuery({ singleId, discover: true }, {
     enabled: open,
     retry: false,
@@ -123,6 +124,7 @@ function RecommendationsList({ singleId, firstName, onViewProfile, onInspectPair
         <div className="mt-2 flex flex-wrap gap-2">
           {onViewProfile && <button type="button" onClick={() => onViewProfile(item.candidateSingleId)} className={buttonClass}>פתיחת פרופיל</button>}
           <button type="button" onClick={() => onInspectPair(item)} className={buttonClass}>בדיקת הזוג</button>
+          {renderGoldActions?.(item.candidateSingleId)}
           <button type="button" disabled={!item.available} title={!item.available ? item.availabilityReason || "ההמלצה אינה זמינה לשליחה" : item.generated ? "הכנת זוג רגילה לבדיקה בלבד, ללא הקשר המלצה שמורה וללא שליחה" : "הכנת הזוג והנוסחים בלבד, ללא שליחה"} onClick={() => { if (item.available) onPrepareForSend(item); }} className={`${buttonClass} bg-[#191265] text-white hover:bg-[#1800ad]`}>{item.generated ? "הכנה לבדיקת זוג" : "הכנה לשליחה"}</button>
         </div>
       </article>)}

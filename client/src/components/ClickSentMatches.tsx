@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { wasMatchProposalSent } from "@shared/matchDelivery";
@@ -14,8 +14,9 @@ type SentMatch = {
   proposalSource?: "regular" | "boost"; clickGoldAssignments?: ClickGoldAssignment[];
 };
 const button = "min-h-10 rounded-lg px-3 py-2 text-xs font-bold disabled:opacity-40";
-export default function ClickSentMatches({ singleId, firstName, matches, onPreparePair, onChanged }: {
+export default function ClickSentMatches({ singleId, firstName, matches, onPreparePair, renderGoldActions, onChanged }: {
   singleId: number; firstName: string; matches: SentMatch[]; onPreparePair: (candidateId: number) => void; onChanged: () => unknown;
+  renderGoldActions?: (candidateId: number) => ReactNode;
 }) {
   const frames = trpc.personalMatchmaking.serviceFrames.useQuery({ singleId }, { staleTime: 0, retry: false });
   const [selected, setSelected] = useState<number | null>(null);
@@ -50,7 +51,7 @@ export default function ClickSentMatches({ singleId, firstName, matches, onPrepa
         <div className="flex flex-wrap items-center justify-between gap-2"><b className="text-sm text-[#191265]">{name || "פרופיל מהמאגר"}</b><span className={`rounded-full px-2 py-1 text-[11px] font-bold ${own ? "bg-[#ffe27c] text-[#73551b]" : "bg-[#f0eadc] text-[#766a82]"}`}>{own ? "התאמת קליק זהב" : match.proposalSource === "boost" ? "התאמת Boost · אינה קליק" : "התאמה רגילה · טרם סומנה קליק"}</span></div>
         {own && <p className="mt-1 text-xs text-[#766a82]">{frame ? candidateCycleLabel(frame, purchases) : "משויכת למסגרת שירות מתועדת"}</p>}
         <p className="mt-1 text-xs text-[#766a82]">{match.singleAName || "צד א"}: {response("A")} · {match.singleBName || "צד ב"}: {response("B")}</p>
-        <div className="mt-2 flex flex-wrap gap-2"><button type="button" onClick={() => onPreparePair(candidateId)} className={`${button} border border-[#d7b86a] bg-[#fff8dd] text-[#191265]`}>בדיקת הזוג והודעות זהב</button>{!own && match.proposalSource !== "boost" && <button type="button" disabled={!active || assign.isPending || frames.isFetching} onClick={() => { if (active) assign.mutate({ purchaseId: active.id, matchId: match.id, singleId, candidateSingleId: candidateId }); }} className={`${button} bg-[#191265] text-white`}>סימון כהתאמת קליק במסגרת הזו</button>}</div>
+        <div className="mt-2 flex flex-wrap gap-2">{renderGoldActions?.(candidateId)}<button type="button" onClick={() => onPreparePair(candidateId)} className={`${button} border border-[#d7b86a] bg-[#fff8dd] text-[#191265]`}>בדיקת הזוג</button>{!own && match.proposalSource !== "boost" && <button type="button" disabled={!active || assign.isPending || frames.isFetching} onClick={() => { if (active) assign.mutate({ purchaseId: active.id, matchId: match.id, singleId, candidateSingleId: candidateId }); }} className={`${button} bg-[#191265] text-white`}>סימון כהתאמת קליק במסגרת הזו</button>}</div>
       </article>;
     })}
     {purchases.map(purchase => <details key={purchase.id} className="rounded-xl border border-violet-100 bg-white p-3"><summary className="cursor-pointer text-xs font-bold text-[#191265]">התאמות מחוץ למאגר · {candidateCycleLabel(purchase, purchases)}</summary><PersonalMatchmakingExternalProposals purchaseId={purchase.id} proposals={purchase.externalProposals} meetingAt={purchase.meetingAt} requiresReview={purchase.status === "requires_review" || purchase.status === "pending_profile"} onSaved={refresh} /></details>)}

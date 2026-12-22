@@ -1264,10 +1264,21 @@ export default function CRMMatchmaking() {
   const comparisonProfile = (person: any): MatchProfile => {
     const current = profileById.get(person.id);
     return current ? { ...asMatchProfile(current), isPersonalMatchmaking: current.isPersonalMatchmaking ?? person.isPersonalMatchmaking } : {
-      ...person, photoUrl: person.photo, dnaType: person.dna, occupation: person.occ,
+      ...person, firstName: person.firstName || person.name, photoUrl: person.photo, dnaType: person.dna, occupation: person.occ,
       locationPreference: person.locationPref, minAgePreference: person.minAge, maxAgePreference: person.maxAge,
       partnerDescription: person.partnerDesc, subscriptionRenewsAt: person.subscriptionEnd,
     };
+  };
+  // One draft component across all pair surfaces; opening it never dispatches a match.
+  const renderGoldPairActions = (idA: number, idB: number, warnings: string[] = [], compact = true) => {
+    const personA = profileById.get(idA);
+    const personB = profileById.get(idB);
+    if (!personA || !personB || (personA.isPersonalMatchmaking !== true && personB.isPersonalMatchmaking !== true)) return null;
+    return <GoldMatchMessages personA={asMatchProfile(personA)} personB={asMatchProfile(personB)} warnings={warnings} compact={compact} />;
+  };
+  const renderGoldHistoryActions = (matchId: number) => {
+    const match = typedMatches.find(item => item.id === matchId);
+    return match ? renderGoldPairActions(match.singleAId, match.singleBId) : null;
   };
   const selectCompatPersonA = (id: number | null) => {
     if (id !== null && id === manualPairRef.current.idB) { toast.error("בחר/י שני אנשים שונים"); return; }
@@ -1763,6 +1774,7 @@ export default function CRMMatchmaking() {
                       {(matchHistoryBySingleId.get(filterTargetProfile.id) || []).map(history => <div key={history.matchId} className="rounded-lg bg-[#f8f6f0] px-3 py-2 text-xs text-[#191265]">
                         <b>{history.opponentName}</b> · {MATCH_STATUS_CONFIG[history.status]?.label || history.status} · {history.sourceLabel}
                         {history.proposedAt ? <span className="block text-[#727272]">{new Date(history.proposedAt).toLocaleDateString("he-IL")}</span> : null}
+                        {renderGoldHistoryActions(history.matchId)}
                       </div>)}
                       {!matchHistoryBySingleId.get(filterTargetProfile.id)?.length && <p className="text-xs text-[#727272]">עדיין לא תועדה שליחת התאמה.</p>}
                     </div>
@@ -1833,6 +1845,7 @@ export default function CRMMatchmaking() {
                           {filterCompatTarget && filterCompatTarget !== single.id && profileById.get(filterCompatTarget)?.isPersonalMatchmaking && (
                             <ClickPotentialQuickSave key={`${filterCompatTarget}:${single.id}`} singleId={filterCompatTarget} firstName={profileById.get(filterCompatTarget)?.firstName || "פרופיל הקליק"} candidateSingleId={single.id} candidateName={[single.firstName, single.lastName].filter(Boolean).join(" ")} />
                           )}
+                          {filterCompatTarget && renderGoldPairActions(filterCompatTarget, single.id, compatibilityWarnings)}
                           {embedded && clickAdvancedOwnerId === filterCompatTarget && filterCompatTarget !== null && <>
                             <button type="button" onClick={() => openClickCandidateProfile(filterCompatTarget, single.id)} className="min-h-10 rounded-lg border border-violet-200 px-3 py-2 text-xs font-bold text-[#191265]">פתיחת פרופיל</button>
                             <button type="button" onClick={() => openClickPair(filterCompatTarget, single.id)} className="min-h-10 rounded-lg border border-violet-200 px-3 py-2 text-xs font-bold text-[#191265]">בדיקת הזוג בכרטיס הקליק</button>
@@ -1939,7 +1952,7 @@ export default function CRMMatchmaking() {
 
   const renderCompatibilityPanel = (clickWorkspace = false) => <>
           <CompatibilityCheckTab
-            showGoldMessages={clickWorkspace}
+            clickWorkspace={clickWorkspace}
             allSingles={allSinglesForCompat}
             compatPersonA={compatPersonA}
             setCompatPersonA={clickWorkspace ? id => { if (id !== clickPairOwnerId) { toast.error("הבדיקה כאן שייכת למנוי הקליק שבכרטיס. לבחירת זוג חופשי אפשר לעבור לבדיקה הידנית."); return; } selectCompatPersonA(id); } : selectCompatPersonA}
@@ -2668,7 +2681,7 @@ export default function CRMMatchmaking() {
                                 <p className="text-xs text-[#727272] mb-2">אין התאמות עדיין</p>
                               )}
                               {pageMatches.length > 0 && (
-                                <div className="grid grid-cols-3 gap-2 mb-2">
+                                <div className="grid grid-cols-1 gap-2 mb-2 sm:grid-cols-3">
                                   {pageMatches.map((m: any, idx: number) => (
                                     <div key={m.matchId || `preview-${m.opponent?.id}`} className="bg-[#f8f6f0] rounded-xl p-3 text-center relative">
                                       <div className="absolute top-1.5 right-1.5 bg-[#ffe27c] text-[#191265] text-[10px] font-black px-1.5 py-0.5 rounded-full">
@@ -2737,6 +2750,7 @@ export default function CRMMatchmaking() {
                                       {m.opponent?.phone && (
                                         <div className="mt-1 text-[10px] text-[#727272]">📱 {m.opponent.phone}</div>
                                       )}
+                                      <div className="mt-2" data-top-match-gold-actions>{renderGoldPairActions(single.id, m.opponent?.id, m.warnings)}</div>
                                       {m.status === "preview" && (
                                         <div className="mt-2">
                                           <p className="text-[10px] text-[#727272]">מועמדות לבדיקה בלבד, טרם נוצרה או נשלחה התאמה</p>
@@ -2785,7 +2799,7 @@ export default function CRMMatchmaking() {
                         <p className="text-xs font-bold text-[#191265] mb-2">📋 היסטוריית התאמות שנשלחו:</p>
                         <div className="space-y-2">
                           {(matchHistoryBySingleId.get(single.id) || []).map((h, i) => (
-                            <div key={i} className="flex items-center gap-2 text-xs bg-[#f8f6f0] rounded-lg px-2 py-1.5">
+                            <div key={i} className="flex flex-wrap items-center gap-2 text-xs bg-[#f8f6f0] rounded-lg px-2 py-1.5">
                               {/* Photo */}
                               {h.opponentPhotoUrl ? (
                                 <img src={h.opponentPhotoUrl} alt={h.opponentName} className="w-8 h-8 rounded-lg object-cover object-[center_20%] flex-shrink-0" />
@@ -2815,6 +2829,7 @@ export default function CRMMatchmaking() {
                               }`}>
                                 {h.returnedToPoolAt ? "🔓 שוחררו" : h.status === "proposed" ? "📨 נשלחה" : h.status === "matched" ? "💚 זוג" : h.status === "rejected" ? "❌ לא התאמה" : h.status === "expired" ? "⏰ פג תוקף" : h.status}
                               </span>
+                              {renderGoldHistoryActions(h.matchId)}
                             </div>
                           ))}
                         </div>
@@ -2995,6 +3010,8 @@ export default function CRMMatchmaking() {
                   isPersonalMatchmaking: (match as any).singleBIsPersonalMatchmaking,
                 },
               ];
+              const goldPersonA = comparisonProfile(persons[0]);
+              const goldPersonB = comparisonProfile(persons[1]);
               const hasCoachingClient = (match as any).singleAIsCoachingClient || (match as any).singleBIsCoachingClient;
 
               return (
@@ -3092,7 +3109,10 @@ export default function CRMMatchmaking() {
                       <span className="text-[#727272] text-sm">{isExpanded ? "▲" : "▼"}</span>
                     </div>
                   </div>
-                  {match.isClickGold && <p className="px-4 pb-3 text-xs font-bold text-[#9d7326]">התאמת קליק זהב · ניהול המפה והודעות הזהב בהתאמות לטיפול &gt; קליק</p>}
+                  {(goldPersonA.isPersonalMatchmaking === true || goldPersonB.isPersonalMatchmaking === true) && <div className="px-4 pb-3" data-existing-match-gold-actions={match.id}>
+                    <GoldMatchMessages personA={goldPersonA} personB={goldPersonB} compact />
+                  </div>}
+                  {match.isClickGold && <p className="px-4 pb-3 text-xs font-bold text-[#9d7326]">התאמת קליק זהב · ניהול המפה במסגרת הקליק</p>}
 
                   {/* Expanded content */}
                   {isExpanded && (
@@ -3692,22 +3712,22 @@ export default function CRMMatchmaking() {
                     {s.hasBlockingProposal && <div className="mt-3 rounded-lg bg-yellow-50 text-yellow-900 p-3 text-xs">קיימת התאמה פתוחה שמונעת שליחה חדשה. <button type="button" onClick={() => { if (isPersonalQueue) setClickFocusedOwnerId(s.id); setMatchSearch(s.firstName); setMatchSubTab(s.blockingMatchStatus === "matched" ? "mutual_yes" : "proposed"); setActiveTab("matches"); }} className="underline font-bold">פתחי את ההתאמה לטיפול</button></div>}
                     {isPersonalQueue && <ClickProfileWorkspace singleId={s.id} firstName={s.firstName}
                       navigationState={clickWorkspaceStates[s.id] ?? { open: false, section: "candidates" }} onNavigationChange={state => setClickWorkspaceStates(previous => ({ ...previous, [s.id]: state }))}
-                      candidates={<><PersonalMatchmakingCandidates key={`waiting-click-notebook-${s.id}`} singleId={s.id} firstName={s.firstName} embedded onInspectPair={candidateId => openClickPair(s.id, candidateId)} onViewProfile={candidateId => openClickCandidateProfile(s.id, candidateId)} />
-                        <details className="rounded-lg border border-violet-100 p-2"><summary className="cursor-pointer text-xs font-bold text-[#766a82]">ארכיון מועמדויות</summary><PersonalMatchmakingCandidates singleId={s.id} firstName={s.firstName} embedded embeddedTab="archived" /></details>
+                      candidates={<><PersonalMatchmakingCandidates key={`waiting-click-notebook-${s.id}`} singleId={s.id} firstName={s.firstName} embedded onInspectPair={candidateId => openClickPair(s.id, candidateId)} onViewProfile={candidateId => openClickCandidateProfile(s.id, candidateId)} renderGoldActions={candidateId => renderGoldPairActions(s.id, candidateId)} />
+                        <details className="rounded-lg border border-violet-100 p-2"><summary className="cursor-pointer text-xs font-bold text-[#766a82]">ארכיון מועמדויות</summary><PersonalMatchmakingCandidates singleId={s.id} firstName={s.firstName} embedded embeddedTab="archived" renderGoldActions={candidateId => renderGoldPairActions(s.id, candidateId)} /></details>
                         <ClickSystemRecommendations key={`waiting-click-recommendations-${s.id}`} singleId={s.id} firstName={s.firstName} embedded
                           onViewProfile={candidateId => openClickCandidateProfile(s.id, candidateId)}
                           onInspectPair={recommendation => openClickRecommendationPair(s.id, s.firstName, recommendation, false)}
-                          onPrepareForSend={recommendation => openClickRecommendationPair(s.id, s.firstName, recommendation, true)} /></>}
-                      sent={<><ClickSentMatches singleId={s.id} firstName={s.firstName} matches={typedMatches} onPreparePair={candidateId => openClickPair(s.id, candidateId)} onChanged={refetchMatches} /><details className="mt-3 rounded-lg border border-violet-100 p-2"><summary className="cursor-pointer text-xs font-bold text-[#766a82]">הצעות שניתנו בעבר · תיעוד ידני</summary><PersonalMatchmakingCandidates singleId={s.id} firstName={s.firstName} embedded embeddedTab="offered" onSaved={() => { void trpcUtils.personalMatchmaking.serviceFrames.invalidate({ singleId: s.id }); void refetchMatches(); }} /></details></>}
+                          onPrepareForSend={recommendation => openClickRecommendationPair(s.id, s.firstName, recommendation, true)} renderGoldActions={candidateId => renderGoldPairActions(s.id, candidateId)} /></>}
+                      sent={<><ClickSentMatches singleId={s.id} firstName={s.firstName} matches={typedMatches} onPreparePair={candidateId => openClickPair(s.id, candidateId)} renderGoldActions={candidateId => renderGoldPairActions(s.id, candidateId)} onChanged={refetchMatches} /><details className="mt-3 rounded-lg border border-violet-100 p-2"><summary className="cursor-pointer text-xs font-bold text-[#766a82]">הצעות שניתנו בעבר · תיעוד ידני</summary><PersonalMatchmakingCandidates singleId={s.id} firstName={s.firstName} embedded embeddedTab="offered" renderGoldActions={candidateId => renderGoldPairActions(s.id, candidateId)} onSaved={() => { void trpcUtils.personalMatchmaking.serviceFrames.invalidate({ singleId: s.id }); void refetchMatches(); }} /></details></>}
                       service={<div className="space-y-3"><ClickServiceDetails singleId={s.id} /><p className="text-xs leading-6 text-[#766a82]">מועמדות שמורה אינה התאמה שנשלחה. סימון של התאמה שנשלחה נעשה בלשונית ההתאמות ונקשר למסגרת עם מועד הפגישה המתאים.</p><a href={clickMapEditorHref(clickNavigationContext(s.id))} onClick={() => rememberClickMapOrigin(s.id)} className="inline-flex min-h-11 items-center rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-[#191265]">פתיחת מפת הקליק</a></div>}
                       pair={<>
-                        {clickCandidateProfile !== null && clickCandidateProfile.ownerId === s.id && profileById.has(clickCandidateProfile.candidateId) && <section id={`click-candidate-profile-${s.id}`} className="scroll-mt-5 rounded-xl border border-violet-200 bg-white p-3"><div className="mb-3 flex flex-wrap justify-between gap-2"><h3 className="text-sm font-bold text-[#191265]">פרופיל מועמד עבור {s.firstName}</h3><button type="button" onClick={() => { setClickCandidateProfile(null); document.getElementById(clickPairOwnerId === s.id ? `click-pair-${s.id}` : clickAdvancedOwnerId === s.id ? `click-search-${s.id}` : `click-member-${s.id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }); }} className="min-h-10 rounded-lg border border-[#191265]/20 px-3 text-xs">{clickPairOwnerId === s.id ? `חזרה לבדיקת הזוג של ${s.firstName}` : clickAdvancedOwnerId === s.id ? `חזרה לחיפוש של ${s.firstName}` : `חזרה לכרטיס הקליק של ${s.firstName}`}</button></div><MatchProfileCard profile={asMatchProfile(profileById.get(clickCandidateProfile.candidateId)!)} horizontal onPhoto={setLightboxUrl} sentCount={matchHistoryBySingleId.get(clickCandidateProfile.candidateId)?.length || 0} /><InternalAdminNotes singleId={clickCandidateProfile.candidateId} /></section>}
+                        {clickCandidateProfile !== null && clickCandidateProfile.ownerId === s.id && profileById.has(clickCandidateProfile.candidateId) && <section id={`click-candidate-profile-${s.id}`} className="scroll-mt-5 rounded-xl border border-violet-200 bg-white p-3"><div className="mb-3 flex flex-wrap justify-between gap-2"><h3 className="text-sm font-bold text-[#191265]">פרופיל מועמד עבור {s.firstName}</h3><button type="button" onClick={() => { setClickCandidateProfile(null); document.getElementById(clickPairOwnerId === s.id ? `click-pair-${s.id}` : clickAdvancedOwnerId === s.id ? `click-search-${s.id}` : `click-member-${s.id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }); }} className="min-h-10 rounded-lg border border-[#191265]/20 px-3 text-xs">{clickPairOwnerId === s.id ? `חזרה לבדיקת הזוג של ${s.firstName}` : clickAdvancedOwnerId === s.id ? `חזרה לחיפוש של ${s.firstName}` : `חזרה לכרטיס הקליק של ${s.firstName}`}</button></div><MatchProfileCard profile={asMatchProfile(profileById.get(clickCandidateProfile.candidateId)!)} horizontal onPhoto={setLightboxUrl} sentCount={matchHistoryBySingleId.get(clickCandidateProfile.candidateId)?.length || 0} /><div className="mt-3">{renderGoldPairActions(s.id, clickCandidateProfile.candidateId)}</div><InternalAdminNotes singleId={clickCandidateProfile.candidateId} /></section>}
                         {clickAdvancedOwnerId === s.id && <section id={`click-search-${s.id}`} hidden={clickPairOwnerId === s.id} className="scroll-mt-5 rounded-xl border border-violet-200 bg-[#faf7fd] p-3"><div className="mb-3 flex flex-wrap justify-between gap-2"><h3 className="text-sm font-bold text-[#191265]">חיפוש התאמה עבור {s.firstName}</h3><button type="button" onClick={() => { returnToClickMember(s.id); setClickAdvancedOwnerId(null); }} className="min-h-10 rounded-lg border border-[#191265]/20 px-3 text-xs">חזרה לכרטיס הקליק של {s.firstName}</button></div>{filterCompatTarget === s.id ? renderAdvancedSearch(true) : <p role="alert" className="text-sm text-[#191265]">החיפוש השתנה. אפשר לפתוח מחדש חיפוש עבור {s.firstName} בכפתור שבכרטיס.</p>}</section>}
                         {clickPairOwnerId === s.id && <section id={`click-pair-${s.id}`} className="scroll-mt-5 rounded-xl border-2 border-[#d7b86a] bg-[#fffaf0] p-3"><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold text-[#191265]">ההתאמה של {s.firstName}</h3><button type="button" onClick={() => { returnToClickMember(s.id); selectCompatPersonB(null); if (clickAdvancedOwnerId === s.id) window.setTimeout(() => document.getElementById(`click-search-${s.id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }), 50); }} className="min-h-10 rounded-lg border border-[#191265]/20 px-3 text-xs">{clickAdvancedOwnerId === s.id ? `חזרה לחיפוש של ${s.firstName}` : `חזרה לכרטיס הקליק של ${s.firstName}`}</button></div>{renderCompatibilityPanel(true)}</section>}
                       </>}
                     />}
                     {isExpanded && <div className="mt-4 border-t border-[#e9e8e8] pt-4">
-                      <WaitingMemberProfile profile={profile} history={sentHistory} databasePurchasedAt={s.databasePurchasedAt} onPhoto={setLightboxUrl} onEdit={() => setEditingSingleId(s.id)} onDeactivate={() => { if (window.confirm(`להעביר את ${s.firstName} ללא פעילים? הפרופיל לא יקבל התאמות חדשות.`)) toggleActive.mutate({ singleId: s.id, isActive: false }); }} deactivatePending={toggleActive.isPending} onClosed={refreshAfterProfileClosure}>
+                      <WaitingMemberProfile profile={profile} history={sentHistory} renderHistoryActions={renderGoldHistoryActions} databasePurchasedAt={s.databasePurchasedAt} onPhoto={setLightboxUrl} onEdit={() => setEditingSingleId(s.id)} onDeactivate={() => { if (window.confirm(`להעביר את ${s.firstName} ללא פעילים? הפרופיל לא יקבל התאמות חדשות.`)) toggleActive.mutate({ singleId: s.id, isActive: false }); }} deactivatePending={toggleActive.isPending} onClosed={refreshAfterProfileClosure}>
                         <AdminNotesField singleId={s.id} />
                       </WaitingMemberProfile>
                     </div>}
@@ -4292,7 +4312,7 @@ interface CompatibilityCheckTabProps {
   isSendingMatch: boolean;
   canSendDirectly?: boolean;
   pendingClickRecommendation?: PendingClickRecommendation | null;
-  showGoldMessages?: boolean;
+  clickWorkspace?: boolean;
 }
 
 function PersonSelector({
@@ -4476,7 +4496,7 @@ function CompatibilityCheckTab({
   isSendingMatch,
   canSendDirectly,
   pendingClickRecommendation,
-  showGoldMessages = false,
+  clickWorkspace = false,
 }: CompatibilityCheckTabProps) {
   const scoreColor = (score: number) => {
     if (score >= 75) return "text-green-600";
@@ -4497,7 +4517,7 @@ function CompatibilityCheckTab({
     <div className="space-y-6" dir="rtl">
       {/* Header */}
       <div className="bg-white rounded-2xl shadow-sm p-5">
-        <h2 className="text-lg font-black text-[#191265] mb-1">{showGoldMessages ? "בדיקת זוג והודעות זהב בקליק" : "בדיקת התאמה ידנית"}</h2>
+        <h2 className="text-lg font-black text-[#191265] mb-1">{clickWorkspace ? "בדיקת זוג והודעות זהב בקליק" : "בדיקת התאמה ידנית"}</h2>
         <p className="text-sm text-[#727272]">בחרי שני אנשים מהמאגר לקבלת ניתוח התאמה מלא עם ציון וסיפור AI</p>
       </div>
 
@@ -4548,7 +4568,7 @@ function CompatibilityCheckTab({
             </>
           )}
         </button>
-        {showGoldMessages && comparisonProfiles?.[0] && comparisonProfiles?.[1] && <div className="mt-3" data-manual-gold-actions>
+        {comparisonProfiles?.[0] && comparisonProfiles?.[1] && <div className="mt-3" data-manual-gold-actions>
           <GoldMatchMessages
             personA={{ ...comparisonProfiles[0], phone: allSingles.find(single => single.id === comparisonProfiles[0]!.id)?.phone }}
             personB={{ ...comparisonProfiles[1], phone: allSingles.find(single => single.id === comparisonProfiles[1]!.id)?.phone }}

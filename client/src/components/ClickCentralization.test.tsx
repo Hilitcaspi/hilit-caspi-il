@@ -1,11 +1,15 @@
 // Run: pnpm exec vitest run --config client/src/components/ClickCentralization.vitest.config.ts
-// Real React DOM, QuickSave, external-proposal editor, shared helpers, and Radix
+// Real React DOM, candidates, recommendations, Gold, QuickSave, shared helpers, and Radix
 // Dialog execute unchanged. Only auth, tRPC/provider hooks, and toast are mocked.
 import { act, cloneElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyClickMap } from "@shared/clickMap";
 import type { ClickGoldResponseNotification } from "@shared/clickGoldTracking";
+import type { PersonalCandidateView } from "@shared/personalMatchmakingCandidates";
+import type { PersonalRecommendationView } from "@shared/personalMatchmakingRecommendations";
+import PersonalMatchmakingCandidates from "./PersonalMatchmakingCandidates";
+import ClickSystemRecommendations from "./ClickSystemRecommendations";
 import ClickPotentialToMember from "./ClickPotentialToMember";
 import ClickPotentialQuickSave from "./ClickPotentialQuickSave";
 import ClickProfileWorkspace from "./ClickProfileWorkspace";
@@ -31,6 +35,13 @@ const mocks = vi.hoisted(() => ({
     isFetching: false,
     isError: false,
   },
+  recommendations: {
+    data: { items: [] as PersonalRecommendationView[] },
+    isPending: false,
+    isFetching: false,
+    isError: false,
+    isPlaceholderData: false,
+  },
   notifications: {
     data: [] as ClickGoldResponseNotification[],
     isPending: false,
@@ -40,6 +51,9 @@ const mocks = vi.hoisted(() => ({
   maps: {} as Record<number, any>,
   frameQuery: vi.fn(),
   candidateQuery: vi.fn(),
+  candidateSearchQuery: vi.fn(),
+  recommendationQuery: vi.fn(),
+  recommendationRefetch: vi.fn(),
   notificationQuery: vi.fn(),
   mapQuery: vi.fn(),
   frameRefetch: vi.fn(),
@@ -92,6 +106,18 @@ vi.mock("@/lib/trpc", () => ({
           return mocks.candidates;
         },
       },
+      searchCandidates: {
+        useQuery: (input: unknown, options: unknown) => {
+          mocks.candidateSearchQuery(input, options);
+          return { data: { items: [], hasMore: false }, isFetching: false, isError: false };
+        },
+      },
+      recommendations: {
+        useQuery: (input: unknown, options: unknown) => {
+          mocks.recommendationQuery(input, options);
+          return { ...mocks.recommendations, refetch: mocks.recommendationRefetch };
+        },
+      },
       goldResponses: {
         useQuery: (input: unknown, options: unknown) => {
           mocks.notificationQuery(input, options);
@@ -100,6 +126,7 @@ vi.mock("@/lib/trpc", () => ({
       },
       saveCandidate: {
         useMutation: () => ({
+          mutate: mocks.saveCandidate,
           mutateAsync: mocks.saveCandidate,
           isPending: mocks.mutationPending,
         }),
@@ -204,6 +231,54 @@ const b = {
   isPersonalMatchmaking: false,
   phone: "0521234567",
 };
+const candidate = (
+  status: PersonalCandidateView["status"] = "potential",
+  overrides: Partial<PersonalCandidateView> = {}
+): PersonalCandidateView => ({
+  id: `synthetic-candidate-${status}`,
+  singleId: a.id,
+  candidateSingleId: b.id,
+  candidateName: b.firstName,
+  age: 34,
+  city: "עיר בדיקה",
+  photoUrl: null,
+  isActive: false,
+  status,
+  purchaseId: null,
+  matchDate: null,
+  notes: "תיעוד סינתטי בלבד",
+  revision: 1,
+  createdAt: now - 1_000,
+  updatedAt: now,
+  countsTowardTarget: false,
+  ...overrides,
+});
+const recommendation = (
+  overrides: Partial<PersonalRecommendationView> = {}
+): PersonalRecommendationView => ({
+  id: "synthetic-recommendation",
+  singleId: a.id,
+  candidateSingleId: b.id,
+  candidateName: b.firstName,
+  age: 34,
+  city: "עיר בדיקה",
+  photoUrl: null,
+  rank: 1,
+  revision: 1,
+  status: "recommended",
+  staffRationale: "SYNTHETIC_STAFF_RATIONALE",
+  clickNarrative: "SYNTHETIC_OWNER_NARRATIVE",
+  otherNarrative: "SYNTHETIC_OTHER_NARRATIVE",
+  concerns: [],
+  sources: [],
+  mapRevision: 1,
+  score: 80,
+  available: false,
+  availabilityReason: "SYNTHETIC_CURRENT_CONNECTION",
+  createdAt: now - 1_000,
+  updatedAt: now,
+  ...overrides,
+});
 const members = [
   { id: 22, firstName: "עצמה", isPersonalMatchmaking: true },
   { id: 11, firstName: "אלון", isPersonalMatchmaking: true },
@@ -357,6 +432,13 @@ beforeEach(() => {
     isFetching: false,
     isError: false,
   };
+  mocks.recommendations = {
+    data: { items: [] },
+    isPending: false,
+    isFetching: false,
+    isError: false,
+    isPlaceholderData: false,
+  };
   mocks.notifications = {
     data: [],
     isPending: false,
@@ -389,6 +471,147 @@ afterEach(async () => {
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("real Gold callbacks beside candidate, recommendation and sent rows", () => {
+  const renderPair = (candidateId: number) => {
+    const personB = [b, { ...b, id: 33, firstName: "תמר", phone: "0531234567" }]
+      .find(person => person.id === candidateId);
+    return personB ? <GoldMatchMessages personA={a} personB={personB} compact /> : null;
+  };
+  const noMutation = () => {
+    for (const mutation of [mocks.saveCandidate, mocks.tagSent, mocks.setMeeting, mocks.markRead, mocks.saveExternal, mocks.forbidden]) {
+      expect(mutation).not.toHaveBeenCalled();
+    }
+  };
+  const closedGold = (row: Element, candidateId = 22) => {
+    expect(row.querySelectorAll(`[data-gold-match-pair="11:${candidateId}"]`)).toHaveLength(1);
+    const button = getButton("הודעות התאמת זהב", row);
+    expect(button.disabled).toBe(false);
+    expect(button.closest("details")).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector("textarea, form")).toBeNull();
+    expect(links()).toHaveLength(0);
+    expect(mocks.mapQuery.mock.calls.length).toBeGreaterThan(0);
+    expect(mocks.mapQuery.mock.calls.every(([, options]) => options.enabled === false)).toBe(true);
+    expect(Array.from(host.querySelectorAll("details")).every(details => !details.open)).toBe(true);
+    noMutation();
+  };
+  const openedGold = (candidateId = 22, candidatePhone = "/972521234567") => {
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog).toBeTruthy();
+    expect(Array.from(dialog.querySelectorAll("textarea")).map(control => control.id)).toEqual([
+      "gold-message-11", `gold-message-${candidateId}`,
+    ]);
+    expect(links().map(link => new URL(link.href).pathname)).toEqual(["/972501234567", candidatePhone]);
+    links().forEach((link, index) => {
+      expect(new URL(link.href).searchParams.get("text")).toBe(dialog.querySelectorAll<HTMLTextAreaElement>("textarea")[index].value);
+      expect(link.getAttribute("aria-disabled")).toBeNull();
+      expect(link.target).toBe("_blank");
+      expect(link.rel).toBe("noopener noreferrer");
+      expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
+    });
+    expect(dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+    expect(mocks.mapQuery.mock.calls.some(([input, options]) => input.singleId === 11 && options.enabled === true)).toBe(true);
+    expect(mocks.mapQuery.mock.calls.every(([input, options]) => input.singleId === 11 || options.enabled === false)).toBe(true);
+    expect(Array.from(host.querySelectorAll("details")).every(details => !details.open)).toBe(true);
+    noMutation();
+  };
+
+  it.each(["potential", "offered", "archived"] as const)("renders Gold beside an inactive %s candidate without service eligibility or opening details", async status => {
+    mocks.candidates.data.items = [candidate(status)];
+    const actions = vi.fn(renderPair);
+    const inspect = vi.fn();
+    const profile = vi.fn();
+    const rowClick = vi.fn();
+    await render(<div onClick={rowClick}><PersonalMatchmakingCandidates
+      singleId={11} firstName={a.firstName} embedded embeddedTab={status}
+      renderGoldActions={actions} onInspectPair={inspect} onViewProfile={profile}
+    /></div>);
+    expect(actions).toHaveBeenCalledWith(22);
+    const row = host.querySelector('[data-gold-match-pair="11:22"]')!.closest("li")!;
+    expect(row.textContent).toContain(b.firstName);
+    closedGold(row);
+    expect(mocks.candidateSearchQuery.mock.calls.at(-1)![1]).toMatchObject({ enabled: false });
+    await click("הודעות התאמת זהב", row);
+    openedGold();
+    expect(rowClick).not.toHaveBeenCalled();
+    expect(inspect).not.toHaveBeenCalled();
+    expect(profile).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("keeps Gold available beside an unavailable recommendation (generated=%s), outside its explanation", async generated => {
+    mocks.recommendations.data.items = [recommendation({ generated })];
+    const actions = vi.fn(renderPair);
+    const inspect = vi.fn();
+    const prepare = vi.fn();
+    const profile = vi.fn();
+    const rowClick = vi.fn();
+    await render(<div onClick={rowClick}><ClickSystemRecommendations
+      singleId={11} firstName={a.firstName} embedded renderGoldActions={actions}
+      onInspectPair={inspect} onPrepareForSend={prepare} onViewProfile={profile}
+    /></div>);
+    expect(actions).toHaveBeenCalledWith(22);
+    const row = host.querySelector('[data-click-recommendation="synthetic-recommendation"]')!;
+    expect(row.textContent).toContain("SYNTHETIC_CURRENT_CONNECTION");
+    const preparation = generated ? "הכנה לבדיקת זוג" : "הכנה לשליחה";
+    expect(getButton(preparation, row).disabled).toBe(true);
+    closedGold(row);
+    await click(preparation, row);
+    await click("הודעות התאמת זהב", row);
+    openedGold();
+    expect(rowClick).not.toHaveBeenCalled();
+    expect(inspect).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(profile).not.toHaveBeenCalled();
+  });
+
+  it.each(["A", "B"] as const)("uses the member on side %s and the exact sent counterpart without an eligible tagging frame", async side => {
+    mocks.frames.data.items = [];
+    const delivered = match(71, side === "B" ? {
+      singleAId: 22, singleBId: 11, singleAName: b.firstName, singleBName: a.firstName,
+    } : {});
+    const actions = vi.fn(renderPair);
+    const prepare = vi.fn();
+    const changed = vi.fn();
+    const rowClick = vi.fn();
+    await render(<div onClick={rowClick}><ClickSentMatches
+      singleId={11} firstName={a.firstName} matches={[delivered, match(72, { singleAId: 33, singleBId: 44 })]}
+      renderGoldActions={actions} onPreparePair={prepare} onChanged={changed}
+    /></div>);
+    expect(actions.mock.calls).toEqual([[22]]);
+    const row = host.querySelector('[data-click-sent-match="71"]')!;
+    expect(row.textContent).toContain(b.firstName);
+    expect(host.querySelector('[data-click-sent-match="72"]')).toBeNull();
+    expect(getButton("בדיקת הזוג", row).disabled).toBe(false);
+    expect(getButton("סימון כהתאמת קליק במסגרת הזו", row).disabled).toBe(true);
+    closedGold(row);
+    await click("הודעות התאמת זהב", row);
+    openedGold();
+    expect(rowClick).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("discards callback-mounted Gold edits and review when the row's pair changes", async () => {
+    mocks.candidates.data.items = [candidate()];
+    const element = <PersonalMatchmakingCandidates singleId={11} embedded renderGoldActions={renderPair} />;
+    await render(element);
+    await click("הודעות התאמת זהב");
+    openedGold();
+    await change(document.querySelector<HTMLTextAreaElement>("#gold-message-11")!, "טיוטה לזוג הקודם בלבד");
+    await act(async () => { document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+    mocks.candidates.data.items = [candidate("potential", { candidateSingleId: 33, candidateName: "תמר" })];
+    await render(element);
+    expect(host.querySelector('[data-gold-match-pair="11:22"]')).toBeNull();
+    expect(host.querySelector('[data-gold-match-pair="11:33"]')).toBeTruthy();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(links()).toHaveLength(0);
+    await click("הודעות התאמת זהב");
+    openedGold(33, "/972531234567");
+    expect(document.querySelector("#gold-message-22")).toBeNull();
+    expect(document.querySelector<HTMLTextAreaElement>("#gold-message-11")!.value).not.toContain("טיוטה לזוג הקודם בלבד");
+  });
 });
 
 describe("member-scoped private potential chooser", () => {
@@ -579,7 +802,7 @@ describe("sent matches and the full serviceFrames view", () => {
         button.textContent?.includes("סימון כהתאמת")
       )
     ).toBe(false);
-    await click("בדיקת הזוג והודעות זהב", boost);
+    await click("בדיקת הזוג", boost);
     expect(prepare).toHaveBeenCalledWith(22);
     expect(mocks.tagSent).not.toHaveBeenCalled();
     expect(host.textContent).toContain("2/5 בקליק · נותרו 3");

@@ -49,6 +49,7 @@ export type WaitingMemberProfileProps = {
   deactivatePending?: boolean;
   onClosed: () => void;
   children?: ReactNode;
+  renderHistoryActions?: (matchId: number) => ReactNode;
 };
 
 const HISTORY_STATUS_LABELS: Record<string, string> = {
@@ -95,7 +96,7 @@ function friendlyHistoryStatus(status: string): string {
   return HISTORY_STATUS_LABELS[normalized] || (status.trim() ? `סטטוס: ${status}` : "סטטוס לא ידוע");
 }
 
-function HistoryItemCard({ item, compact = false }: { item: MatchHistoryItem; compact?: boolean }) {
+function HistoryItemCard({ item, compact = false, actions }: { item: MatchHistoryItem; compact?: boolean; actions?: ReactNode }) {
   const sentAt = formatDateTime(item.sentAt);
   const score = typeof item.score === "number" && Number.isFinite(item.score) ? Math.round(item.score) : null;
   const legacyEvidence = item.sourceLabel === LEGACY_PERSONAL_EVIDENCE_SOURCE_LABEL;
@@ -107,6 +108,7 @@ function HistoryItemCard({ item, compact = false }: { item: MatchHistoryItem; co
       <span className="shrink-0 rounded-full bg-[#f3eef8] px-2 py-1 text-[11px] font-semibold text-[#191265]">{friendlyHistoryStatus(item.status)}</span>
     </div>
     {(item.sourceLabel || score != null) && <details className="group mt-1 text-[11px] text-[#655f73]"><summary className="flex min-h-9 cursor-pointer list-none items-center justify-between gap-2 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300 [&::-webkit-details-marker]:hidden"><span>פרטי ההתאמה</span><ChevronDown size={13} aria-hidden="true" className="shrink-0 transition-transform group-open:rotate-180" /></summary><p className="flex flex-wrap gap-x-3 gap-y-1 pb-1">{item.sourceLabel && <span>מקור התיעוד: {item.sourceLabel}</span>}{score != null && <span>ציון: {score}</span>}</p></details>}
+    {actions && <div className="mt-2 flex flex-wrap gap-2">{actions}</div>}
   </li>;
 
   return (
@@ -137,6 +139,7 @@ function HistoryItemCard({ item, compact = false }: { item: MatchHistoryItem; co
           </p>
         </div>
       </div>
+      {actions && <div className="mt-2 flex flex-wrap gap-2">{actions}</div>}
     </li>
   );
 }
@@ -155,6 +158,7 @@ export default function WaitingMemberProfile({
   deactivatePending = false,
   onClosed,
   children,
+  renderHistoryActions,
 }: WaitingMemberProfileProps) {
   const displayName = profile.name || [profile.firstName, profile.lastName].filter(Boolean).join(" ") || "פרופיל";
   const active = profile.isActive !== false;
@@ -295,7 +299,7 @@ export default function WaitingMemberProfile({
                 <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden="true" />
               </summary>
               <ul className="mt-3 space-y-2" aria-label="רשימת היסטוריית התאמות">
-                {historicalMatches.map(item => <HistoryItemCard key={item.matchId} item={item} compact={profile.isPersonalMatchmaking === true} />)}
+                {historicalMatches.map(item => <HistoryItemCard key={item.matchId} item={item} compact={profile.isPersonalMatchmaking === true} actions={renderHistoryActions?.(item.matchId)} />)}
               </ul>
             </details>
           )}

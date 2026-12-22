@@ -78,24 +78,129 @@ describe("Gold messages pair action", () => {
 describe("CRM gold pair action placement", () => {
   const source = readFileSync(new URL("../client/src/pages/CRMMatchmaking.tsx", import.meta.url), "utf8");
   const file = ts.createSourceFile("CRMMatchmaking.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const actions: ts.JsxSelfClosingElement[] = [];
-  const walk = (node: ts.Node) => {
-    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(file) === "GoldMatchMessages") actions.push(node);
-    ts.forEachChild(node, walk);
+  const collect = <T extends ts.Node>(root: ts.Node, predicate: (node: ts.Node) => node is T): T[] => {
+    const result: T[] = [];
+    const walk = (node: ts.Node) => {
+      if (predicate(node)) result.push(node);
+      ts.forEachChild(node, walk);
+    };
+    walk(root);
+    return result;
   };
-  walk(file);
-  it("centralizes the only Gold component behind the explicit Click workspace prop", () => {
+  const components = (name: string) => collect(file, (node): node is ts.JsxSelfClosingElement => ts.isJsxSelfClosingElement(node) && node.tagName.getText(file) === name);
+  const attribute = (node: ts.JsxSelfClosingElement | ts.JsxOpeningElement, name: string) => node.attributes.properties.find(item => ts.isJsxAttribute(item) && item.name.getText(file) === name)?.getText(file);
+  const declaration = (name: string) => collect(file, (node): node is ts.VariableDeclaration => ts.isVariableDeclaration(node) && node.name.getText(file) === name)[0];
+  const ancestor = (node: ts.Node, predicate: (parent: ts.Node) => boolean): ts.Node | undefined => {
+    for (let parent = node.parent; parent; parent = parent.parent) if (predicate(parent)) return parent;
+  };
+  const taggedAction = (tag: string) => {
+    const container = collect(file, (node): node is ts.JsxElement => ts.isJsxElement(node) && node.openingElement.attributes.properties.some(item => ts.isJsxAttribute(item) && item.name.getText(file) === tag))[0];
+    expect(container, tag).toBeDefined();
+    const actions = collect(container, (node): node is ts.JsxSelfClosingElement => ts.isJsxSelfClosingElement(node) && node.tagName.getText(file) === "GoldMatchMessages");
     expect(actions).toHaveLength(1);
-    expect(source).toContain("{showGoldMessages && comparisonProfiles?.[0]");
-    expect(source).toContain("showGoldMessages={clickWorkspace}");
+    return { container, action: actions[0] };
+  };
+
+  it("exposes manual Gold for either workspace while clickWorkspace controls only its heading", () => {
+    const { container, action } = taggedAction("data-manual-gold-actions");
+    const gate = container.parent.getText(file);
+    expect(gate).toContain("comparisonProfiles?.[0] && comparisonProfiles?.[1]");
+    expect(gate).not.toMatch(/showGoldMessages|clickWorkspace|compatResult|canSendDirectly|isLoading/);
+    expect(source).not.toContain("showGoldMessages");
+    expect(source).toContain("clickWorkspace={clickWorkspace}");
     expect(source).toContain("{renderCompatibilityPanel(true)}");
     expect(source).toContain("{renderCompatibilityPanel(false)}");
+    const tab = collect(file, (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "CompatibilityCheckTab")[0];
+    const references = collect(tab.body!, (node): node is ts.Identifier => ts.isIdentifier(node) && node.text === "clickWorkspace");
+    expect(references).toHaveLength(1);
+    expect(ancestor(references[0], node => ts.isJsxElement(node) && node.openingElement.tagName.getText(file) === "h2")).toBeDefined();
+    expect(attribute(action, "personA")).toContain("allSingles.find(single => single.id === comparisonProfiles[0]!.id)?.phone");
+    expect(attribute(action, "personB")).toContain("allSingles.find(single => single.id === comparisonProfiles[1]!.id)?.phone");
+    expect(attribute(action, "warnings")).toBe("warnings={compatibilityWarnings}");
   });
   it("keeps the pair button before the long comparison without coupling WhatsApp to sending", () => {
-    expect(actions[0].getStart(file)).toBeLessThan(source.indexOf("{/* Results */}", source.indexOf("function CompatibilityCheckTab(")));
-    expect(actions[0].getText(file)).not.toContain("communicationBlocked");
-    expect(actions[0].getText(file)).not.toMatch(/\.mutate\(/);
+    const { action } = taggedAction("data-manual-gold-actions");
+    expect(action.getStart(file)).toBeLessThan(source.indexOf("{/* Results */}", source.indexOf("function CompatibilityCheckTab(")));
+    expect(attribute(action, "communicationBlocked")).toBeUndefined();
+    for (const action of components("GoldMatchMessages")) expect(action.getText(file)).not.toMatch(/\.mutate\(/);
     expect(source).toContain("comparisonProfiles={[compatPersonA, compatPersonB].map(id =>");
+  });
+  it("resolves pair profiles and history from exact IDs without availability or Click-workspace gates", () => {
+    const pair = declaration("renderGoldPairActions").getText(file);
+    expect(pair).toContain("profileById.get(idA)");
+    expect(pair).toContain("profileById.get(idB)");
+    expect(pair).toContain("!personA || !personB");
+    expect(pair).toContain("personA.isPersonalMatchmaking !== true && personB.isPersonalMatchmaking !== true");
+    expect(pair).toContain("personA={asMatchProfile(personA)} personB={asMatchProfile(personB)} warnings={warnings} compact={compact}");
+    expect(pair).not.toMatch(/available|isPersonalQueue|embedded|clickWorkspace|\.mutate\(/);
+    const history = declaration("renderGoldHistoryActions").getText(file);
+    expect(history).toContain("typedMatches.find(item => item.id === matchId)");
+    expect(history).toContain("renderGoldPairActions(match.singleAId, match.singleBId)");
+    expect(source).toContain("renderGoldHistoryActions(history.matchId)");
+    expect(source).toContain("renderGoldHistoryActions(h.matchId)");
+    expect(source).toContain("renderHistoryActions={renderGoldHistoryActions}");
+    expect(declaration("asMatchProfile").getText(file)).toContain("...single");
+    expect(declaration("comparisonProfile").getText(file)).toContain("profileById.get(person.id)");
+  });
+  it("wires advanced search and top candidates independently of pair inspection or details opening", () => {
+    expect(source).toContain("{filterCompatTarget && renderGoldPairActions(filterCompatTarget, single.id, compatibilityWarnings)}");
+    expect(source).toContain("data-top-match-gold-actions>{renderGoldPairActions(single.id, m.opponent?.id, m.warnings)}");
+    expect(source).toContain("renderGoldPairActions(s.id, clickCandidateProfile.candidateId)");
+    const calls = collect(file, (node): node is ts.CallExpression => ts.isCallExpression(node) && node.expression.getText(file) === "renderGoldPairActions");
+    const advanced = calls.find(call => call.arguments[0]?.getText(file) === "filterCompatTarget" && call.arguments[1]?.getText(file) === "single.id")!;
+    expect(advanced).toBeDefined();
+    expect(advanced.parent.getText(file)).not.toMatch(/embedded|isPersonalMatchmaking|available|isExpanded|onClick/);
+  });
+  it("keeps Gold outside expanded content in the common match renderer used by every subtab", () => {
+    const { container, action } = taggedAction("data-existing-match-gold-actions");
+    for (const [prop, index] of [["personA", 0], ["personB", 1]] as const) {
+      const binding = action.attributes.properties.find(item => ts.isJsxAttribute(item) && item.name.getText(file) === prop) as ts.JsxAttribute;
+      expect(ts.isJsxExpression(binding.initializer!)).toBe(true);
+      const expression = (binding.initializer as ts.JsxExpression).expression!;
+      const profile = ts.isIdentifier(expression) ? declaration(expression.text).initializer! : expression;
+      expect(ts.isCallExpression(profile)).toBe(true);
+      expect((profile as ts.CallExpression).expression.getText(file)).toBe("comparisonProfile");
+      expect((profile as ts.CallExpression).arguments[0].getText(file)).toBe(`persons[${index}]`);
+    }
+    expect(container.parent.getText(file)).toContain("isPersonalMatchmaking === true");
+    expect(attribute(action, "compact")).toBe("compact");
+    const list = ancestor(container, node => ts.isJsxElement(node) && node.openingElement.tagName.getText(file) === "ProgressiveList") as ts.JsxElement;
+    expect(list).toBeDefined();
+    expect(attribute(list.openingElement, "items")).toBe("items={filteredMatchesBySubTab[matchSubTab]}");
+    for (const tab of ["pending", "proposed", "unsuccessful", "mutual_yes", "followup", "click_gold"]) expect(declaration("filteredMatchesBySubTab").getText(file)).toContain(`${tab}:`);
+    expect(container.getStart(file)).toBeLessThan(source.indexOf("{/* Expanded content */}", list.getStart(file)));
+    expect(ancestor(container, node => ts.isBinaryExpression(node) && /isExpanded|isClickGold|available/.test(node.left.getText(file)))).toBeUndefined();
+  });
+  it("passes owner-A/candidate-B Gold callbacks to candidate, recommendation and sent children", () => {
+    for (const name of ["PersonalMatchmakingCandidates", "ClickSystemRecommendations", "ClickSentMatches"]) {
+      const children = components(name);
+      expect(children.length).toBeGreaterThan(0);
+      for (const child of children) {
+        expect(attribute(child, "singleId")).toBe("singleId={s.id}");
+        expect(attribute(child, "renderGoldActions")).toBe("renderGoldActions={candidateId => renderGoldPairActions(s.id, candidateId)}");
+      }
+    }
+    expect(components("PersonalMatchmakingCandidates").map(child => attribute(child, "embeddedTab"))).toEqual(expect.arrayContaining([undefined, 'embeddedTab="archived"', 'embeddedTab="offered"']));
+    for (const [name, call] of [["PersonalMatchmakingCandidates", "renderGoldActions?.(row.candidateSingleId)"], ["ClickSystemRecommendations", "renderGoldActions?.(item.candidateSingleId)"], ["ClickSentMatches", "renderGoldActions?.(candidateId)"]]) {
+      const childSource = readFileSync(new URL(`../client/src/components/${name}.tsx`, import.meta.url), "utf8");
+      const childFile = ts.createSourceFile(`${name}.tsx`, childSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      const callback = collect(childFile, (node): node is ts.CallExpression => ts.isCallExpression(node) && node.getText(childFile) === call)[0];
+      expect(callback, name).toBeDefined();
+      expect(ts.isJsxExpression(callback.parent)).toBe(true);
+      expect(ts.isJsxElement(callback.parent.parent)).toBe(true);
+      expect(ancestor(callback, node => ts.isJsxElement(node) && node.openingElement.tagName.getText(childFile) === "details")).toBeUndefined();
+    }
+  });
+  it("passes history actions to both ordinary and compact history cards, outside their details", () => {
+    const historySource = readFileSync(new URL("../client/src/components/WaitingMemberProfile.tsx", import.meta.url), "utf8");
+    expect(historySource).toContain("compact={profile.isPersonalMatchmaking === true} actions={renderHistoryActions?.(item.matchId)}");
+    expect(historySource.match(/\{actions && <div className="mt-2 flex flex-wrap gap-2">\{actions\}<\/div>\}/g)).toHaveLength(2);
+  });
+  it("retains Click-only map, share and service mounting without coupling Gold to that boundary", () => {
+    for (const child of [...components("ClickMapQuickShare"), ...components("ClickServiceDetails"), ...components("ClickProfileWorkspace")]) {
+      expect(ancestor(child, node => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && node.left.getText(file) === "isPersonalQueue"), child.tagName.getText(file)).toBeDefined();
+    }
+    expect(source).toContain("{isPersonalQueue && <a href={clickMapEditorHref(clickNavigationContext(s.id))}");
   });
   it("does not mount maps or notebooks in ordinary profile actions", () => {
     const start = source.indexOf("data-profile-card-actions=");
