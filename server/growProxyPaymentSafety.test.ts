@@ -107,6 +107,20 @@ describe("retired Grow proxy security tombstone", () => {
     expectNoEffects();
   }
 
+  it.each(methods)("keeps retired SDK assets unavailable for %s without redirects or upstream", async method => {
+    for (const path of ["/grow-sdk", "/grow-sdk/", "/grow-sdk/gs.min.js", "/grow-sdk/gs.min.js.orig", "/grow-sdk/sdk/1.3.5/js/mp.min.js", "/grow-sdk/api-versions.json"]) {
+      const response = await requestProxy(proxy.port, { method, path, headers: { Origin: `https://${privateMarker}.invalid` } });
+      expect(response.status).toBe(410);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.headers["x-content-type-options"]).toBe("nosniff");
+      expect(response.headers["content-type"]).toMatch(/^text\/plain\b/);
+      expect(response.headers.location).toBeUndefined();
+      expect(Object.keys(response.headers).filter(key => key.startsWith("access-control-"))).toEqual([]);
+      expect(response.body).toBe(method === "HEAD" ? "" : "The local payment SDK has been retired.");
+      expectNoEffects();
+    }
+  });
+
   const routeCases = [
     ...methods.map(method => ({ method, path: "/api/grow-proxy" })),
     { method: "POST", path: "/api/grow-proxy/" },

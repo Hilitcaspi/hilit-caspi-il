@@ -1331,12 +1331,26 @@ export default function GrowWallet({
         }
         if (!isCurrentAttempt()) return;
 
+        // Only a new createProcess call gets a short-lived capability. Existing
+        // authCode/resume-only paths never issue one or create another process.
+        const { paymentIntent } = await utils.client.payment.issueCheckoutIntent.mutate({
+          product,
+          email: attempt.email,
+          checkoutAttemptId: attempt.attemptId,
+          couponCode: attempt.couponCode || undefined,
+          personalToken: attempt.personalToken,
+          quoteToken: product === "personal_matchmaking" ? attempt.personalMatchmakingQuote?.quoteToken : undefined,
+          registrationResumeToken: product === "database" ? registrationResumeToken : undefined,
+          boostMatchId: product === "match_boost" ? boostMatchId : undefined,
+        });
+        if (!isCurrentAttempt()) return;
         logStep("4_createProcess_start");
         failureStage = "createProcess";
         // Synchronous guard: a close while this mutation is in flight must not
         // allow another creation before its authorization is available.
         attempt.processCreated = true;
         const result = await createProcessMutation.mutateAsync({
+          paymentIntent,
           product: product as
             | "database"
             | "guide"

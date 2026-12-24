@@ -27,7 +27,8 @@
  *
  * Configure in Grow dashboard:
  *   Webhook URL: https://hilitcaspi.com/api/grow/webhook
- *   Webhook Key (optional secret): set as GROW_WEBHOOK_KEY env var
+ *   Provider-signed ingress authentication needs a confirmed Grow contract.
+ *   Untrusted notifications are never payment authority; use original checkout + inquiry.
  */
 
 import crypto from "crypto";
@@ -259,7 +260,7 @@ async function handleGuide(email: string, name: string, opts?: { skipJourney?: b
     .where(and(eq(productAccessTokens.email, email), eq(productAccessTokens.product, "guide_149")))
     .limit(1);
   if (existing.length > 0) {
-    console.log(`[GrowWebhook] Guide token already exists for ${email}, skipping`);
+    console.log("[GrowWebhook] Guide token already exists for");
     return;
   }
 
@@ -277,7 +278,7 @@ async function handleGuide(email: string, name: string, opts?: { skipJourney?: b
     to: { email, name },
     subject: "המדריך שלך מחכה 💛",
     htmlContent: `<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"></head><body style="margin:0;padding:0;background:#f0eadc;font-family:Arial,sans-serif;direction:rtl;"><div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">המדריך ״לבחור נכון״ מחכה לך — הקישור האישי שלך בפנים &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847;</div><div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;"><div style="background:#191265;padding:40px 32px;text-align:center;"><h1 style="color:#ffe27c;font-size:26px;margin:0 0 8px;">המדריך שלך מוכן! 💛</h1><p style="color:rgba(255,255,255,0.8);font-size:15px;margin:0;">הקישור האישי שלך מחכה</p></div><div style="padding:40px 32px;"><p style="font-size:18px;color:#191265;margin:0 0 16px;">שלום ${firstName},</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 16px;">שמחתי מאוד על רכישת המדריך "לבחור נכון".</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 16px;">המדריך הזה הוא חלק מתהליך. הוא לא נועד לקריאה חטופה אחת אלא לעבודה אמיתית לאורך כמה ימים. כדאי להקדיש זמן לכל תרגיל, לחשוב ולבחון מחדש הנחות שנדמות מובנות מאליהן.</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 24px;">התשובות שלך נשמרות ואפשר לצאת ולחזור אליו בכל עת דרך הקישור הזה. במסגרת ליווי, נוכל לעבוד עם התוצרים שיצאו ממנו יחד.</p><div style="text-align:center;margin:32px 0;"><a href="${PAID_GUIDE_URL}" style="display:inline-block;background:#ffe27c;color:#191265;font-size:18px;font-weight:bold;padding:16px 40px;border-radius:12px;text-decoration:none;">פתיחת המדריך</a></div><p style="font-size:13px;color:#888;margin:0 0 24px;text-align:center;">הקישור הוא אישי. כדאי לשמור אותו לגישה מכל מכשיר.</p><p style="font-size:15px;color:#191265;font-weight:bold;margin:24px 0 8px;">באהבה,<br>הילית כספי</p></div><div style="background:#191265;padding:20px 32px;text-align:center;"><p style="color:rgba(255,255,255,0.5);font-size:12px;margin:0;">המייל נשלח בעקבות רכישת המדריך של הילית כספי.<br><a href="${SITE_BASE}/unsubscribe?email=${encodeURIComponent(email)}" style="color:rgba(255,255,255,0.5);">הסרה מרשימת התפוצה</a></p></div></div></body></html>`,
-  }).catch(err => console.error("[GrowWebhook][Guide] Email failed:", err));
+  }).catch(err => console.error("[GrowWebhook][Guide] Email failed:"));
   // Update CRM lead status to client_guide
   const existingCrmGuide = await db.select({ id: crmLeads.id }).from(crmLeads).where(eq(crmLeads.email, email)).limit(1);
   if (existingCrmGuide.length > 0) {
@@ -310,7 +311,7 @@ async function handleCourse(
     // November deliberately falls through so it can inspect both durable
     // access tokens and make its own repeat-safe combined-email decision.
     if (!isNovemberBundle) {
-      console.log(`[GrowWebhook] Course token already exists for ${email}, skipping`);
+      console.log("[GrowWebhook] Course token already exists for");
       return;
     }
   }
@@ -326,7 +327,7 @@ async function handleCourse(
   // or create any replacement access. Existing full-course behavior remains
   // unchanged for standalone and historical New Year fulfillment.
   if (isNovemberBundle && existing.length > 0 && existingGuide.length > 0) {
-    console.log(`[GrowWebhook] November bundle course access already exists for ${email}, skipping`);
+    console.log("[GrowWebhook] November bundle course access already exists for");
     return;
   }
   if (existing.length === 0) {
@@ -377,7 +378,7 @@ async function handleCourse(
     to: { email, name },
     subject: "הקורס שלך מחכה! 🎓",
     htmlContent: `<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"></head><body style="margin:0;padding:0;background:#f0eadc;font-family:Arial,sans-serif;direction:rtl;"><div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;"><div style="background:#191265;padding:40px 32px;text-align:center;"><h1 style="color:#ffe27c;font-size:26px;margin:0 0 8px;">תודה על הרכישה! 🎓</h1><p style="color:rgba(255,255,255,0.8);font-size:15px;margin:0;">הקורס שלך מחכה</p></div><div style="padding:40px 32px;"><p style="font-size:18px;color:#191265;margin:0 0 16px;">שלום ${firstName},</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 24px;">שמחתי מאוד על הצטרפותך לקורס "המסע"! 5 מודולים מעשיים ליצירת תנועה מהמקום הנוכחי אל האהבה שחיפשת.</p><div style="text-align:center;margin:32px 0;"><a href="${COURSE_URL}" style="display:inline-block;background:#ffe27c;color:#191265;font-size:18px;font-weight:bold;padding:16px 40px;border-radius:12px;text-decoration:none;">כניסה לקורס</a></div><div style="background:#ffe27c;border-radius:12px;padding:20px 24px;margin:24px 0;"><p style="font-size:15px;color:#191265;font-weight:bold;margin:0 0 8px;">🎁 הבונוס שלך - המדריך הדיגיטלי</p><p style="font-size:14px;color:#191265;margin:0 0 16px;">רכישת הקורס כוללת גם את המדריך "לבחור נכון" - ללא תשלום נוסף.</p><div style="text-align:center;"><a href="${GUIDE_URL}" style="display:inline-block;background:#191265;color:#ffe27c;font-size:15px;font-weight:bold;padding:12px 28px;border-radius:10px;text-decoration:none;">פתיחת המדריך</a></div></div><p style="font-size:15px;color:#191265;font-weight:bold;margin:24px 0 8px;">באהבה,<br>הילית כספי</p></div><div style="background:#191265;padding:20px 32px;text-align:center;"><p style="color:rgba(255,255,255,0.5);font-size:12px;margin:0;">קיבלת מייל זה כי רכשת את הקורס של הילית כספי.<br><a href="${SITE_BASE}/unsubscribe?email=${encodeURIComponent(email)}" style="color:rgba(255,255,255,0.5);">הסרה מרשימת התפוצה</a></p></div></div></body></html>`,
-    }).catch(err => console.error("[GrowWebhook][Course] Email failed:", err));
+    }).catch(err => console.error("[GrowWebhook][Course] Email failed:"));
   }
     // Update CRM lead status to client_course
   const existingCrmCourse = await db.select({ id: crmLeads.id }).from(crmLeads).where(eq(crmLeads.email, email)).limit(1);
@@ -399,7 +400,7 @@ async function handleCoaching(email: string, name: string) {
       .where(and(eq(leads.email, email), eq(leads.source, "paid_coaching")))
       .limit(1);
     if (existing.length > 0) {
-      console.log(`[GrowWebhook] Coaching already processed for ${email}, skipping (installment payment)`);
+      console.log("[GrowWebhook] Coaching already processed for");
       return;
     }
   }
@@ -409,7 +410,7 @@ async function handleCoaching(email: string, name: string) {
     to: { email, name },
     subject: "ברוכים הבאים לתהליך! 🌟",
     htmlContent: `<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"></head><body style="margin:0;padding:0;background:#f0eadc;font-family:Arial,sans-serif;direction:rtl;"><div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;"><div style="background:#191265;padding:40px 32px;text-align:center;"><h1 style="color:#ffe27c;font-size:26px;margin:0 0 8px;">ברוכים הבאים לתהליך! 🌟</h1></div><div style="padding:40px 32px;"><p style="font-size:18px;color:#191265;margin:0 0 16px;">שלום ${firstName},</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 24px;">שמחנו שהחלטת להצטרף לתהליך הבנה: 8 פגישות אישיות עם הילית או עם איש מקצוע מהצוות, לעבודה על דפוסים, בחירה ויישום בדרך לקשר.</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 24px;">ניצור קשר ביום העסקים הקרוב לתיאום הפגישה הראשונה עם הילית או עם איש מקצוע מצוות הליווי. התהליך אינו כולל התחייבות להצעות היכרות או לזוגיות.</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 24px;">בינתיים, אם יש שאלות, אני כאן:<br><a href="https://wa.me/972552442334" style="color:#191265;font-weight:bold;">וואטסאפ</a></p><p style="font-size:15px;color:#191265;font-weight:bold;margin:24px 0 8px;">באהבה,<br>הילית כספי</p></div><div style="background:#191265;padding:20px 32px;text-align:center;"><p style="color:rgba(255,255,255,0.5);font-size:12px;margin:0;"><a href="${SITE_BASE}/unsubscribe?email=${encodeURIComponent(email)}" style="color:rgba(255,255,255,0.5);">הסרה מרשימת התפוצה</a></p></div></div></body></html>`,
-  }).catch(err => console.error("[GrowWebhook][Coaching] Email failed:", err));
+  }).catch(err => console.error("[GrowWebhook][Coaching] Email failed:"));
 }
 
 export function buildCoachingMasOwnerNotification(name: string, email: string, verifiedSum: number) {
@@ -428,7 +429,7 @@ async function handleCoachingMas(email: string, name: string, verifiedSum: numbe
       .where(and(eq(leads.email, email), eq(leads.source, "paid_coaching_mas")))
       .limit(1);
     if (existing.length > 0) {
-      console.log(`[GrowWebhook] CoachingMas already processed for ${email}, skipping (installment payment)`);
+      console.log("[GrowWebhook] CoachingMas already processed for");
       return;
     }
   }
@@ -448,7 +449,7 @@ async function handleCoachingMas(email: string, name: string, verifiedSum: numbe
     to: { email, name },
     subject: "ברוכים הבאים לתהליך המסע! 🌟",
     htmlContent: `<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"></head><body style="margin:0;padding:0;background:#f0eadc;font-family:Arial,sans-serif;direction:rtl;"><div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;"><div style="background:#191265;padding:40px 32px;text-align:center;"><h1 style="color:#ffe27c;font-size:26px;margin:0 0 8px;">ברוכים הבאים לתהליך המסע! 🌟</h1><p style="color:rgba(255,255,255,0.8);font-size:15px;margin:0;">12 פגישות להעמקה, תרגול ומשוב לאורך הדרך</p></div><div style="padding:40px 32px;"><p style="font-size:18px;color:#191265;margin:0 0 16px;">שלום ${firstName},</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 24px;">שמחנו שהחלטת להצטרף לתהליך המסע: 12 פגישות עם הילית או עם איש מקצוע מהצוות, לעבודה אישית, יישום ומשוב לאורך הדרך. התיאום נעשה בהתאם לתנאי השירות.</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 24px;">ניצור קשר ביום העסקים הקרוב לתיאום הפגישה הראשונה עם הילית או עם איש מקצוע מצוות הליווי. התהליך אינו כולל התחייבות להצעות היכרות או לזוגיות.</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 24px;">בינתיים, אם יש שאלות, אני כאן:<br><a href="https://wa.me/972552442334" style="color:#191265;font-weight:bold;">וואטסאפ</a></p><p style="font-size:15px;color:#191265;font-weight:bold;margin:24px 0 8px;">באהבה,<br>הילית כספי</p></div><div style="background:#191265;padding:20px 32px;text-align:center;"><p style="color:rgba(255,255,255,0.5);font-size:12px;margin:0;"><a href="${SITE_BASE}/unsubscribe?email=${encodeURIComponent(email)}" style="color:rgba(255,255,255,0.5);">הסרה מרשימת התפוצה</a></p></div></div></body></html>`,
-  }).catch(err => console.error("[GrowWebhook][CoachingMas] Email failed:", err));
+  }).catch(err => console.error("[GrowWebhook][CoachingMas] Email failed:"));
 }
 
 async function handleSession(email: string, name: string) {
@@ -459,7 +460,7 @@ async function handleSession(email: string, name: string) {
       .where(and(eq(leads.email, email), eq(leads.source, "paid_session")))
       .limit(1);
     if (existing.length > 0) {
-      console.log(`[GrowWebhook] Session already processed for ${email}, skipping`);
+      console.log("[GrowWebhook] Session already processed for");
       return;
     }
     await db.insert(leads).values({ name, email, phone: "", source: "paid_session" }).catch(() => {});
@@ -469,7 +470,7 @@ async function handleSession(email: string, name: string) {
     to: { email, name },
     subject: "הפגישה שלנו מחכה! 💬",
     htmlContent: `<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"></head><body style="margin:0;padding:0;background:#f0eadc;font-family:Arial,sans-serif;direction:rtl;"><div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;"><div style="background:#191265;padding:40px 32px;text-align:center;"><h1 style="color:#ffe27c;font-size:26px;margin:0 0 8px;">הרכישה הושלמה! 💬</h1></div><div style="padding:40px 32px;"><p style="font-size:18px;color:#191265;margin:0 0 16px;">שלום ${firstName},</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 24px;">תודה שרכשתם פגישה אישית! אני אצור קשר ביום העסקים הקרוב לתיאום מועד הפגישה.</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 24px;">בינתיים, אם יש שאלות, אני כאן:<br><a href="https://wa.me/972552442334" style="color:#191265;font-weight:bold;">וואטסאפ</a></p><p style="font-size:15px;color:#191265;font-weight:bold;margin:24px 0 8px;">באהבה,<br>הילית כספי</p></div><div style="background:#191265;padding:20px 32px;text-align:center;"><p style="color:rgba(255,255,255,0.5);font-size:12px;margin:0;"><a href="${SITE_BASE}/unsubscribe?email=${encodeURIComponent(email)}" style="color:rgba(255,255,255,0.5);">הסרה מרשימת התפוצה</a></p></div></div></body></html>`,
-  }).catch(err => console.error("[GrowWebhook][Session] Email failed:", err));
+  }).catch(err => console.error("[GrowWebhook][Session] Email failed:"));
 }
 
 export async function handleDatabase(
@@ -531,7 +532,7 @@ export async function handleDatabase(
   // payment ledger and webhook row are the primary idempotency boundary; this
   // also prevents a late duplicate callback from issuing another join email.
   if (singleRecord?.isPaid && opts.skipEmailIfAlreadyPaid) {
-    console.log(`[GrowWebhook] November database access already exists for ${email}, skipping duplicate onboarding email`);
+    console.log("[GrowWebhook] November database access already exists for");
     return;
   }
 
@@ -540,12 +541,12 @@ export async function handleDatabase(
     await db.update(singles)
       .set({ isPaid: true, isActive: true, paymentRef: transactionId || null, subscriptionStartedAt: now, updatedAt: now })
       .where(eq(singles.id, singleRecord.id));
-    console.log(`[GrowWebhook] Marked existing single id=${singleRecord.id} as isPaid=true + isActive=true (tx=${transactionId}) for ${email}`);
+    console.log("[GrowWebhook] Marked existing single id=");
   } else {
     if (!verifiedGender) {
       // The DB requires a gender value. Do not invent one for a paid customer:
       // preserve the confirmed payment and flag the profile for manual recovery.
-      console.error(`[GrowWebhook] Paid database profile missing verified gender for ${normalizedEmail}; fallback profile was not created`);
+      console.error("[GrowWebhook] Paid database profile missing verified gender for");
       await notifyOwner({
         title: "נדרש שחזור פרופיל לאחר תשלום",
         content: `${name} (${normalizedEmail}) שילם למאגר, אך לא נמצא מגדר מאומת ב־CRM או בשאלון DNA. לא נוצר פרופיל חלקי. Transaction: ${transactionId || "N/A"}`,
@@ -626,7 +627,7 @@ export async function handleDatabase(
     to: { email, name },
     subject: `${firstName}, הקישור האישי שלך למאגר 💛`,
     htmlContent: `<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"></head><body style="margin:0;padding:0;background:#f0eadc;font-family:Arial,sans-serif;direction:rtl;"><div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">הצטרפת למאגר הרווקים שלי — מלאי את השאלון המדעי ואמצא לך התאמה &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847; &#847;</div><div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;"><div style="background:#191265;padding:40px 32px;text-align:center;"><h1 style="color:#ffe27c;font-size:26px;margin:0 0 8px;">ברוכים הבאים למאגר! 💛</h1><p style="color:rgba(255,255,255,0.8);font-size:15px;margin:0;">הקישור האישי שלך מחכה</p></div><div style="padding:40px 32px;"><p style="font-size:18px;color:#191265;margin:0 0 16px;">שלום ${firstName},</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 24px;">שמחה שהחלטת להצטרף למאגר הרווקים שלי. הקישור הבא הוא אישי ומאפשר שימוש חד-פעמי בלבד.</p><div style="text-align:center;margin:32px 0;"><a href="${joinUrl}" style="display:inline-block;background:#ffe27c;color:#191265;font-size:18px;font-weight:bold;padding:16px 40px;border-radius:12px;text-decoration:none;">מילוי השאלון המדעי</a></div><div style="background:#f0eadc;border-radius:12px;padding:20px 24px;margin:24px 0;"><p style="font-size:14px;color:#191265;font-weight:bold;margin:0 0 8px;">לפני שמתחילים:</p><ul style="font-size:14px;color:#555;margin:0;padding-right:20px;line-height:2;"><li>מומלץ למלא אותו במקום שקט ולהקדיש את הזמן</li><li>הכינו תמונה עדכונית ואמיתית</li><li>הקישור תקף ל-30 יום ולשימוש חד-פעמי בלבד</li></ul></div><p style="font-size:13px;color:#888;margin:24px 0 0;">לא ניתן להעביר את הקישור לאחרים. אם יש בעיה, כתבו לי בוואטסאפ.</p><div style="text-align:center;margin:24px 0;"><a href="https://wa.me/972552442334" style="display:inline-block;background:#25D366;color:white;font-size:15px;font-weight:bold;padding:12px 28px;border-radius:10px;text-decoration:none;">וואטסאפ עם הילית</a></div><p style="font-size:15px;color:#191265;font-weight:bold;margin:24px 0 8px;">באהבה,<br>הילית כספי</p></div><div style="background:#191265;padding:20px 32px;text-align:center;"><p style="color:rgba(255,255,255,0.5);font-size:12px;margin:0;">קיבלת מייל זה כי רכשת כניסה למאגר הרווקים של הילית כספי.<br><a href="${SITE_BASE}/unsubscribe?email=${encodeURIComponent(email)}" style="color:rgba(255,255,255,0.5);">הסרה מרשימת התפוצה</a></p></div></div></body></html>`,
-  }).catch(err => console.error("[GrowWebhook][Database] Email failed:", err));
+  }).catch(err => console.error("[GrowWebhook][Database] Email failed:"));
 }
 
 // ─── Live Event handler ─────────────────────────────────────────────────────────
@@ -643,7 +644,7 @@ async function handleLiveEvent(email: string, name: string, phone: string) {
   const now = Date.now();
 
   if (existing.length > 0) {
-    console.log(`[GrowWebhook] Live event already registered for ${email}, skipping`);
+    console.log("[GrowWebhook] Live event already registered for");
     return;
   }
 
@@ -677,7 +678,7 @@ async function handleLiveEvent(email: string, name: string, phone: string) {
     to: { email, name },
     subject: "ברוכים הבאים ללייב! 💥",
     htmlContent: `<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"></head><body style="margin:0;padding:0;background:#f0eadc;font-family:Arial,sans-serif;direction:rtl;"><div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;"><div style="background:#191265;padding:40px 32px;text-align:center;"><h1 style="color:#ffe27c;font-size:26px;margin:0 0 8px;">ברוכים הבאים ללייב! 💥</h1><p style="color:rgba(255,255,255,0.8);font-size:15px;margin:0;">שאלות ותשובות עם הילית כספי | יום שלישי 16.6 ב-20:30</p></div><div style="padding:40px 32px;"><p style="font-size:18px;color:#191265;margin:0 0 16px;">שלום ${firstName},</p><p style="font-size:15px;color:#555;line-height:1.7;margin:0 0 16px;">שמחתי שהצטרפתם ללייב שלי! ניפגש ביום שלישי <strong>16.6 בשעה 20:30</strong> בזום.</p><div style="background:#f8f6ff;border-radius:12px;padding:20px 24px;margin:20px 0;text-align:center;"><p style="font-size:14px;color:#191265;font-weight:bold;margin:0 0 12px;">קישור הזום שלך:</p><a href="${ZOOM_LINK}" style="display:inline-block;background:#191265;color:white;font-size:16px;font-weight:bold;padding:14px 32px;border-radius:10px;text-decoration:none;">כניסה ללייב בזום</a><p style="font-size:12px;color:#888;margin:10px 0 0;">Meeting ID: 865 8450 8771 | Passcode: 696071</p></div><div style="background:#191265;border-radius:12px;padding:20px 24px;margin:20px 0;"><p style="color:#ffe27c;font-weight:bold;font-size:15px;margin:0 0 8px;">🎁 בונוס מיוחד ל-50 הנרשמים הראשונים</p><p style="color:rgba(255,255,255,0.8);font-size:14px;line-height:1.6;margin:0 0 16px;">אתם אחד מ-50 הנרשמים הראשונים וזכאים לקבל בחינם את המדריך שלי “לבחור נכון” — שווי ₪249.</p><div style="text-align:center;"><a href="${GUIDE_URL}" style="display:inline-block;background:#ffe27c;color:#191265;font-size:16px;font-weight:bold;padding:14px 32px;border-radius:10px;text-decoration:none;">פתיחת המדריך</a></div></div><p style="font-size:14px;color:#555;line-height:1.7;margin:16px 0;">ממליצה להכין שאלות מראש — לא כל אחד יספיק לשאול בלייב. אפשר גם לשלוח שאלות מראש בווטסאפ:</p><div style="text-align:center;"><a href="https://wa.me/972552442334" style="display:inline-block;background:#25D366;color:white;font-size:15px;font-weight:bold;padding:12px 28px;border-radius:10px;text-decoration:none;">שלחי/שלח שאלה לפני הלייב</a></div><p style="font-size:15px;color:#191265;font-weight:bold;margin:24px 0 8px;">באהבה,<br>הילית כספי</p></div><div style="background:#191265;padding:20px 32px;text-align:center;"><p style="color:rgba(255,255,255,0.5);font-size:12px;margin:0;">קיבלתם מייל זה כי נרשמתם ללייב של הילית כספי.<br><a href="${SITE_BASE}/unsubscribe?email=${encodeURIComponent(email)}" style="color:rgba(255,255,255,0.5);">הסרה מרשימת התפוצה</a></p></div></div></body></html>`,
-  }).catch(err => console.error("[GrowWebhook][LiveEvent] Email failed:", err));
+  }).catch(err => console.error("[GrowWebhook][LiveEvent] Email failed:"));
 }
 
 // ─── Tu B'Av Bundle handler ─────────────────────────────────────────────────────
@@ -690,7 +691,7 @@ async function handleBundleTuBav(email: string, name: string, phone: string, tra
   await handleGuide(email, name, { skipJourney: true });
   // 3. Notify owner about bundle purchase
   await notifyOwner({ title: "רכישת חבילת טו באב! 💜", content: `${name} (${email}) רכש/ה את חבילת טו באב (מאגר + מדריך) ב-349 ₪. Transaction: ${transactionId || 'N/A'}` });
-  console.log(`[GrowWebhook] Bundle Tu B'Av completed for ${email} (database + guide)`);
+  console.log("[GrowWebhook] Bundle Tu B");
 }
 
 // ─── New Year Bundle handler ──────────────────────────────────────────────────
@@ -703,7 +704,7 @@ async function handleBundleNewYear(email: string, name: string, phone: string, t
     title: "רכישת חבילת שנה חדשה",
     content: `${name} (${email}) רכש/ה את חבילת השנה החדשה (מאגר + מדריך + קורס) ב־${amount} ₪. Transaction: ${transactionId || "N/A"}`,
   });
-  console.log(`[GrowWebhook] New Year bundle completed for ${email} (database + guide + course)`);
+  console.log("[GrowWebhook] New Year bundle completed for");
 }
 
 // ─── November Bundle handler ──────────────────────────────────────────────────
@@ -713,7 +714,7 @@ async function handleBundleNovember(email: string, name: string, phone: string, 
   // November combined access email and deliberately skips the course nurture.
   await handleDatabase(email, name, phone, transactionId, undefined, { skipEmailIfAlreadyPaid: true });
   await handleCourse(email, name, { skipJourney: true, emailMode: "november_bundle" });
-  console.log(`[GrowWebhook] November bundle completed for ${email} (database + full course)`);
+  console.log("[GrowWebhook] November bundle completed for");
 }
 
 export async function handlePlus(email: string, name: string, transactionId: string, sum: number, data: any) {
@@ -851,11 +852,24 @@ function extractUtmFromWebhook(data: any): { utmSource?: string; utmMedium?: str
 export async function handleGrowWebhook(body: any, context: { boostCheckoutReference?: string; plusCheckoutReference?: string; liveCheckoutReference?: string; recoveryCheckoutReference?: string; accountingRetry?: boolean } = {}): Promise<void> {
   // Support both PaymentLinks (new) and legacy formats
   const data = body?.data ?? body;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return;
+  const scalarFields = ["payerEmail", "email", "fullName", "payer_name", "payerPhone", "phone", "sum", "paymentSum", "description", "paymentDesc", "transactionId", "transactionCode", "transactionToken", "processToken", "paymentLinkProcessToken", "processId", "statusCode", "paymentDate"];
+  for (const field of scalarFields) {
+    const value = data[field];
+    if (value !== undefined && value !== null && (typeof value !== "string" && typeof value !== "number"
+      || String(value).length > 2000 || /[\r\n\x00]/.test(String(value)))) return;
+  }
+  // SDK/redirect success is not a Grow transaction and must not reach storage,
+  // merchant inquiry, approval, fulfillment, messaging or conversion side effects.
+  if (!/^\d{3,30}$/.test(String(data.transactionId || data.transactionCode || "").trim())
+    || !/^[A-Za-z0-9]{12,200}$/.test(String(data.transactionToken || ""))) return;
   const email: string = (data.payerEmail || data.email || "").trim().toLowerCase();
   const name: string = (data.fullName || data.payer_name || "").trim();
   const phone: string = (data.payerPhone || data.phone || "").trim();
   const sumRaw = data.sum ?? data.paymentSum ?? 0;
-  const sum = typeof sumRaw === "string" ? parseFloat(sumRaw) : Number(sumRaw);
+  if (!/^\d+(?:\.\d{1,2})?$/.test(String(sumRaw))) return;
+  const sum = Number(sumRaw);
+  if (!Number.isFinite(sum) || sum <= 0 || !Number.isSafeInteger(Math.round(sum * 100))) return;
   const desc: string = data.description || data.paymentDesc || "";
   const transactionId: string = String(data.transactionId || data.transactionCode || "").trim();
   const processToken: string = data.paymentLinkProcessToken || data.processToken || "";
@@ -874,12 +888,12 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
         verifiedBoostReference = context.boostCheckoutReference;
       }
     } catch (error) {
-      console.warn("[GrowWebhook] Boost checkout reference verification failed", error);
+      console.warn("[GrowWebhook] Boost checkout reference verification failed");
     }
   }
   // Extract UTM attribution data from the webhook payload
   let utm = extractUtmFromWebhook(data);
-  if (utm.utmSource) console.log(`[GrowWebhook] UTM detected from webhook: source=${utm.utmSource} medium=${utm.utmMedium} campaign=${utm.utmCampaign}`);
+  if (utm.utmSource) console.log("[GrowWebhook] UTM detected from webhook: source=");
   // If webhook has no UTM, fall back to UTM saved in crm_leads during createProcess
   // (Grow does not forward UTM params in the webhook, but we save them when the user initiates payment)
   // Always fetch from DB to get ga4ClientId; also fill UTM if not in webhook
@@ -904,24 +918,24 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
             utmCampaign: crmRow.utmCampaign ?? undefined,
             utmContent: crmRow.utmContent ?? undefined,
           };
-          console.log(`[GrowWebhook] UTM from DB fallback: source=${utm.utmSource} medium=${utm.utmMedium} campaign=${utm.utmCampaign}`);
+          console.log("[GrowWebhook] UTM from DB fallback: source=");
         }
         if (crmRow?.ga4ClientId) {
           storedGa4ClientId = crmRow.ga4ClientId;
-          console.log(`[GrowWebhook] ga4ClientId from DB: ${storedGa4ClientId}`);
+          console.log("[GrowWebhook] ga4ClientId from DB:");
         }
         if (crmRow?.ga4SessionId) {
           storedGa4SessionId = crmRow.ga4SessionId;
-          console.log(`[GrowWebhook] ga4SessionId from DB: ${storedGa4SessionId}`);
+          console.log("[GrowWebhook] ga4SessionId from DB:");
         }
       }
     } catch (e) {
-      console.warn("[GrowWebhook] UTM/GA4 DB fallback failed:", e);
+      console.warn("[GrowWebhook] UTM/GA4 DB fallback failed:");
     }
   }
 
    if (!email || !name) {
-    console.warn("[GrowWebhook] Missing email or name, skipping:", { email, name, desc });
+    console.warn("[GrowWebhook] Missing email or name, skipping:");
     return;
   }
 
@@ -962,7 +976,7 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
         if (pendingPlus) product = "plus";
       }
     } catch (error) {
-      console.warn("[GrowWebhook] Plus pending lookup failed", error);
+      console.warn("[GrowWebhook] Plus pending lookup failed");
     }
   }
   // 4. If still no product, detect by amount.
@@ -977,15 +991,15 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
   // 5. Final override: if processToken matched "database" or "guide" but sum is 349 (bundle price), it's actually bundle_tubav
   // The bundle uses the DATABASE pageCode, but Grow may return a processToken that matches guide hash.
   if ((product === "database" || product === "guide") && sum === 349) {
-    console.log(`[GrowWebhook] Overriding product from ${product} to bundle_tubav based on sum=349`);
+    console.log("[GrowWebhook] Overriding product from");
     product = "bundle_tubav";
   }
   if (product !== "personal_matchmaking" && product !== "bundle_new_year" && product !== NOVEMBER_BUNDLE_PRODUCT && (sum === 399 || sum === 449)) {
-    console.log(`[GrowWebhook] Overriding product from ${product || "unknown"} to bundle_new_year based on sum=${sum}`);
+    console.log("[GrowWebhook] Overriding product from");
     product = "bundle_new_year";
   }
   if (product !== "personal_matchmaking" && product !== "match_boost" && sum >= 19 && sum <= 21) {
-    console.log(`[GrowWebhook] Overriding product from ${product || "unknown"} to match_boost based on sum=${sum}`);
+    console.log("[GrowWebhook] Overriding product from");
     product = "match_boost";
   }
 
@@ -1052,7 +1066,7 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
         if (row) purchaseTracking = row;
       }
     } catch (error) {
-      console.warn("[PurchaseTracking] Checkout attribution lookup failed", error);
+      console.warn("[PurchaseTracking] Checkout attribution lookup failed");
     }
   }
 
@@ -1119,14 +1133,11 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
     }
   }
 
-  console.log(`[GrowWebhook] Payment notification received; product=${product || "unknown"}`);
+  console.log("[GrowWebhook] Payment notification received; product=");
 
   if (!product) {
     console.warn("[GrowWebhook] Product classification unavailable");
-    await notifyOwner({
-      title: "⚠️ תשלום לא מזוהה ב-Grow",
-      content: `${name} (${email}) שילם ${sum} ₪ אבל לא הצלחנו לזהות את המוצר.\nתיאור: ${desc}\nTransaction: ${transactionId}`,
-    });
+
     return;
   }
 
@@ -1160,6 +1171,7 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
     paymentDate: data.paymentDate, statusCode: data.statusCode,
     couponCode: measurementCheckoutUtm()?.couponCode,
     testCheckout: boundTestCheckout,
+    requireCheckoutBinding: true,
     utmSource: measurementCheckoutUtm()?.utmSource, utmMedium: measurementCheckoutUtm()?.utmMedium,
     utmCampaign: measurementCheckoutUtm()?.utmCampaign, utmContent: measurementCheckoutUtm()?.utmContent,
   };
@@ -1176,6 +1188,9 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
   // A persisted review receipt is not proof of payment. Leave it for
   // reconciliation without activating a product, acknowledging or emailing.
   if (accountingResult === "review") return;
+  // Development/disabled accounting is not confirmation. Every product must stop
+  // before paid state, measurement, acknowledgment or delivery without a proof.
+  if (!["recorded", "duplicate"].includes(accountingResult)) return;
   // A superseded November process is fulfilled only after Grow confirmed this
   // exact transaction and amount (recorded / duplicate), never on notification alone.
   if (novemberSupersededProcess && !["recorded", "duplicate"].includes(accountingResult)) {
@@ -1295,7 +1310,7 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
             });
             // INSERT succeeded → first time we see this transactionId
           } catch (dupErr: any) {
-            console.log(`[GrowWebhook] Duplicate transactionId=${transactionId}, skipping`);
+            console.log("[GrowWebhook] Duplicate transactionId=");
             return;
           }
         }
@@ -1318,12 +1333,12 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
             .limit(2); // limit 2 so we can detect if there's a prior entry
           // If we find MORE than 1 entry (the one we just inserted + an older one), skip
           if (recent.length > 1) {
-            console.log(`[GrowWebhook] Duplicate email+product within 10min for ${email}/${product}, skipping`);
+            console.log("[GrowWebhook] Duplicate email+product within 10min for");
             return;
           }
         }
       } catch (idempErr) {
-        console.error("[GrowWebhook] Idempotency check failed:", idempErr);
+        console.error("[GrowWebhook] Idempotency check failed:");
         // Continue processing even if idempotency check fails
       }
     }
@@ -1343,7 +1358,7 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
         }).where(eq(paymentLeads.id, purchaseTracking.id));
       }
     } catch (error) {
-      console.error("[PurchaseTracking] Failed to mark checkout confirmed before fulfillment", error);
+      console.error("[PurchaseTracking] Failed to mark checkout confirmed before fulfillment");
     }
   }
 
@@ -1403,7 +1418,7 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
         transactionId,
         contactName: name,
         contactEmail: email,
-      }).catch((error: unknown) => console.error(`[GrowWebhook] Failed to queue product feedback for ${product}:`, error));
+      }).catch((error: unknown) => console.error("[GrowWebhook] Failed to queue product feedback for"));
     }
 
     // Revenue was recorded atomically from the canonical provider notification above.
@@ -1425,7 +1440,7 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
           }
         }
       } catch (error) {
-        console.error("[PurchaseTracking] Failed to mark checkout confirmed", error);
+        console.error("[PurchaseTracking] Failed to mark checkout confirmed");
       }
     }
 
@@ -1462,9 +1477,9 @@ export async function handleGrowWebhook(body: any, context: { boostCheckoutRefer
       ga4Purchase(ga4ClientId, product as GA4Key, purchaseTracking?.purchaseEventId || transactionId || undefined, utm, storedGa4SessionId, sum).catch(() => {});
     }
 
-    console.log(`[GrowWebhook] ✓ Processed ${product} for ${email}`);
+    console.log("[GrowWebhook] \u2713 Processed");
   } catch (err) {
-    console.error(`[GrowWebhook] ✗ Failed to process ${product} for ${email}:`, err);
+    console.error("[GrowWebhook] \u2717 Failed to process");
     if (verifiedLiveTier || verifiedRecoveryReference) {
       // Allow Grow to retry the strict endpoint instead of swallowing the error
       // after the initial idempotency row was created.

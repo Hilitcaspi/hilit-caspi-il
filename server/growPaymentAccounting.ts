@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { completedPayments, growPaymentReceipts } from "../drizzle/schema";
+import { completedPayments, growPaymentReceipts, personalMatchmakingOrders, checkoutReservations } from "../drizzle/schema";
 import { getDb } from "./db";
 import { verifyGrowTransaction } from "./growInquiry";
 
@@ -12,6 +12,8 @@ export type AccountingInput = References & {
   statusCode?: unknown; couponCode?: string | null;
   /** Server-derived only: a bound TEST1 diagnostic checkout. */
   testCheckout?: boolean;
+  /** Actual webhook lane: new fulfillment requires original server-stored checkout evidence. */
+  requireCheckoutBinding?: boolean;
   utmSource?: string | null; utmMedium?: string | null; utmCampaign?: string | null; utmContent?: string | null;
 };
 export type AccountingResult = "recorded" | "duplicate" | "review" | "pending" | "disabled";
@@ -55,6 +57,38 @@ export function classifyGrowAccounting(input: AccountingInput) {
 export function growReceiptConflict(row: {product: string; amountAgorot: number}, input: Pick<AccountingInput,"product"|"amountAgorot">) {
   return row.product !== input.product || row.amountAgorot !== input.amountAgorot;
 }
+type OriginalCheckout = { product: string; email: string; amountAgorot: number; processToken: string; processId?: string };
+/** Read original checkout rows only. Mutable payment_leads has no original price. */
+async function originalCheckout(db: NonNullable<Awaited<ReturnType<typeof getDb>>>, input: AccountingInput): Promise<OriginalCheckout | null> {
+  if (!input.processToken || !/^[A-Za-z0-9_-]{1,255}$/.test(input.processToken)) return null;
+  // Search by process independent of the claimed product, so a forged descriptor
+  // cannot relabel an existing personal checkout as a cheaper legacy product.
+  const [order] = await db.select().from(personalMatchmakingOrders)
+    .where(sql`BINARY ${personalMatchmakingOrders.processToken} = BINARY ${input.processToken}`).limit(1);
+  if (order?.processToken === input.processToken) {
+    return { product: "personal_matchmaking", email: order.email, amountAgorot: order.amountAgorot, processToken: order.processToken };
+  }
+  // Existing result_json may hold an internal checkoutBinding in future. Old
+  // results containing only SDK authCode/processToken are not price authority.
+  const [reservation] = await db.select().from(checkoutReservations).where(sql`
+    ${checkoutReservations.state} IN ('open','uncertain','completed') AND
+    BINARY (CASE WHEN JSON_VALID(${checkoutReservations.resultJson}) THEN
+      JSON_UNQUOTE(JSON_EXTRACT(${checkoutReservations.resultJson}, '$.processToken')) ELSE NULL END) = BINARY ${input.processToken}`).limit(1);
+  if (!reservation?.resultJson) return null;
+  try {
+    const result: unknown = JSON.parse(reservation.resultJson);
+    if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+    const stored = result as { processToken?: unknown; checkoutBinding?: unknown };
+    const b = stored.checkoutBinding as Partial<OriginalCheckout> | null;
+    if (stored.processToken !== input.processToken || !b || typeof b !== "object" || Array.isArray(b)
+      || typeof b.product !== "string" || !/^[a-z0-9_]{1,50}$/.test(b.product)
+      || typeof b.email !== "string" || b.email.length > 320
+      || !Number.isSafeInteger(b.amountAgorot) || Number(b.amountAgorot) <= 0
+      || b.processToken !== input.processToken
+      || b.processId !== undefined && (typeof b.processId !== "string" || !/^\d{1,30}$/.test(b.processId))) return null;
+    return b as OriginalCheckout;
+  } catch { return null; }
+}
 /** Never approve a charge, fulfill a product, send mail or mutate an existing ledger row. */
 export async function recordGrowPaymentOnce(input: AccountingInput): Promise<AccountingResult> {
   if (process.env.NODE_ENV !== "production") return "disabled";
@@ -65,6 +99,21 @@ export async function recordGrowPaymentOnce(input: AccountingInput): Promise<Acc
   const key = canonical ? growReceiptKey(input.transactionId)
     : crypto.createHash("sha256").update(`unverified-event:${input.transactionId || crypto.randomUUID()}:${input.amountAgorot}:${input.product}`).digest("hex");
   const [existing] = await db.select().from(growPaymentReceipts).where(eq(growPaymentReceipts.receiptKey, key)).limit(1);
+  if (input.requireCheckoutBinding && existing && ["verified", "duplicate_existing"].includes(existing.state)) {
+    // Previously verified proofs do not need a provider requery. A caller may
+    // not reuse that proof for a different process, purchaser, product or amount.
+    if (growReceiptConflict(existing, input)) return "review";
+    try {
+      const refs = decryptGrowReferences(existing.referencesEncrypted);
+      if (refs.transactionId !== input.transactionId || refs.transactionToken !== input.transactionToken
+        || refs.processToken !== input.processToken) return "review";
+      const [ledger] = await db.select().from(completedPayments)
+        .where(eq(completedPayments.transactionId, input.transactionId)).limit(1);
+      if (existing.category !== "test_checkout" && (!ledger || growReceiptConflict(ledger, input)
+        || ledger.email.trim().toLowerCase() !== input.email.trim().toLowerCase())) return "review";
+      return "duplicate";
+    } catch { return "review"; }
+  }
   if (existing && growReceiptConflict(existing,input)) {
     await db.update(growPaymentReceipts).set({state:"review",category:"conflicting_notification",updatedAt:input.receivedAt}).where(eq(growPaymentReceipts.receiptKey,key));
     return "review";
@@ -73,24 +122,32 @@ export async function recordGrowPaymentOnce(input: AccountingInput): Promise<Acc
   const diagnosticTest = input.testCheckout === true
     && input.couponCode?.trim().toUpperCase() === "TEST1"
     && input.amountAgorot === 100;
-  let category = diagnosticTest ? "test_checkout" : classifyGrowAccounting(input);
-  const [previous] = canonical ? await db.select({product:completedPayments.product,amountAgorot:completedPayments.amountAgorot})
+  const binding = input.requireCheckoutBinding ? await originalCheckout(db, input) : null;
+  const bindingMismatch = Boolean(binding && (binding.product !== input.product
+    || binding.email.trim().toLowerCase() !== input.email.trim().toLowerCase()
+    || binding.amountAgorot !== input.amountAgorot || binding.processToken !== input.processToken
+    || binding.processId !== undefined && binding.processId !== input.processId));
+  let category = bindingMismatch ? "checkout_binding_mismatch" : diagnosticTest ? "test_checkout" : classifyGrowAccounting(input);
+  const [previous] = canonical ? await db.select({product:completedPayments.product,amountAgorot:completedPayments.amountAgorot,email:completedPayments.email})
     .from(completedPayments).where(eq(completedPayments.transactionId,input.transactionId)).limit(1) : [];
-  const inquiry = (category === "eligible" || diagnosticTest) && !previous
-    ? await verifyGrowTransaction({product:input.product,transactionId:input.transactionId,transactionToken:input.transactionToken,expectedAmountAgorot:input.amountAgorot})
+  const inquiry = !bindingMismatch && (!input.requireCheckoutBinding || Boolean(binding)) && (category === "eligible" || diagnosticTest) && (!previous || input.requireCheckoutBinding)
+    ? await verifyGrowTransaction({product:input.product,transactionId:input.transactionId,transactionToken:input.transactionToken,expectedAmountAgorot:binding?.amountAgorot ?? input.amountAgorot,
+      ...(binding ? {expectedProcessToken:binding.processToken, expectedProcessId:binding.processId ?? (input.processId || undefined)} : {})})
     : null;
   const confirmed = inquiry?.state === "confirmed";
   const paidDate = confirmed && inquiry.verified.paymentDate ? inquiry.verified.paymentDate : input.paymentDate;
   if (!diagnosticTest && confirmed && classifyGrowAccounting({...input,paymentDate:paidDate}) !== "eligible") category = "provider_date_review";
   if (inquiry?.state === "mismatch") category = "provider_mismatch";
-  if (previous && growReceiptConflict(previous,input)) category = "conflicting_existing_transaction";
+  if (previous && (growReceiptConflict(previous,input) || input.requireCheckoutBinding
+    && previous.email?.trim().toLowerCase() !== input.email.trim().toLowerCase())) category = "conflicting_existing_transaction";
   const review = category !== "eligible" && category !== "test_checkout";
-  const state = review ? "review" as const : previous ? "duplicate_existing" as const : confirmed ? "verified" as const : "notification_only" as const;
+  const trustedPrevious = previous && (!input.requireCheckoutBinding || confirmed);
+  const state = review ? "review" as const : trustedPrevious ? "duplicate_existing" as const : confirmed ? "verified" as const : "notification_only" as const;
   const referencesEncrypted = encryptGrowReferences({transactionId:input.transactionId,transactionToken:input.transactionToken,processId:input.processId,processToken:input.processToken});
   const providerDate = growProviderDate(paidDate);
   const paidAt = growAccountingPaidAt(paidDate,input.receivedAt);
   const receipt = {receiptKey:key,product:input.product,amountAgorot:input.amountAgorot,state,
-    category:diagnosticTest ? "test_checkout" : review ? category : previous ? "existing_ledger" : confirmed ? "provider_confirmed" : "provider_inquiry_unavailable",
+    category:diagnosticTest ? "test_checkout" : review ? category : trustedPrevious ? "existing_ledger" : confirmed ? "provider_confirmed" : "provider_inquiry_unavailable",
     referencesEncrypted,providerDate,paidAt,receivedAt:input.receivedAt,updatedAt:input.receivedAt};
   try {
     return await db.transaction(async tx => {
@@ -101,7 +158,7 @@ export async function recordGrowPaymentOnce(input: AccountingInput): Promise<Acc
         if (Number((result as any)?.[0]?.affectedRows || 0) !== 1) return "pending" as const;
       } else await tx.insert(growPaymentReceipts).values(receipt);
       if (review) return "review" as const;
-      if (previous) return "duplicate" as const;
+      if (trustedPrevious) return "duplicate" as const;
       if (!confirmed) return "pending" as const; // NEVER counts as revenue without provider confirmation.
       // An exact, server-bound TEST1 payment remains in the encrypted receipt
       // audit trail but never becomes a completed-payment/revenue row.
@@ -117,6 +174,7 @@ export async function recordGrowPaymentOnce(input: AccountingInput): Promise<Acc
     if (code === "ER_DUP_ENTRY" || Number(error?.errno || error?.cause?.errno) === 1062) {
       // A uniqueness race does not prove the winning callback was verified.
       const [winner] = await db.select().from(growPaymentReceipts).where(eq(growPaymentReceipts.receiptKey,key)).limit(1);
+      if (input.requireCheckoutBinding) return "pending"; // retry verifies the winning immutable proof.
       return winner && ["verified","duplicate_existing"].includes(winner.state) && !growReceiptConflict(winner,input)
         ? "duplicate" : "pending";
     }

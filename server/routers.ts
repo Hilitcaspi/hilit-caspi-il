@@ -123,6 +123,10 @@ import { clickRecommendationNarrativeForRecipient, getClickRecommendationRecipie
 import { databaseDemographicsFiltersSchema } from "../shared/databaseDemographics";
 import { getDatabaseDemographics } from "./databaseDemographics";
 
+import { assertGrowCheckoutAvailable, issueGrowCheckoutIntent, requireGrowCheckoutIntent } from "./growCheckoutAuthorization";
+import { enforceGrowPaymentRateLimit, growPaymentProcedureRateLimit } from "./growPaymentRateLimit";
+import { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } from "../shared/growApiSecurity";
+
 // ─── Payment log ring buffer (in-memory, last 200 entries) ─────────────────────
 const PAYMENT_LOG_BUFFER: string[] = [];
 const MAX_LOG_BUFFER = 200;
@@ -8265,11 +8269,11 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
   // Creates a payment process on Grow's server and returns an authCode for the
   // frontend SDK to open the inline wallet (no redirect to pay.grow.link).
   payment: router({
-    checkoutAvailability: publicProcedure.query(async () => {
+    checkoutAvailability: publicProcedure.use(growPaymentProcedureRateLimit).query(async () => {
       const { getGrowApiCheckoutAvailability } = await import("../shared/growApiSecurity");
       return getGrowApiCheckoutAvailability();
     }),
-    plusCheckoutConfig: publicProcedure.query(async () => {
+    plusCheckoutConfig: publicProcedure.use(growPaymentProcedureRateLimit).query(async () => {
       const { getPlusCheckoutConfig } = await import("./growPayment");
       const { getPlusWednesdayOfferPublicStatus } = await import("../shared/plusWednesdayOffer");
       return {
@@ -8278,6 +8282,13 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         attributionVersion: "plus_checkout_utm_v1" as const,
         wednesdayOffer: getPlusWednesdayOfferPublicStatus(),
       };
+    }),
+    issueCheckoutIntent: publicProcedure.input(z.unknown()).mutation(({ input, ctx }) => {
+      // Suspension is first; issuance is CPU-only and never authorizes benefits.
+      assertGrowCheckoutAvailable();
+      enforceGrowPaymentRateLimit(ctx.req, "issueCheckoutIntent");
+      ctx.res.setHeader?.("Cache-Control", "private, no-store");
+      return issueGrowCheckoutIntent(input);
     }),
     createProcess: publicProcedure
       .input(z.object({
@@ -8295,6 +8306,9 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         }),
         // A retry keeps this opaque identity; the server also locks by buyer/product.
         checkoutAttemptId: z.string().uuid().optional(),
+        // Optional in the schema ONLY to retain the suspension-first rejection.
+        // Once approved, every creation/replay call requires this capability.
+        paymentIntent: z.string().max(2048).optional(),
         // A separate bearer proof authorizes replay of the SAME open registration checkout.
         // It is deliberately not part of the original payment identity fingerprint.
         registrationResumeToken: z.string().regex(/^[a-f0-9]{64}$/i).optional(),
@@ -8329,10 +8343,12 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         origin: z.string().url().max(500).optional(),
       }))
       .mutation(async ({ input, ctx }) => {
-        const { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } = await import("../shared/growApiSecurity");
         if (GROW_API_CHECKOUT_SUSPENDED) {
           throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: GROW_API_SUSPENSION_MESSAGE });
         }
+        enforceGrowPaymentRateLimit(ctx.req, "createProcess");
+        requireGrowCheckoutIntent(input.paymentIntent, input);
+        ctx.res.setHeader?.("Cache-Control", "private, no-store");
         const { isClosedSeasonalProduct, TU_BAV_CLOSED_MESSAGE } = await import("../shared/closedSeasonalOffers");
         const { isNovemberBundleOfferActive, NOVEMBER_BUNDLE_PRODUCT } = await import("../shared/novemberBundleOffer");
         if (isClosedSeasonalProduct(input.product)) {
@@ -8468,7 +8484,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         const canSafelyRetry = (error: unknown) => !providerCreateAccepted
           && (!providerCreateStarted || isGrowCreateDefinitelyRejected(error));
         try {
-        return await withCheckoutReservation({
+        const reservedResult = await withCheckoutReservation({
           email: normalizedCheckoutEmail,
           product: input.product,
           boostMatchId: input.boostMatchId ? String(input.boostMatchId) : undefined,
@@ -8873,6 +8889,15 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           }
         }
 
+        // Snapshot the exact server price used by the transport. Recurring Plus
+        // ignores one-time discounts; TEST1 remains the explicit one-time price.
+        const checkoutSum = input.product === "plus" && !diagnosticTest
+          ? getPlusCheckoutConfig().checkoutAmount
+          : finalSum ?? PRODUCT_CONFIGS[input.product]?.sum;
+        const checkoutAmountAgorot = typeof checkoutSum === "number" ? Math.round(checkoutSum * 100) : NaN;
+        if (!Number.isFinite(checkoutSum) || !Number.isSafeInteger(checkoutAmountAgorot) || checkoutAmountAgorot <= 0) {
+          throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "לא ניתן לאמת את סכום התשלום. לא נפתח תהליך תשלום חדש." });
+        }
         let recoveryProviderProcessAccepted = false;
         if (sessionUpgradeFixedPrice !== undefined) {
           const { validateSessionUpgradeCoupon } = await import("./sessionUpgradeOffers");
@@ -8896,6 +8921,9 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
             recoveryWebhookReference: preparedRecoveryCheckoutReference || undefined,
           });
           providerCreateAccepted = true;
+          if (typeof result.processToken !== "string" || !/^[A-Za-z0-9_-]{1,255}$/.test(result.processToken)) {
+            throw new Error("Checkout original process binding unavailable");
+          }
           if (preparedPersonalOrderId) await bindPersonalMatchmakingProcess(preparedPersonalOrderId, result.processToken);
           if (preparedRecoveryCheckoutReference && recoveryProduct) {
             // A successful create-process response can represent a provider
@@ -8949,6 +8977,13 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
             boostRequestId: preparedBoostRequestId,
             purchaseTrackingToken: paymentTrackingSaved ? paymentTracking.trackingToken : undefined,
             testCheckout: diagnosticTest,
+            // Stored durably by withCheckoutReservation before any wallet is returned.
+            checkoutBinding: {
+              product: input.product,
+              email: (verifiedPaymentIdentity?.email || normalizedCheckoutEmail).trim().toLowerCase(),
+              amountAgorot: checkoutAmountAgorot,
+              processToken: result.processToken,
+            },
           };
         } catch (error: any) {
           if (preparedBoostRequestId && canSafelyRetry(error)) {
@@ -8968,6 +9003,10 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           throw error;
         }
         }, { isSafeToRetry: canSafelyRetry });
+        // Internal price/identity metadata must never leave the reservation store,
+        // including when an older browser replays the same immutable process.
+        const { checkoutBinding: _internalCheckoutBinding, ...publicResult } = reservedResult;
+        return publicResult;
         } catch (error) {
           if (error instanceof CheckoutReservationConflictError) {
             throw new TRPCError({ code: "CONFLICT", message: error.safeMessage });
@@ -9007,11 +9046,11 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
       }),
 
     // Read-only exact-process proof; independent of the browser analytics claim below.
-    checkoutStatus: publicProcedure
+    checkoutStatus: publicProcedure.use(growPaymentProcedureRateLimit)
       .input(checkoutStatusInputSchema)
       .query(({ input }) => getCheckoutPaymentStatus(input)),
 
-    confirmPurchaseTracking: publicProcedure
+    confirmPurchaseTracking: publicProcedure.use(growPaymentProcedureRateLimit)
       .input(z.object({ trackingToken: z.string().regex(/^[a-f0-9]{64}$/), expectedProduct: z.string().max(64).optional() }))
       .mutation(async ({ input }) => {
         if (process.env.NODE_ENV !== "production") return { status: "invalid" as const };
@@ -9062,7 +9101,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
       }),
 
     // Client reports SDK-level payment failure (onFailure callback from Grow SDK)
-    reportFailure: publicProcedure
+    reportFailure: publicProcedure.use(growPaymentProcedureRateLimit)
       .input(z.object({
         customerName: z.string(),
         customerEmail: z.string(),
@@ -9105,7 +9144,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         return { ok: true };
       }),
 
-    logStep: publicProcedure
+    logStep: publicProcedure.use(growPaymentProcedureRateLimit)
       .input(z.object({
         product: z.string(),
         step: z.string(),
@@ -9120,7 +9159,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
       }),
 
     // Retrieve recent payment/proxy logs from in-memory buffer (secured by secret key)
-    getLogs: publicProcedure
+    getLogs: publicProcedure.use(growPaymentProcedureRateLimit)
       .input(z.object({ last: z.number().min(1).max(200).default(50), key: z.string() }))
       .query(async ({ input }) => {
         if (input.key !== (process.env.JWT_SECRET || '').slice(0, 16)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Invalid key' });

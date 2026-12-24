@@ -41,6 +41,10 @@ export interface GetTransactionInfoInput {
   transactionToken: string;
   /** Expected transaction sum in agorot (for example, 1990 for ₪19.90). */
   expectedAmountAgorot: number;
+  /** Server-stored original checkout process; notification fields are not authority. */
+  expectedProcessToken?: string;
+  /** When stored by checkout, also bind the numeric process identity. */
+  expectedProcessId?: string;
 }
 
 /**
@@ -70,6 +74,7 @@ type GrowCredentials = {
 };
 
 type GrowResponseData = {
+  transactionId?: unknown; transactionToken?: unknown; processId?: unknown; processToken?: unknown;
   status?: unknown;
   statusCode?: unknown;
   sum?: unknown;
@@ -189,6 +194,8 @@ export async function verifyGrowTransaction(
   if (process.env.NODE_ENV !== "production") return unavailable();
   if (!isExpectedAmount(input.expectedAmountAgorot)) return unavailable();
   if (!hasSafeRequestIdentifiers(input.transactionId, input.transactionToken)) return unavailable();
+  if (input.expectedProcessToken !== undefined && !/^[A-Za-z0-9_-]{1,255}$/.test(input.expectedProcessToken)) return unavailable();
+  if (input.expectedProcessId !== undefined && !/^\d{1,30}$/.test(input.expectedProcessId)) return unavailable();
 
   const credentials = readCredentials(input.product);
   if (!credentials) return unavailable();
@@ -205,6 +212,7 @@ export async function verifyGrowTransaction(
   try {
     const response = await globalThis.fetch(GROW_TRANSACTION_INFO_URL, {
       method: "POST",
+      redirect: "error",
       headers: {
         Accept: "application/json",
         "Content-Type": "application/x-www-form-urlencoded",
@@ -230,7 +238,16 @@ export async function verifyGrowTransaction(
         : {}),
     };
 
-    return sumAgorot === input.expectedAmountAgorot
+    // A bound checkout cannot be confirmed by another paid transaction of the
+    // same amount. Missing identity fields are not a successful binding either.
+    const matchesOriginalIdentity = input.expectedProcessToken === undefined || (
+      String(payload.data.transactionId ?? "") === input.transactionId
+      && payload.data.transactionToken === input.transactionToken
+      && payload.data.processToken === input.expectedProcessToken
+      && /^\d{1,30}$/.test(String(payload.data.processId ?? ""))
+      && (input.expectedProcessId === undefined || String(payload.data.processId ?? "") === input.expectedProcessId)
+    );
+    return matchesOriginalIdentity && sumAgorot === input.expectedAmountAgorot
       ? { state: "confirmed", verified }
       : { state: "mismatch", verified };
   } catch {

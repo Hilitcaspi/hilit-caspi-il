@@ -58,7 +58,7 @@ export function isGrowPhoneValidationFailure(payload: unknown): boolean {
   const candidate = payload as { err?: { id?: number; message?: string } | string } | null;
   const id = typeof candidate?.err === "object" ? candidate.err?.id : undefined;
   const message = typeof candidate?.err === "object" ? candidate.err?.message : candidate?.err;
-  return id === 946 || /phone.*(?:לא תקין|invalid)|שדה חובה phone/i.test(message || "");
+  return id === 946 || typeof message === "string" && /phone.*(?:לא תקין|invalid)|שדה חובה phone/i.test(message);
 }
 
 /** Provider error codes only: never retain free-text errors or response references. */
@@ -108,14 +108,24 @@ const GROW_APPROVE_URL = `${GROW_API_BASE}/api/light/server/1.0/approveTransacti
 const GROW_PLUS_API_URL = "https://secure.meshulam.co.il/api/light/server/1.0/createPaymentProcess";
 const GROW_PLUS_APPROVE_URL = "https://secure.meshulam.co.il/api/light/server/1.0/approveTransaction";
 
-// Browser-like headers to avoid Incapsula 403 blocking
-const BROWSER_HEADERS = {
-  "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-  "Accept": "application/json, text/plain, */*",
-  "Accept-Language": "he-IL,he;q=0.9,en-US;q=0.8,en;q=0.7",
-  "Origin": "https://hilitcaspi.com",
-  "Referer": "https://hilitcaspi.com/",
-};
+// Honest server transport: never impersonate a browser or bypass provider WAF.
+const SERVER_HEADERS = { Accept: "application/json", "User-Agent": "HilitCaspi-Server/1.0" };
+const GROW_SERVER_ENDPOINTS = new Set([GROW_API_URL, GROW_APPROVE_URL, GROW_PLUS_API_URL, GROW_PLUS_APPROVE_URL]);
+function safeGrowCredential(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(value);
+}
+function safeGrowOpaqueIdentifier(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,255}$/.test(value);
+}
+function safeHostedPaymentUrl(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 2048) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.hostname === "secure.meshulam.co.il"
+      && !url.username && !url.password && !url.port
+      && !Array.from(url.searchParams.keys()).some(key => /^(?:userid|pagecode)$/i.test(key));
+  } catch { return false; }
+}
 
 // Merchant identifiers are server-only protected values. Never fall back to
 // checked-in identifiers, including after a provider credential rotation.
@@ -149,33 +159,45 @@ const PAGE_CODES: Record<string, string> = {
 const SITE_BASE = "https://hilitcaspi.com";
 
 async function postGrowCreatePayment(url: string, body: string, timeoutMs = 12000): Promise<Response> {
+  if (!GROW_SERVER_ENDPOINTS.has(url)) throw new Error("grow_endpoint_not_allowed");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await globalThis.fetch(url, {
+    const response = await globalThis.fetch(url, {
       method: "POST",
+      redirect: "error",
       body,
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        ...BROWSER_HEADERS,
+        ...SERVER_HEADERS,
       },
       signal: controller.signal,
     });
+    // Keep the timeout active until the response body is consumed, not merely
+    // until headers arrive; never retry an ambiguous create/body failure.
+    const text = await response.text();
+    return new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers });
   } finally {
     clearTimeout(timer);
   }
 }
 
 async function postGrowCreatePaymentForm(url: string, body: FormData, timeoutMs = 12000): Promise<Response> {
+  if (!GROW_SERVER_ENDPOINTS.has(url)) throw new Error("grow_endpoint_not_allowed");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await globalThis.fetch(url, {
+    const response = await globalThis.fetch(url, {
       method: "POST",
-      headers: { accept: "application/json", ...BROWSER_HEADERS },
+      redirect: "error",
+      headers: { ...SERVER_HEADERS },
       body,
       signal: controller.signal,
     });
+    // Keep the timeout active until the response body is consumed, not merely
+    // until headers arrive; never retry an ambiguous create/body failure.
+    const text = await response.text();
+    return new Response(text, { status: response.status, statusText: response.statusText, headers: response.headers });
   } finally {
     clearTimeout(timer);
   }
@@ -218,8 +240,8 @@ export function getPlusCheckoutConfig(): {
     return { configured: false, mode: "unconfigured", checkoutAmount: null, displayAmount: 99 };
   }
   const productionConfigured = Boolean(
-    process.env.GROW_PLUS_USER_ID?.trim()
-    && process.env.GROW_PAGE_CODE_PLUS?.trim(),
+    safeGrowCredential(process.env.GROW_PLUS_USER_ID?.trim())
+    && safeGrowCredential(process.env.GROW_PAGE_CODE_PLUS?.trim()),
   );
   if (productionConfigured) {
     return { configured: true, mode: "production", checkoutAmount: 99, displayAmount: 99 };
@@ -233,7 +255,7 @@ export interface CreatePaymentInput {
   fullName: string;
   email: string;
   phone?: string;
-  /** Override price (e.g. coupon) */
+  /** Internal-only original price calculated by server checkout/quote logic. */
   sum?: number;
   /** Internal-only TEST1 diagnostic marker. Never accepted from a client. */
   diagnosticTest?: boolean;
@@ -277,12 +299,12 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
     try {
       await requirePlusDatabaseCheckout(input.email, input.personalToken);
     } catch (error: any) {
-      throw new GrowCreateProcessError(error?.message || "Plus checkout is unavailable", "safe_rejected");
+      throw new GrowCreateProcessError("Plus checkout is unavailable", "safe_rejected");
     }
   }
   const { notifyPaymentFailure } = await import("./paymentFailureAlert");
   const config = PRODUCT_CONFIGS[input.product];
-  if (!config) throw new GrowCreateProcessError(`Unknown product: ${input.product}`, "safe_rejected");
+  if (!config) throw new GrowCreateProcessError("Unknown payment product", "safe_rejected");
   const normalizedPhone = input.phone ? normalizeIsraeliPhone(input.phone) : null;
   if (input.phone && !normalizedPhone) {
     throw new GrowCreateProcessError(PAYMENT_PHONE_INVALID, "safe_rejected");
@@ -357,11 +379,13 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
       // process was created, so it is intentionally treated as indeterminate.
     }
     const accepted = payload?.status === 1 || payload?.status === true;
-    const hasProviderIdentity = Boolean(payload?.data?.url && payload?.data?.processToken);
+    const hasProviderIdentity = safeHostedPaymentUrl(payload?.data?.url)
+      && safeGrowOpaqueIdentifier(payload?.data?.processToken)
+      && payload?.data?.processToken !== userId && payload?.data?.processToken !== pageCode
+      && !payload!.data!.url!.includes(userId) && !payload!.data!.url!.includes(pageCode);
     if (!response.ok || !accepted || !hasProviderIdentity) {
       const safeRejected = (response.ok || (response.status >= 400 && response.status < 500))
-        && Boolean(payload)
-        && !accepted;
+        && (payload?.status === 0 || payload?.status === false);
       const code = logGrowCreateFailure(input.product, "provider_response",
         safeRejected ? "safe_rejected" : "uncertain", response.status, payload);
       const message = safeRejected
@@ -392,11 +416,14 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
   const providerProduct = input.diagnosticTest && input.product === "plus" ? "database" : input.product;
   const pageCode = PAGE_CODES[providerProduct];
   const growUserId = GROW_USER_ID;
-  if (!pageCode || !growUserId) {
+  if (!safeGrowCredential(pageCode) || !safeGrowCredential(growUserId)) {
     logGrowCreateFailure(input.product, "configuration", "safe_rejected");
     throw new GrowCreateProcessError("The selected Grow payment product is not configured yet", "safe_rejected");
   }
   const sum = input.sum ?? config.sum;
+  if (!Number.isFinite(sum) || sum <= 0 || !Number.isSafeInteger(Math.round(sum * 100))) {
+    throw new GrowCreateProcessError("Invalid internal payment amount", "safe_rejected");
+  }
   if (input.product === NOVEMBER_BUNDLE_PRODUCT) {
     const permittedSum = input.diagnosticTest ? 1 : NOVEMBER_BUNDLE_PRICE;
     if (sum !== permittedSum) {
@@ -490,8 +517,11 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
     // process. Never retry it or represent it as a definite rejection.
   }
   const accepted = json?.status === 1 || json?.status === true || json?.status === "1";
-  const hasProviderIdentity = Boolean(json?.data?.authCode);
-  const providerRejected = Boolean(json) && !accepted;
+  const hasProviderIdentity = safeGrowOpaqueIdentifier(json?.data?.authCode)
+    && json?.data?.authCode !== growUserId && json?.data?.authCode !== pageCode
+    && (json?.data?.processToken === undefined || safeGrowOpaqueIdentifier(json?.data?.processToken)
+      && json?.data?.processToken !== growUserId && json?.data?.processToken !== pageCode);
+  const providerRejected = json?.status === 0 || json?.status === false || json?.status === "0";
   const safeRejected = res.status >= 400 && res.status < 500 && providerRejected
     || res.ok && providerRejected;
 
@@ -521,7 +551,7 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
   const successfulJson = json;
 
   console.log("[GrowPayment] createPaymentProcess response", {
-    status: successfulJson.status,
+    accepted: true,
     hasAuthCode: Boolean(successfulJson.data?.authCode),
     hasProcessToken: Boolean(successfulJson.data?.processToken),
   });
@@ -556,7 +586,21 @@ export async function approveTransaction(
 
   // Missing or unknown configuration is not a reason to send an invalid
   // approval, or to use a merchant identifier in place of a payment page.
-  if (!pageCode || !growUserId) return false;
+  if (!safeGrowCredential(pageCode) || !safeGrowCredential(growUserId)) return false;
+  if (!/^\d{3,30}$/.test(transactionId) || !data || typeof data !== "object" || Array.isArray(data)) return false;
+  if (data.transactionId !== undefined && String(data.transactionId) !== transactionId) return false;
+  for (const key of ["transactionToken", "processToken"]) {
+    if (data[key] !== undefined && !safeGrowOpaqueIdentifier(data[key])) return false;
+  }
+  // Only documented scalar fields may be forwarded; arbitrary objects and line
+  // breaks must not become provider parameters or leak through transport errors.
+  const approvalFields = ["transactionId", "transactionToken", "transactionTypeId", "paymentType", "sum", "firstPaymentSum", "periodicalPaymentSum", "paymentsNum", "allPaymentsNum", "paymentDate", "asmachta", "description", "fullName", "payerPhone", "payerEmail", "cardSuffix", "cardType", "cardTypeCode", "cardBrand", "cardBrandCode", "cardExp", "processId", "processToken"];
+  for (const key of approvalFields) {
+    const value = data[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "string" && typeof value !== "number" || typeof value === "number" && !Number.isFinite(value)
+      || String(value).length > 2000 || /[\r\n\x00]/.test(String(value))) return false;
+  }
 
   const params = new URLSearchParams();
   // Required: pageCode and userId
@@ -597,19 +641,14 @@ export async function approveTransaction(
   if (data.processToken) params.append("processToken", String(data.processToken));
 
   try {
-    const res = await globalThis.fetch(approveUrl, {
-      method: "POST",
-      body: params.toString(),
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        ...BROWSER_HEADERS,
-      },
-    });
-    const json = (await res.json()) as any;
-    console.log("[GrowPayment] approveTransaction response", { status: json?.status });
-    return json.status === true || json.status === 1 || json.status === "1";
-  } catch (err) {
-    console.error("[GrowPayment] approveTransaction failed:", err);
+    const res = await postGrowCreatePayment(approveUrl, params.toString(), 8_000);
+    if (!res.ok) return false;
+    const json = (await res.json()) as { status?: unknown } | null;
+    const acknowledged = json?.status === true || json?.status === 1 || json?.status === "1";
+    console.log("[GrowPayment] approval_result", { acknowledged });
+    return acknowledged;
+  } catch {
+    console.error("[GrowPayment] approval_unavailable");
     return false;
   }
 }

@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   getDb: vi.fn(), fetch: vi.fn(), approve: vi.fn(), capi: vi.fn(), registration: vi.fn(), marker: vi.fn(),
   forbidden: vi.fn(() => { throw new Error("External effects forbidden"); }),
 }));
+// Future-flow receipt fixture only; actual suspension is tested separately.
+vi.mock("../shared/growApiSecurity", () => ({ GROW_API_CHECKOUT_SUSPENDED: false }));
 vi.mock("./db", () => ({ getDb: mocks.getDb }));
 vi.mock("./growPayment", () => ({ approveTransaction: mocks.approve }));
 vi.mock("./brevo", () => ({ sendEmail: mocks.forbidden }));
@@ -83,7 +85,7 @@ function notification(price: Price, sum = price.sum) {
   return { data: {
     payerEmail: email, fullName: "Synthetic QA", payerPhone: "0500000000",
     description: "קליק אישי - מסלול השידוכים האישי עם הילית כספי",
-    transactionId, transactionToken: "syntheticProof123456789", processToken: proof.processToken,
+    transactionId, transactionToken: "syntheticProof123456789", processToken: proof.processToken, processId: "123456",
     status: "שולם", statusCode: 2, paymentDate: "08/12/26", sum,
     firstPaymentSum: price.first, periodicalPaymentSum: price.first, paymentsNum: 4, allPaymentsNum: 5,
   } };
@@ -93,6 +95,7 @@ function providerReply(sum: string, first: string) {
     if (url !== "https://secure.meshulam.co.il/api/light/server/1.0/getTransactionInfo") throw new Error("Only mocked read inquiry permitted");
     return new Response(JSON.stringify({ status: 1, data: {
       status: "שולם", statusCode: 2, sum, firstPaymentSum: first, periodicalPaymentSum: first,
+      transactionId, transactionToken: "syntheticProof123456789", processToken: proof.processToken, processId: "123456",
       paymentsNum: 4, allPaymentsNum: 5, paymentDate: "08/12/26",
     } }), { status: 200 });
   });
@@ -148,7 +151,8 @@ describe("personal installments preserve full verified receipt proof", () => {
   it.each(prices)("never replaces full $sum proof with first-payment-only $first", async price => {
     const h = harness(price); providerReply(price.sum, price.first);
     await handleGrowWebhook(notification(price, price.first));
-    expect(h.receipts[0]).toMatchObject({ state: "review", category: "provider_mismatch", product: "personal_matchmaking" });
+    expect(h.receipts[0]).toMatchObject({ state: "review", category: "checkout_binding_mismatch", product: "personal_matchmaking" });
+    expect(mocks.fetch).not.toHaveBeenCalled();
     expect(h.ledger).toHaveLength(0); expect(h.purchases).toHaveLength(0);
     expect(mocks.approve).not.toHaveBeenCalled(); expect(mocks.capi).not.toHaveBeenCalled(); expect(mocks.registration).not.toHaveBeenCalled();
     expect(await getPersonalMatchmakingPaymentProof(proof)).toEqual({ status: "pending" });
@@ -166,11 +170,11 @@ describe("personal installments preserve full verified receipt proof", () => {
   it.each(prices)("a provider-confirmed small $first amount still cannot grant full $sum order", async price => {
     const h = harness(price); providerReply(price.first, price.first);
     await handleGrowWebhook(notification(price, price.first));
-    expect(h.receipts[0]).toMatchObject({ product: "personal_matchmaking", state: "verified" });
-    expect(h.purchases[0]).toMatchObject({ status: "requires_review", orderId: null });
+    expect(h.receipts[0]).toMatchObject({ product: "personal_matchmaking", state: "review", category: "checkout_binding_mismatch" });
+    expect(h.ledger).toHaveLength(0); expect(h.purchases).toHaveLength(0);
+    expect(mocks.fetch).not.toHaveBeenCalled(); expect(mocks.approve).not.toHaveBeenCalled(); expect(mocks.capi).not.toHaveBeenCalled();
     expect(mocks.registration).not.toHaveBeenCalled();
-    expect(await getPersonalMatchmakingPaymentProof(proof)).toEqual({ status: "review" });
-    expect(h.purchases[0].amountAgorot).not.toBe(h.order.amountAgorot);
+    expect(await getPersonalMatchmakingPaymentProof(proof)).toEqual({ status: "pending" });
   });
 
   it.each(["receipt", "ledger", "purchase"])("rejects an installment-sized %s even with the other full proofs", async target => {

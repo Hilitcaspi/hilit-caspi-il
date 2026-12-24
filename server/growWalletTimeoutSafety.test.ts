@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { transformSync } from "esbuild";
@@ -10,6 +10,7 @@ import { normalizeIsraeliPhone } from "../shared/profileValidation";
 import * as checkoutFunnel from "../shared/checkoutFunnel";
 import * as paymentFailureClassification from "../shared/paymentFailureClassification";
 import { BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED } from "../shared/boostCheckoutRecovery";
+import * as personalMatchmakingLaunch from "../shared/personalMatchmakingLaunch";
 
 const ATTEMPT_ID = "11111111-1111-4111-8111-111111111111";
 const EXPIRY = "התשלום נכשל: נגמר הזמן לתשלום. אנא רענן את הדף ונסה שנית";
@@ -72,6 +73,7 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
   const createProcess = vi.fn().mockResolvedValue({ authCode: "synthetic-auth", processToken: "synthetic-process",
     ...(withTrackingProof ? { purchaseTrackingToken: "a".repeat(64) } : {}) });
   const checkoutStatus = vi.fn().mockResolvedValue({ status: "pending" });
+  const issueCheckoutIntent = vi.fn().mockResolvedValue({ paymentIntent: "synthetic-checkout-intent" });
   const saveLead = vi.fn().mockResolvedValue({});
   const reportFailure = vi.fn();
   const logStep = vi.fn();
@@ -101,7 +103,7 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
     "@/components/ui/label": { Label: "Label" },
     sonner: { toast },
     "@/lib/trpc": { trpc: {
-      useUtils: () => ({ client: { payment: { checkoutStatus: { query: checkoutStatus } } } }),
+      useUtils: () => ({ client: { payment: { issueCheckoutIntent: { mutate: issueCheckoutIntent }, checkoutStatus: { query: checkoutStatus } } } }),
       coupons: { validate: mutation(opts.validateCoupon), saveLead: mutation(saveLead) },
       payment: { createProcess: mutation(createProcess), reportFailure: mutation(undefined, reportFailure), logStep: mutation(undefined, logStep) },
     } },
@@ -109,6 +111,10 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
     "@/lib/metaPixel": { trackInitiateCheckout: vi.fn() },
     "@/lib/track": { track: vi.fn(), trackCheckoutStage: vi.fn() },
     "@/lib/applePaySdk": { preloadApplePaySDKScript: applePay },
+    // Future-flow regression fixture only. Production policy remains true and is
+    // separately exercised by growWalletSecuritySuspension + isolated browser QA.
+    "@shared/growApiSecurity": { GROW_API_CHECKOUT_SUSPENDED: false, GROW_API_SUSPENSION_MESSAGE: "synthetic-security-hold" },
+    "@shared/personalMatchmakingLaunch": personalMatchmakingLaunch,
     "@shared/checkoutFunnel": checkoutFunnel,
     "@/lib/growSdkReadiness": readiness,
     "@shared/profileValidation": { normalizeIsraeliPhone },
@@ -1252,59 +1258,12 @@ describe("personal-matchmaking wallet proof handoff (real component and helper, 
   });
 });
 
-describe("Grow native 1.3.5 boot contract (local SDK in VM, synthetic assets only)", () => {
-  it("publishes window-level false during boot and becomes true only when every native asset loads", async () => {
-    const appended: any[] = [];
-    const windowMock: any = { location: { origin: "https://synthetic.example.test", host: "synthetic.example.test" } };
-    windowMock.navigator = { userAgent: "synthetic" };
-    const node = () => ({ style: {}, appendChild: vi.fn(), removeAttribute: vi.fn(), setAttribute: vi.fn(), addEventListener: vi.fn(), classList: { add: vi.fn(), remove: vi.fn() } });
-    const assets = ["growAP", "growBP", "growCP", "growGP", "growRP", "growGA", "growPB"];
-    for (const name of assets) windowMock[name] = { init: vi.fn(), updateCallbacks: vi.fn() };
-    const documentMock = {
-      body: { appendChild: vi.fn() },
-      createElement: node,
-      getElementsByTagName: (tag: string) => tag === "head" ? [{ appendChild: (asset: any) => appended.push(asset) }] : [{ parentNode: { insertBefore: (asset: any) => appended.push(asset) } }],
-      getElementsByClassName: () => [],
-      getElementById: node,
-    };
-    const fetched: string[] = [];
-    const fetchMock = vi.fn(async (url: string) => {
-      fetched.push(url);
-      if (url.endsWith("api-versions.json")) return { json: async () => ({ 1: { production: "1.3.5" } }) };
-      if (url.endsWith("/html/w.html")) return { text: async () => "<div>synthetic shell</div>" };
-      if (url.endsWith("/config/params.json")) return { text: async () => JSON.stringify({ api: { baseUrls: {} } }) };
-      throw new Error(`Provider/network request forbidden: ${url}`);
-    });
-    windowMock.fetch = fetchMock;
-    const context = createContext({ window: windowMock, location: windowMock.location, document: documentMock, navigator: { userAgent: "synthetic" }, localStorage: { getItem: () => null }, console: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, fetch: fetchMock, setTimeout, DOMParser: class { parseFromString() { return { body: { firstChild: node() } }; } } });
-    runInContext(readFileSync(resolve(process.cwd(), "client/public/grow-sdk/gs.min.js"), "utf8"), context);
-    expect(typeof windowMock.growPayment.renderPaymentOptions).toBe("function");
-    await windowMock.growPayment.init({ environment: "PRODUCTION", version: 1, events: {} });
-    expect(appended).toHaveLength(1);
-    expect(windowMock.growRuntime).toBeUndefined(); // init only awaited script injection
-    runInContext(readFileSync(resolve(process.cwd(), "client/public/grow-sdk/1.3.5/js/mp.min.js"), "utf8"), context);
-    expect(typeof windowMock.__growServicesLoaded).toBe("function");
-    expect(windowMock.growRuntime.__growServicesLoaded).toBeUndefined();
-    expect(windowMock.__growServicesLoaded()).toBe(false);
-    expect(readiness.isGrowPaymentRendererReady(windowMock)).toBe(false);
-    const onError = vi.fn();
-    windowMock.growRuntime.updateConfig({ environment: "PRODUCTION", version: "1.3.5", events: { onError } });
-    windowMock.growPayment.renderPaymentOptions("synthetic-expired-auth");
-    expect(onError).toHaveBeenCalledOnce();
-    expect(onError).toHaveBeenCalledWith("Wallet not initialized");
-    expect(fetched.some(url => url.includes("drawWalletPageData"))).toBe(false);
-    appended[0].onload(); // loader calls runtime.init(), which starts service loads
-    await vi.advanceTimersByTimeAsync(0);
-    expect(windowMock.__growServicesLoaded()).toBe(false);
-    const serviceAssets = appended.slice(1);
-    expect(serviceAssets).toHaveLength(8); // seven JS + CSS; HTML/config are mock fetches
-    serviceAssets.slice(0, -1).forEach(asset => asset.onload({}));
-    expect(readiness.isGrowPaymentRendererReady(windowMock)).toBe(false);
-    serviceAssets.at(-1).onload({});
-    expect(windowMock.__growServicesLoaded()).toBe(true);
-    expect(readiness.isGrowPaymentRendererReady(windowMock)).toBe(true);
-    await vi.advanceTimersByTimeAsync(500); // actual SDK's deferred DOM listeners
-    expect(fetchMock.mock.calls.every(([url]) => url.startsWith("https://synthetic.example.test/grow-sdk/"))).toBe(true);
+describe("Grow SDK source after permanent local-asset retirement (offline)", () => {
+  it("uses only the official CDN and retains no locally patched SDK directory", () => {
+    expect(walletSource).toContain('const GROW_SDK_URL = "https://cdn.meshulam.co.il/sdk/gs.min.js"');
+    expect(walletSource).not.toContain('const GROW_SDK_URL = "/grow-sdk/gs.min.js"');
+    expect(walletSource).not.toMatch(/window\.fetch\s*=|globalThis\.fetch\s*=/);
+    expect(existsSync(resolve(process.cwd(), "client/public/grow-sdk"))).toBe(false);
   });
 });
 
@@ -1345,7 +1304,7 @@ describe("personal-matchmaking validated total summary (real component, offline)
 
   it("shows 2251 ILS and strikes only the genuine original 2550 after DATABASE299 passes server validation, without opening checkout", async () => {
     let resolveCoupon!: (result: unknown) => void;
-    const validateCoupon = vi.fn(() => new Promise(resolve => { resolveCoupon = resolve; }));
+    const validateCoupon = vi.fn((_input: unknown) => new Promise(resolve => { resolveCoupon = resolve; }));
     const h = walletHarness(true, true, false, {
       product: "personal_matchmaking", showCoupon: true, prefillCoupon: "DATABASE299", validateCoupon,
     });

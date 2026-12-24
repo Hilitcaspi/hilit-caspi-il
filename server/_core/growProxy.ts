@@ -1,5 +1,5 @@
 /**
- * Retired Grow relay.
+ * Retired Grow relay and patched local Wallet assets.
  *
  * The former general-purpose proxy accepted arbitrary provider paths, request
  * bodies and reflected CORS. It must never be re-enabled, even after Grow lifts
@@ -24,5 +24,13 @@ export function registerGrowProxy(app: Express): void {
         message: GROW_API_SUSPENSION_MESSAGE,
       },
     });
+  });
+
+  // Permanently retire cached URLs of the patched local SDK before static/SPA.
+  // Official CDN integration is the only future SDK source after Grow approval.
+  app.use("/grow-sdk", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.status(410).type("text/plain").send("The local payment SDK has been retired.");
   });
 }

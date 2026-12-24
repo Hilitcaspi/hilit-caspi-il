@@ -27,6 +27,7 @@ import { sdk } from "./sdk";
 import { handleGrowWebhook } from "../growWebhook";
 import rateLimit from "express-rate-limit";
 import multer from "multer";
+import { createGrowPaymentIngressMiddleware, isGrowPaymentIngress } from "../growPaymentRateLimit";
 import { storagePut } from "../storage";
 import { sendErrorAlert, installProcessErrorAlerts } from "./errorAlert";
 import { buildBoostEnrollmentNewsletter } from "../boostNewsletter";
@@ -63,6 +64,9 @@ async function startServer() {
   app.set("trust proxy", 1);
   // Raw media upload must be registered before the global JSON body parser.
   registerTestimonialMediaUpload(app);
+  // Payment quotas use the socket peer, not the general API's proxy/IP policy.
+  // They run before parsing and charge every member of a mixed tRPC batch.
+  app.use(createGrowPaymentIngressMiddleware());
   // Body parser — 10MB to support base64 photo uploads in questionnaire
   app.use(express.json({ limit: "10mb" }));
   app.use(express.urlencoded({ limit: "10mb", extended: true }));
@@ -84,7 +88,7 @@ async function startServer() {
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: "Too many requests, please try again later." },
-    skip: (req) => req.path.startsWith("/api/email/"), // skip tracking pixels
+    skip: (req) => req.path.startsWith("/api/email/") || isGrowPaymentIngress(req), // dedicated weighted payment quotas; tracking pixels unchanged
   });
   app.use("/api/", apiLimiter);
   registerPurchaseRecoverySchedule(app);
