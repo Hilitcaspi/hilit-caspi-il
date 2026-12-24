@@ -61,6 +61,41 @@ export function isGrowPhoneValidationFailure(payload: unknown): boolean {
   return id === 946 || /phone.*(?:לא תקין|invalid)|שדה חובה phone/i.test(message || "");
 }
 
+/** Provider error codes only: never retain free-text errors or response references. */
+export function getGrowProviderErrorCode(payload: unknown): number | undefined {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return undefined;
+  const err = (payload as { err?: unknown }).err;
+  if (!err || typeof err !== "object" || Array.isArray(err)) return undefined;
+  const id = (err as { id?: unknown }).id;
+  if (typeof id === "number" && Number.isInteger(id) && id >= 0 && id <= 999999) return id;
+  if (typeof id === "string" && /^\d{1,6}$/.test(id)) return Number(id);
+  return undefined;
+}
+
+function logGrowCreateFailure(
+  product: string,
+  phase: "configuration" | "transport" | "provider_response",
+  outcome: GrowCreateProcessOutcome,
+  httpStatus?: number,
+  payload?: unknown,
+): number | undefined {
+  const providerErrorCode = getGrowProviderErrorCode(payload);
+  // A fixed allowlist prevents a client-supplied product or provider text from
+  // turning this diagnostic event into a contact/credential/reference log.
+  console.warn("[GrowPayment] create_failure", {
+    product: Object.prototype.hasOwnProperty.call(PRODUCT_CONFIGS, product) ? product : "unknown",
+    phase,
+    outcome,
+    ...(httpStatus === undefined ? {} : { httpStatus }),
+    ...(providerErrorCode === undefined ? {} : { providerErrorCode }),
+  });
+  return providerErrorCode;
+}
+
+function growProviderCodeLabel(code: number | undefined): string {
+  return code === undefined ? "" : `, code ${code}`;
+}
+
 // ─── Environment ──────────────────────────────────────────────────────────────
 const IS_GROW_PROD = true; // Production — using secure.meshulam.co.il
 
@@ -264,6 +299,7 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
   // never enter Grow's recurring branch or create a standing instruction.
   const plusCheckout = input.product === "plus" && !input.diagnosticTest ? getPlusCheckoutConfig() : null;
   if (plusCheckout && !plusCheckout.configured) {
+    logGrowCreateFailure(input.product, "configuration", "safe_rejected");
     throw new GrowCreateProcessError("The Database Plus payment product is not configured yet", "safe_rejected");
   }
 
@@ -301,8 +337,9 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
     let response: Response;
     try {
       response = await postGrowCreatePaymentForm(GROW_PLUS_API_URL, form);
-    } catch (error: any) {
-      const message = `Grow Live create outcome is uncertain: ${error?.message || "network failure"}`;
+    } catch {
+      logGrowCreateFailure(input.product, "transport", "uncertain");
+      const message = "Grow Live create outcome is uncertain: network failure";
       void notifyPaymentFailure({
         customerName: input.fullName,
         customerEmail: input.email,
@@ -333,9 +370,11 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
       const safeRejected = (response.ok || (response.status >= 400 && response.status < 500))
         && Boolean(payload)
         && !accepted;
+      const code = logGrowCreateFailure(input.product, "provider_response",
+        safeRejected ? "safe_rejected" : "uncertain", response.status, payload);
       const message = safeRejected
-        ? (payload?.err || `Grow Live rejected the request with HTTP ${response.status}`)
-        : `Grow Live create outcome is uncertain (HTTP ${response.status})`;
+        ? `Grow Live rejected the request (HTTP ${response.status}${growProviderCodeLabel(code)})`
+        : `Grow Live create outcome is uncertain (HTTP ${response.status}${growProviderCodeLabel(code)})`;
       void notifyPaymentFailure({
         customerName: input.fullName,
         customerEmail: input.email,
@@ -362,6 +401,7 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
   const pageCode = PAGE_CODES[providerProduct];
   const growUserId = GROW_USER_ID;
   if (!pageCode || !growUserId) {
+    logGrowCreateFailure(input.product, "configuration", "safe_rejected");
     throw new GrowCreateProcessError("The selected Grow payment product is not configured yet", "safe_rejected");
   }
   const sum = input.sum ?? config.sum;
@@ -428,8 +468,9 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
   let responseText = "";
   try {
     res = await postGrowCreatePayment(GROW_API_URL, params.toString());
-  } catch (fetchErr: any) {
-    const message = `Grow create outcome is uncertain: ${fetchErr?.message || "network failure"}`;
+  } catch {
+    logGrowCreateFailure(input.product, "transport", "uncertain");
+    const message = "Grow create outcome is uncertain: network failure";
     void notifyPaymentFailure({
       customerName: input.fullName,
       customerEmail: input.email,
@@ -447,8 +488,9 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
     console.warn(`[GrowPayment] Direct Grow confirmed blocked with HTTP ${res.status}; trying established fallback`);
     try {
       res = await postGrowCreatePayment(GROW_CREATE_FALLBACK_URL, params.toString());
-    } catch (fallbackErr: any) {
-      const message = `Grow create outcome is uncertain: fallback ${fallbackErr?.message || "network failure"}`;
+    } catch {
+      logGrowCreateFailure(input.product, "transport", "uncertain");
+      const message = "Grow create outcome is uncertain: fallback network failure";
       void notifyPaymentFailure({
         customerName: input.fullName,
         customerEmail: input.email,
@@ -484,11 +526,13 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
   if (!res.ok || !json || !accepted || !hasProviderIdentity) {
     const phoneValidationFailure = isGrowPhoneValidationFailure(json);
     const outcome: GrowCreateProcessOutcome = safeRejected ? "safe_rejected" : "uncertain";
+    const code = logGrowCreateFailure(input.product, "provider_response",
+      phoneValidationFailure ? "safe_rejected" : outcome, res.status, json);
     const message = phoneValidationFailure
       ? PAYMENT_PHONE_INVALID
       : outcome === "safe_rejected"
-        ? `Grow rejected the create request (HTTP ${res.status})`
-        : `Grow create outcome is uncertain (HTTP ${res.status})`;
+        ? `Grow rejected the create request (HTTP ${res.status}${growProviderCodeLabel(code)})`
+        : `Grow create outcome is uncertain (HTTP ${res.status}${growProviderCodeLabel(code)})`;
     if (!phoneValidationFailure) {
       void notifyPaymentFailure({
         customerName: input.fullName,
