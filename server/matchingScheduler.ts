@@ -354,6 +354,7 @@ export async function runWeeklyMatching(options: { dryRun?: boolean } = {}): Pro
   // Also send email to admin (owner only)
   try {
     await sendEmail({
+      customerContactNotice: false,
       to: { email: ADMIN_EMAIL, name: "הילית כספי" },
       subject: `💛 ${matchesToInsert.length} התאמות חדשות ממתינות לאישורך`,
       htmlContent: `<div dir="rtl" style="font-family:Arial,sans-serif;color:#191265;padding:24px">

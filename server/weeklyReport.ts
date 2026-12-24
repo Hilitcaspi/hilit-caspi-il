@@ -276,6 +276,7 @@ export async function generateAndSendWeeklyReport(): Promise<{ success: boolean;
 </body></html>`;
 
     const result = await sendEmail({
+      customerContactNotice: false,
       to: { email: "hilitcaspi@gmail.com", name: "הילית כספי" },
       subject: `📊 דוח שבועי: ${leads} לידים, ${purchases} רכישות, ₪${revenue.toLocaleString()} הכנסות`,
       htmlContent: html,
@@ -284,6 +285,7 @@ export async function generateAndSendWeeklyReport(): Promise<{ success: boolean;
     
     // Also send to Shahar Netanel
     await sendEmail({
+      customerContactNotice: false,
       to: { email: "shaharnat08@gmail.com", name: "שחר נתנאל" },
       subject: `📊 דוח שבועי: ${leads} לידים, ${purchases} רכישות, ₪${revenue.toLocaleString()} הכנסות`,
       htmlContent: html,
@@ -292,6 +294,7 @@ export async function generateAndSendWeeklyReport(): Promise<{ success: boolean;
     
     // Also send to Netaneal (campaign manager)
     await sendEmail({
+      customerContactNotice: false,
       to: { email: "netaneal@menteshdigital.com", name: "נתנאל" },
       subject: `📊 דוח שבועי: ${leads} לידים, ${purchases} רכישות, ₪${revenue.toLocaleString()} הכנסות`,
       htmlContent: html,

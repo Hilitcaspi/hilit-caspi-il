@@ -265,6 +265,7 @@ export async function notifyPlusCancellation(
     attempt("emailStatus", async () => {
       if (!recipients.email) return false;
       const result = await deps.email({
+        customerContactNotice: false,
         to: { email: recipients.email },
         subject: TITLE,
         textContent: content.emailText,

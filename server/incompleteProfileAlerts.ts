@@ -200,6 +200,7 @@ export async function processIncompleteProfileAlerts(options?: {
       emailLogState.alreadySent
         ? Promise.resolve(true)
         : sendEmail({
+            customerContactNotice: false,
             to: { email: HILIT_ALERT_EMAIL, name: "הילית כספי" },
             subject: `⚠️ ${subject}`,
             htmlContent: `<div dir="rtl" style="font-family:Arial,sans-serif;padding:20px;"><h2 style="color:#c00;">פרטים חסרים לאחר 24 שעות</h2><p><strong>${name}</strong> (${profile.email || "ללא מייל"})</p><p><strong>חסר:</strong> ${missing.join(", ")}</p><p><a href="https://hilitcaspi.com/crm">כניסה ל־CRM</a></p></div>`,

@@ -122,6 +122,7 @@ export async function notifyPaymentFailure(info: PaymentFailureInfo): Promise<vo
 
   const alertTasks: Promise<unknown>[] = [
     sendEmail({
+      customerContactNotice: false,
       to: { email: HILIT_EMAIL, name: "הילית כספי" },
       subject: emailSubject,
       htmlContent,

@@ -7,6 +7,7 @@
 import { toEmailImageUrl } from "./emailImages";
 import { COACHING_EMAIL_DETAILS, SESSION_EMAIL_DETAILS, personalMatchmakingEmailHtml, personalMatchmakingEmailText } from "./emailProductRecommendations";
 import { buildSignedUnsubscribeUrl } from "./emailUnsubscribe";
+import { addEmailContactNotice } from "./emailContactNotice";
 
 export type EmailTemplate = {
   subject: string;
@@ -541,7 +542,7 @@ export const WOMEN_MATCHMAKING_EMAIL_2: EmailTemplate = {
     <p>בינתיים - יש משהו שיכול להגדיל משמעותית את הסיכויים שלך למצוא התאמה טובה:</p>
     <p>✦ ודאי שהפרופיל שלך מלא ומפורט<br>
     ✦ הוסיפי תמונה עדכונית ואמיתית<br>
-    <p>אפשר לשתף אותי בערך אחד שחשוב במיוחד בבן זוג.</p><p>פשוט כתבי לי במייל עם הפרטים - אני קוראת הכול.</p>
+    <p>אפשר לשתף אותי בערך אחד שחשוב במיוחד בבן זוג.</p><p>אפשר לשלוח לי את הפרטים בווטסאפ. אני קוראת הכול.</p>
     <hr class="divider" />
     <p>ואם יש לך שאלה על התהליך - אני כאן:</p>
     <a href="${WHATSAPP_LINK}" class="secondary-cta">שלחו לי וואטסאפ ←</a>
@@ -1242,12 +1243,12 @@ const SALES_CALL_EMAIL_1: EmailTemplate = {
       מה לדעתך הכי מאתגר אצלך בדייטינג עכשיו?
     </div>
     <p>אין תשובה נכונה או לא נכונה. אני שואלת כי זה עוזר לי להגיע לשיחה שלנו מוכנה, ולתת לך את הכי הרבה ערך בזמן הקצר שיש לנו.</p>
-    <p>אפשר לענות על המייל הזה ישירות, או לשלוח לי וואטסאפ:</p>
+    <p>אפשר לשלוח לי תשובה בווטסאפ:</p>
     <a href="${WHATSAPP_LINK}?text=שלום+הילית,+הכי+מאתגר+אצלי+כרגע+זה..." class="secondary-cta">לשליחת תשובה בוואטסאפ</a>
     <p style="color:#727272; font-size:14px;">אחזור בקרוב לתיאום השיחה.</p>
     ${emailSignature()}
   `),
-  textBody: `{{firstName}},\n\nקיבלתי את הפנייה שלך ושמחתי.\n\nלפני שנדבר, שאלה אחת: מה לדעתך הכי מאתגר אצלך בדייטינג עכשיו?\n\nאפשר לענות על המייל הזה, או לשלוח וואטסאפ: ${WHATSAPP_LINK}\n\nאחזור בקרוב.\nהילית`,
+  textBody: `{{firstName}},\n\nקיבלתי את הפנייה שלך ושמחתי.\n\nלפני שנדבר, שאלה אחת: מה לדעתך הכי מאתגר אצלך בדייטינג עכשיו?\n\nאפשר לשלוח תשובה בווטסאפ: ${WHATSAPP_LINK}\n\nאחזור בקרוב.\nהילית`,
 };
 
 // מייל 2 (24 שעות): סיפור הצלחה של לקוחה דומה - בונה אמון
@@ -1379,7 +1380,8 @@ export function renderTemplate(
     text = text.replaceAll(placeholderLink, personalizedLink);
     text = text.replaceAll(UNSUBSCRIBE_BASE, personalizedLink);
   }
-  return { subject, htmlBody: html, textBody: text };
+  const contactContent = addEmailContactNotice({ htmlContent: html, textContent: text });
+  return { subject, htmlBody: contactContent.htmlContent, textBody: contactContent.textContent ?? text };
 }
 
 // ─── MATCHMAKING EMAILS ───────────────────────────────────────────────────────
@@ -2174,14 +2176,14 @@ const WOMEN_MATCHMAKING_WELCOME_EMAIL_2: EmailTemplate = {
       <p style="margin:0 0 16px;"><span style="color:#191265; font-weight:700; font-size:17px;">2. תמונה אמיתית ועדכונית</span><br/>
       <span style="color:#555; font-size:15px;">לא צריך תמונת סטודיו. תמונה טבעית שמראה את האנרגיה שלך - שווה יותר מכל תמונה מושלמת.</span></p>
       <p style="margin:0;"><span style="color:#191265; font-weight:700; font-size:17px;">3. ספרי לי ערך אחד שחשוב לך</span><br/>
-      <span style="color:#555; font-size:15px;">פשוט כתבי לי במייל עם ערך אחד שחשוב לך בבן זוג. זה עוזר לי לחפש עבורך בצורה מדויקת יותר.</span></p>
+      <span style="color:#555; font-size:15px;">אפשר לשלוח לי בווטסאפ ערך אחד שחשוב לך בקשר. זה עוזר לי לחפש עבורך בצורה מדויקת יותר.</span></p>
     </div>
     <p>שאלות? אני כאן:</p>
     <a href="${WHATSAPP_LINK}" class="secondary-cta">שלחי לי וואטסאפ ←</a>
     <hr class="divider" />
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, 3 טיפים שמגדילים סיכויים:\n\n1. תהיי ספציפית בתיאור שלך\n2. תמונה אמיתית ועדכונית\n3. ספרי לי ערך אחד שחשוב לך (כתבי לי במייל)\n\nשאלות? ${WHATSAPP_LINK}\n\nבאהבה,\nהילית כספי`,
+  textBody: `{{firstName}}, 3 טיפים שמגדילים סיכויים:\n\n1. תהיי ספציפית בתיאור שלך\n2. תמונה אמיתית ועדכונית\n3. ספרי לי ערך אחד שחשוב לך (בהודעה בווטסאפ)\n\nשאלות? ${WHATSAPP_LINK}\n\nבאהבה,\nהילית כספי`,
 };
 
 const WOMEN_MATCHMAKING_WELCOME_EMAIL_3: EmailTemplate = {
@@ -2253,14 +2255,14 @@ const MEN_MATCHMAKING_WELCOME_EMAIL_2: EmailTemplate = {
       <p style="margin:0 0 16px;"><span style="color:#191265; font-weight:700; font-size:17px;">2. תמונה אמיתית ועדכונית</span><br/>
       <span style="color:#555; font-size:15px;">לא צריך תמונת סטודיו. תמונה טבעית שמראה את האנרגיה שלך - שווה יותר מכל תמונה מושלמת.</span></p>
       <p style="margin:0;"><span style="color:#191265; font-weight:700; font-size:17px;">3. ספר לי ערך אחד שחשוב לך</span><br/>
-      <span style="color:#555; font-size:15px;">פשוט ענה למייל הזה עם ערך אחד שחשוב לך בבת זוג. זה עוזר לי לחפש עבורך בצורה מדויקת יותר.</span></p>
+      <span style="color:#555; font-size:15px;">אפשר לשלוח לי בווטסאפ ערך אחד שחשוב לך בקשר. זה עוזר לי לחפש עבורך בצורה מדויקת יותר.</span></p>
     </div>
     <p>שאלות? אני כאן:</p>
     <a href="${WHATSAPP_LINK}" class="secondary-cta">שלח לי וואטסאפ ←</a>
     <hr class="divider" />
     ${emailSignature()}
   `),
-  textBody: `{{firstName}}, 3 טיפים שמגדילים סיכויים:\n\n1. היה ספציפי בתיאור שלך\n2. תמונה אמיתית ועדכונית\n3. ספר לי ערך אחד שחשוב לך (ענה למייל הזה)\n\nשאלות? ${WHATSAPP_LINK}\n\nהילית`,
+  textBody: `{{firstName}}, 3 טיפים שמגדילים סיכויים:\n\n1. היה ספציפי בתיאור שלך\n2. תמונה אמיתית ועדכונית\n3. ספר לי ערך אחד שחשוב לך (בהודעה בווטסאפ)\n\nשאלות? ${WHATSAPP_LINK}\n\nהילית`,
 };
 
 const MEN_MATCHMAKING_WELCOME_EMAIL_3: EmailTemplate = {

@@ -122,6 +122,7 @@ export async function sendErrorAlert(input: ErrorAlertInput): Promise<boolean> {
     const textContent = `שגיאת שרת באתר (${source})\nזמן: ${ts}\n\n${message}\n\n${stack ? stack.slice(0, 2000) : ""}`;
 
     const result = await sendEmail({
+      customerContactNotice: false,
       to: ALERT_TO,
       subject: `⚠️ שגיאת שרת: ${message.slice(0, 80)}`,
       htmlContent,

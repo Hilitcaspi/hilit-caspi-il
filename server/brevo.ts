@@ -6,6 +6,7 @@
 // BREVO_API_KEY is read directly from process.env
 
 import { buildSignedUnsubscribeUrl } from "./emailUnsubscribe";
+import { addEmailContactNotice } from "./emailContactNotice";
 
 const BREVO_API_URL = "https://api.brevo.com/v3";
 const SENDER = { name: "הילית כספי", email: "hilit@hilitcaspi.com" };
@@ -136,11 +137,14 @@ export async function sendEmail({
   subject,
   htmlContent,
   textContent,
+  customerContactNotice = true,
 }: {
   to: { email: string; name?: string };
   subject: string;
   htmlContent: string;
   textContent?: string;
+  /** Internal reports/alerts opt out; customer emails keep the common contact footer. */
+  customerContactNotice?: boolean;
 }): Promise<{ messageId?: string; success: boolean; error?: string }> {
   try {
     // Permanent blocklist - these contacts must NEVER receive any email.
@@ -149,12 +153,15 @@ export async function sendEmail({
       return { success: true, messageId: 'blocked' };
     }
 
+    const content = customerContactNotice
+      ? addEmailContactNotice({ htmlContent, textContent })
+      : { htmlContent, textContent };
     const body = {
       sender: SENDER,
       to: [to],
       subject,
-      htmlContent: upgradeLegacyUnsubscribeLinks(htmlContent, to.email),
-      textContent: upgradeLegacyUnsubscribeLinks(textContent, to.email),
+      htmlContent: upgradeLegacyUnsubscribeLinks(content.htmlContent, to.email),
+      textContent: upgradeLegacyUnsubscribeLinks(content.textContent, to.email),
     };
 
     const res = await brevoFetch("/smtp/email", {
@@ -185,20 +192,28 @@ export async function sendEmailBatch(input: {
     textContent?: string;
   }>;
   idempotencyKey: string;
+  customerContactNotice?: boolean;
 }): Promise<{ success: boolean; messageIds?: string[]; duplicate?: boolean; error?: string }> {
   try {
     if (input.versions.length === 0) return { success: true, messageIds: [] };
     if (input.versions.length > 1000) return { success: false, error: "Batch exceeds 1000 message versions" };
     const deliverable = input.versions
       .filter((version) => version.to.every((recipient) => !isPermanentlyBlockedEmail(recipient.email)))
-      .map((version) => ({
-        ...version,
-        htmlContent: upgradeLegacyUnsubscribeLinks(version.htmlContent, version.to[0]?.email || ""),
-        ...(version.textContent
-          ? { textContent: upgradeLegacyUnsubscribeLinks(version.textContent, version.to[0]?.email || "") }
-          : {}),
-      }));
+      .map((version) => {
+        const original = { htmlContent: version.htmlContent, textContent: version.textContent ?? input.textContent };
+        const content = input.customerContactNotice === false ? original : addEmailContactNotice(original);
+        return {
+          ...version,
+          htmlContent: upgradeLegacyUnsubscribeLinks(content.htmlContent, version.to[0]?.email || ""),
+          ...(content.textContent
+            ? { textContent: upgradeLegacyUnsubscribeLinks(content.textContent, version.to[0]?.email || "") }
+            : {}),
+        };
+      });
     if (deliverable.length === 0) return { success: true, messageIds: [] };
+    const fallbackTextContent = input.customerContactNotice === false
+      ? input.textContent
+      : addEmailContactNotice({ htmlContent: deliverable[0].htmlContent!, textContent: input.textContent }).textContent;
 
     const response = await brevoFetch("/smtp/email", {
       method: "POST",
@@ -206,7 +221,7 @@ export async function sendEmailBatch(input: {
         sender: SENDER,
         subject: input.subject,
         htmlContent: "<html><body></body></html>",
-        textContent: input.textContent,
+        textContent: fallbackTextContent,
         headers: { idempotencyKey: input.idempotencyKey },
         messageVersions: deliverable,
       }),
