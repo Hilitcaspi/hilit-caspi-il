@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Test-only approved-future contracts; this does not reopen actual checkout.
+vi.mock("../shared/growApiSecurity", async importOriginal => ({
+  ...await importOriginal<typeof import("../shared/growApiSecurity")>(),
+  GROW_API_CHECKOUT_SUSPENDED: false,
+}));
+
 const mocks = vi.hoisted(() => ({
   notifyPaymentFailure: vi.fn().mockResolvedValue(undefined),
   requirePlusDatabaseCheckout: vi.fn().mockResolvedValue({ id: 1 }),
@@ -269,31 +275,27 @@ describe("sanitized createPaymentProcess failure diagnostics", () => {
     expectDiagnostic({ product, phase: "configuration", outcome: "safe_rejected" });
   });
 
-  it("preserves the existing two-call Incapsula fallback without a failure event on success", async () => {
-    fetchMock
-      .mockResolvedValueOnce(reply(403, "<html>Request unsuccessful - Incapsula</html>", "text/html"))
-      .mockResolvedValueOnce(reply(200, { status: 1, data: { authCode, processToken } }));
-    const { createPaymentProcess } = await import("./growPayment");
-
-    await expect(createPaymentProcess({ product: "database", ...customer })).resolves.toEqual({ authCode, processToken });
-
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[0][0]).toContain("secure.meshulam.co.il");
-    expect(fetchMock.mock.calls[1][0]).toContain("grow-proxy.hilitcaspi.workers.dev");
-    expect(vi.mocked(console.warn).mock.calls.filter(args => args[0] === EVENT)).toEqual([]);
-    expect(mocks.notifyPaymentFailure).not.toHaveBeenCalled();
-    expectSanitized(JSON.stringify([...vi.mocked(console.warn).mock.calls, ...vi.mocked(console.log).mock.calls]));
-  });
-
-  it("makes no third POST after fallback transport failure and logs only the uncertain transport outcome", async () => {
-    fetchMock
-      .mockResolvedValueOnce(reply(403, "<html>Request unsuccessful - Incapsula</html>", "text/html"))
-      .mockRejectedValueOnce(new Error(taintedText));
+  it("keeps HTTP 403 HTML uncertain with one official request, no Worker and private diagnostics", async () => {
+    fetchMock.mockResolvedValueOnce(reply(403, `<html>Request unsuccessful - Incapsula ${taintedText}</html>`, "text/html"));
 
     await rejectCreate("database", "uncertain");
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expectDiagnostic({ product: "database", phase: "transport", outcome: "uncertain" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe("https://secure.meshulam.co.il/api/light/server/1.0/createPaymentProcess");
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("workers.dev"))).toHaveLength(0);
+    expectDiagnostic({ product: "database", phase: "provider_response", outcome: "uncertain", httpStatus: 403 });
     expectAlertCode();
+  });
+
+  it("keeps explicit HTTP 403 JSON rejection safe with one official request, no Worker and private diagnostics", async () => {
+    fetchMock.mockResolvedValueOnce(reply(403, taintedPayload(false, { id: 403, message: taintedText })));
+
+    await rejectCreate("database", "safe_rejected");
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe("https://secure.meshulam.co.il/api/light/server/1.0/createPaymentProcess");
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("workers.dev"))).toHaveLength(0);
+    expectDiagnostic({ product: "database", phase: "provider_response", outcome: "safe_rejected", httpStatus: 403, providerErrorCode: 403 });
+    expectAlertCode(403);
   });
 });

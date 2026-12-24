@@ -1,6 +1,11 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "./_core/context";
 import { markCheckoutReservationPaymentUncertain, markCheckoutReservationProviderConfirmed, setCheckoutReservationStoreForTests, type CheckoutReservationStore, type CheckoutReservationRecord } from "./checkoutReservation";
+// Test-only approved-future contracts; this does not reopen actual checkout.
+vi.mock("../shared/growApiSecurity", async importOriginal => ({
+  ...await importOriginal<typeof import("../shared/growApiSecurity")>(),
+  GROW_API_CHECKOUT_SUSPENDED: false,
+}));
 const mocks = vi.hoisted(() => ({ getDb: vi.fn(), createPaymentProcess: vi.fn(), isRejected: vi.fn(), sendEmail: vi.fn(), notifyOwner: vi.fn() }));
 vi.mock("./db", () => ({ getDb: mocks.getDb, resetDb: vi.fn() }));
 vi.mock("./growPayment", () => ({

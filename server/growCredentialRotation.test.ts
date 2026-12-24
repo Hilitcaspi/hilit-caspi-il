@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Test-only approved-future contracts; this does not reopen actual checkout.
+vi.mock("../shared/growApiSecurity", async importOriginal => ({
+  ...await importOriginal<typeof import("../shared/growApiSecurity")>(),
+  GROW_API_CHECKOUT_SUSPENDED: false,
+}));
+
 const mocks = vi.hoisted(() => ({
   notifyPaymentFailure: vi.fn().mockResolvedValue(undefined),
   requirePlusDatabaseCheckout: vi.fn().mockResolvedValue({ id: 1 }),
@@ -22,7 +28,8 @@ beforeEach(() => {
   for (const key of pageKeys.filter(key => !["DATABASE", "PLUS"].includes(key))) {
     vi.stubEnv(`GROW_PAGE_CODE_${key}`, "");
   }
-  fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({
+  fetchMock = vi.fn().mockRejectedValue(new Error("Unexpected offline test request"));
+  fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
     status: 1,
     data: { authCode: "synthetic-auth", processToken: "synthetic-process", url: "https://secure.meshulam.co.il/synthetic-hosted" },
   }), { status: 200, headers: { "content-type": "application/json" } }));
@@ -85,6 +92,9 @@ describe("server-only Grow credential rotation", () => {
     expect(postedParams().get("userId")).toBe("synthetic-first-server-user");
     vi.resetModules();
     fetchMock.mockClear();
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      status: 1, data: { authCode: "synthetic-auth", processToken: "synthetic-process" },
+    }), { status: 200, headers: { "content-type": "application/json" } }));
     vi.stubEnv("GROW_USER_ID", "synthetic-replacement-server-user");
     const second = await import("./growPayment");
     await second.createPaymentProcess({ product: "database", ...customer });
@@ -104,6 +114,31 @@ describe("server-only Grow credential rotation", () => {
     expect(form.get("sum")).toBe("99");
     expect(result.checkoutMode).toBe("production");
     expect(JSON.stringify(result)).not.toContain("synthetic-rotated-plus-user");
+  });
+
+  it("keeps actual Plus callbacks fixed to hilitcaspi.com despite an untrusted caller origin", async () => {
+    const origin = "https://untrusted.example.test/attempt-to-redirect";
+    const { createPaymentProcess } = await import("./growPayment");
+    await expect(createPaymentProcess({
+      product: "plus", ...customer, origin,
+      personalToken: "synthetic-personal-token",
+      plusWebhookReference: "synthetic-plus-reference",
+    })).resolves.toMatchObject({ processToken: "synthetic-process", checkoutMode: "production" });
+
+    expect(mocks.requirePlusDatabaseCheckout).toHaveBeenCalledWith(customer.email, "synthetic-personal-token");
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe("https://secure.meshulam.co.il/api/light/server/1.0/createPaymentProcess");
+    const form = fetchMock.mock.calls[0][1].body as FormData;
+    for (const key of ["successUrl", "cancelUrl", "notifyUrl"]) {
+      const callback = new URL(String(form.get(key)));
+      expect(callback.protocol).toBe("https:");
+      expect(callback.host).toBe("hilitcaspi.com");
+      expect(callback.href).not.toContain("untrusted.example.test");
+    }
+    expect(new URL(String(form.get("successUrl"))).pathname).toBe("/thank-you/plus");
+    expect(form.get("cancelUrl")).toBe("https://hilitcaspi.com");
+    expect(new URL(String(form.get("notifyUrl"))).pathname).toBe("/api/grow/webhook");
+    expect(mocks.notifyPaymentFailure).not.toHaveBeenCalled();
   });
 
   it("does not substitute ordinary credentials for a missing Plus identity", async () => {

@@ -1,276 +1,182 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 
-const logs = vi.hoisted(() => ({ add: vi.fn() }));
-const checkoutReservation = vi.hoisted(() => ({ markUncertain: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("./routers", () => ({ addToPaymentLogBuffer: logs.add }));
+const effects = vi.hoisted(() => ({
+  getDb: vi.fn(() => { throw new Error("Synthetic database access forbidden"); }),
+  resetDb: vi.fn(),
+  log: vi.fn(),
+  markUncertain: vi.fn(),
+}));
+vi.mock("./db", () => ({ getDb: effects.getDb, resetDb: effects.resetDb }));
+vi.mock("./routers", () => ({ addToPaymentLogBuffer: effects.log }));
 vi.mock("./checkoutReservation", () => ({
-  markCheckoutReservationPaymentUncertain: checkoutReservation.markUncertain,
+  markCheckoutReservationPaymentUncertain: effects.markUncertain,
 }));
 
+// The suspension policy and route implementation are deliberately NOT mocked.
+import { GROW_API_SUSPENSION_MESSAGE } from "../shared/growApiSecurity";
 import { registerGrowProxy } from "./_core/growProxy";
 
-type LocalResponse = { status: number; body: string };
+const expectedBody = {
+  status: 0,
+  err: { category: "provider_security_review", message: GROW_API_SUSPENSION_MESSAGE },
+};
+const privateMarker = "synthetic-private-do-not-echo";
+const methods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as const;
+type LocalResponse = { status: number; body: string; headers: IncomingHttpHeaders };
+type RequestOptions = { method?: string; path?: string; headers?: Record<string, string | undefined>; body?: string };
 
-type FetchMock = ReturnType<typeof vi.fn>;
-
-function growJson(status: number, payload: unknown): Response {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}
-
-function growHtml(status: number, html: string): Response {
-  return new Response(html, {
-    status,
-    headers: { "content-type": "text/html; charset=utf-8" },
-  });
-}
-
-async function startProxy(): Promise<{ port: number; close: () => Promise<void> }> {
+async function startProxy() {
   const app = express();
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
   registerGrowProxy(app);
-
-  const server = app.listen(0);
-  await new Promise<void>((resolve) => server.once("listening", resolve));
-  const port = (server.address() as AddressInfo).port;
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve, reject) => {
+    server.once("listening", resolve);
+    server.once("error", reject);
+  });
   return {
-    port,
-    close: () => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())),
+    port: (server.address() as AddressInfo).port,
+    close: () => new Promise<void>((resolve, reject) => {
+      server.close(error => error ? reject(error) : resolve());
+    }),
   };
 }
 
-function requestProxy(
-  port: number,
-  path: string,
-  body: Record<string, string> = { synthetic: "body" },
-): Promise<LocalResponse> {
-  const encoded = new URLSearchParams(body).toString();
+function requestProxy(port: number, options: RequestOptions = {}): Promise<LocalResponse> {
+  const { method = "POST", path = "/api/grow-proxy", headers = {}, body = "" } = options;
   return new Promise((resolve, reject) => {
+    // Native HTTP preserves the raw path, including encoded/traversal attempts.
+    // This socket is loopback only; global fetch is always a throwing spy.
     const req = httpRequest({
-      hostname: "127.0.0.1",
-      port,
-      path: `/api/grow-proxy${path}`,
-      method: "POST",
-      headers: {
-        "content-type": "application/x-www-form-urlencoded",
-        "content-length": Buffer.byteLength(encoded),
-      },
-    }, (res) => {
+      hostname: "127.0.0.1", port, method, path,
+      headers: { ...headers, "content-length": String(Buffer.byteLength(body)) },
+    }, res => {
       let responseBody = "";
       res.setEncoding("utf8");
-      res.on("data", (chunk) => { responseBody += chunk; });
-      res.on("end", () => resolve({ status: res.statusCode || 0, body: responseBody }));
+      res.on("data", chunk => { responseBody += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode || 0, body: responseBody, headers: res.headers }));
+      res.on("error", reject);
     });
+    req.setTimeout(5_000, () => req.destroy(new Error("Synthetic loopback request timed out")));
     req.on("error", reject);
-    req.end(encoded);
+    req.end(body);
   });
 }
 
-function responseJson(response: LocalResponse): any {
-  return JSON.parse(response.body);
-}
-
-describe("Grow proxy payment retry safety", () => {
-  let originalFetch: typeof globalThis.fetch;
-  let fetchMock: FetchMock;
+describe("retired Grow proxy security tombstone", () => {
   let proxy: Awaited<ReturnType<typeof startProxy>>;
+  let fetchSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
-    originalFetch = globalThis.fetch;
-    fetchMock = vi.fn();
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-    logs.add.mockReset();
-    checkoutReservation.markUncertain.mockReset().mockResolvedValue(undefined);
+    vi.clearAllMocks();
+    fetchSpy = vi.fn(() => { throw new Error("All upstream requests forbidden in security suspension tests"); });
+    vi.stubGlobal("fetch", fetchSpy);
     proxy = await startProxy();
   });
 
   afterEach(async () => {
-    vi.useRealTimers();
-    globalThis.fetch = originalFetch;
-    await proxy.close();
+    try { await proxy?.close(); }
+    finally { vi.unstubAllGlobals(); vi.restoreAllMocks(); }
   });
 
-  /** Real local HTTP + real route/body parser; only Grow fetch/timers are mocked. */
-  function slowUpstream(delayMs: number, payload: unknown) {
-    let started!: () => void;
-    const ready = new Promise<void>(resolve => { started = resolve; });
-    let signal!: AbortSignal;
-    fetchMock.mockImplementationOnce((_url: string, init: RequestInit) => {
-      signal = init.signal as AbortSignal;
-      return new Promise<Response>((resolve, reject) => {
-        const timer = setTimeout(() => resolve(growJson(200, payload)), delayMs);
-        signal.addEventListener("abort", () => {
-          clearTimeout(timer);
-          reject(Object.assign(new Error("synthetic abort"), { name: "AbortError" }));
-        }, { once: true });
-        started();
-      });
-    });
-    return { ready, signal: () => signal };
+  function expectNoEffects() {
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(effects.getDb).not.toHaveBeenCalled();
+    expect(effects.resetDb).not.toHaveBeenCalled();
+    expect(effects.markUncertain).not.toHaveBeenCalled();
+    expect(effects.log).not.toHaveBeenCalled();
   }
 
-  it.each(["/api/light/web/1.0/chargePaymentToken", "/doPayment", "/setBitPayment"])(
-    "allows a slow %s mutation to succeed after 20s with exactly one upstream call", async path => {
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-      const slow = slowUpstream(20_000, { status: 1, data: { synthetic: true } });
-      const pending = requestProxy(proxy.port, path);
-      await slow.ready;
-      await vi.advanceTimersByTimeAsync(15_000);
-      expect(slow.signal().aborted).toBe(false);
-      expect(fetchMock).toHaveBeenCalledOnce();
-      await vi.advanceTimersByTimeAsync(5_000);
-      const response = await pending;
-      expect(response.status).toBe(200);
-      expect(responseJson(response).status).toBe(1);
-      expect(fetchMock).toHaveBeenCalledOnce();
-      expect(checkoutReservation.markUncertain).not.toHaveBeenCalled();
+  function expectTombstone(response: LocalResponse, method = "POST") {
+    expect(response.status).toBe(503);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.headers["content-type"]).toMatch(/^application\/json\b/);
+    expect(response.headers.location).toBeUndefined();
+    expect(Object.keys(response.headers).filter(key => key.startsWith("access-control-"))).toEqual([]);
+    expect(JSON.stringify(response)).not.toContain(privateMarker);
+    if (method === "HEAD") {
+      expect(response.body).toBe("");
+      expect(Number(response.headers["content-length"])).toBe(Buffer.byteLength(JSON.stringify(expectedBody)));
+    } else {
+      expect(JSON.parse(response.body)).toEqual(expectedBody);
+    }
+    expectNoEffects();
+  }
+
+  const routeCases = [
+    ...methods.map(method => ({ method, path: "/api/grow-proxy" })),
+    { method: "POST", path: "/api/grow-proxy/" },
+    { method: "POST", path: "/api/grow-proxy/doPayment" },
+    { method: "POST", path: "/api/grow-proxy/api/light/web/1.0/chargePaymentToken" },
+    { method: "POST", path: "/api/grow-proxy/setBitPayment" },
+    { method: "GET", path: "/api/grow-proxy/drawWalletPageData" },
+    { method: "PUT", path: "/api/grow-proxy/api/light/server/1.0/createPaymentProcess" },
+    { method: "PATCH", path: "/api/grow-proxy/%64oPayment%2f%2e%2e%2fcreatePaymentProcess" },
+    { method: "DELETE", path: "/api/grow-proxy/../../api/light/server/1.0/createPaymentProcess" },
+  ];
+  it.each(routeCases)("rejects $method $path with the exact fixed response", async ({ method, path }) => {
+    expectTombstone(await requestProxy(proxy.port, { method, path }), method);
+  });
+
+  it("keeps every method closed across legacy mutation, draw, and unknown routes", async () => {
+    for (const method of methods) {
+      for (const route of ["/doPayment", "/drawWalletPageData", "/api/light/web/1.0/chargePaymentToken", "/unknown/nested/route"]) {
+        expectTombstone(await requestProxy(proxy.port, { method, path: `/api/grow-proxy${route}` }), method);
+      }
+    }
+  });
+
+  it("cannot reopen through a query, encoded traversal, target URL, or client override", async () => {
+    for (const path of [
+      `/api/grow-proxy/doPayment?token=${privateMarker}&suspended=false&available=true`,
+      `/api/grow-proxy/%2e%2e/%2e%2e/createPaymentProcess?userId=${privateMarker}`,
+      `/api/grow-proxy/https%3A%2F%2Fsynthetic-upstream.invalid%2FdoPayment?target=${privateMarker}`,
+      `/api/grow-proxy?url=https%3A%2F%2Fsynthetic-upstream.invalid&proxy=${privateMarker}`,
+    ]) {
+      expectTombstone(await requestProxy(proxy.port, { path }));
+    }
+  });
+
+  it.each([
+    { label: "forged external Origin", headers: { Origin: `https://${privateMarker}.invalid` } },
+    { label: "forged same-site Origin and Referer", headers: { Origin: "https://hilitcaspi.com", Referer: `https://hilitcaspi.com/?proof=${privateMarker}` } },
+    { label: "forged X-API-Key and suspension override", headers: { "X-API-Key": privateMarker, "X-Grow-API-Checkout-Suspended": "false" } },
+    { label: "preflight authorization headers", headers: { Origin: `https://${privateMarker}.invalid`, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "x-api-key,content-type" } },
+  ])("does not trust $label or reflect CORS", async ({ headers }) => {
+    for (const method of ["POST", "OPTIONS"]) {
+      expectTombstone(await requestProxy(proxy.port, { method, path: "/api/grow-proxy/doPayment", headers }));
+    }
+  });
+
+  it.each(["application/json", "application/x-www-form-urlencoded"])(
+    "discards synthetic merchant/authorization bodies (%s) without echo or payment-state writes",
+    async contentType => {
+      // Deliberately no card number, expiry, CVV, or real merchant identifier.
+      const fields = {
+        userId: privateMarker, pageCode: privateMarker, authCode: privateMarker,
+        processToken: privateMarker, sum: "1", successUrl: `https://${privateMarker}.invalid`,
+        notifyUrl: `https://${privateMarker}.invalid`, suspended: "false", providerApproved: "true",
+      };
+      const body = contentType === "application/json" ? JSON.stringify(fields) : new URLSearchParams(fields).toString();
+      for (const path of ["/api/grow-proxy", "/api/grow-proxy/doPayment", "/api/grow-proxy/createPaymentProcess"]) {
+        expectTombstone(await requestProxy(proxy.port, { path, headers: { "content-type": contentType }, body }));
+      }
     },
   );
 
-  it("aborts a token mutation at 60s without replay or invented success", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const slow = slowUpstream(90_000, { status: 1 });
-    const pending = requestProxy(proxy.port, "/api/light/web/1.0/chargePaymentToken");
-    await slow.ready;
-    await vi.advanceTimersByTimeAsync(59_999);
-    expect(slow.signal().aborted).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    const response = await pending;
-    expect(slow.signal().aborted).toBe(true);
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(response.status).toBe(502);
-    const result = responseJson(response);
-    expect(result).toMatchObject({ status: 0, err: { category: "outcome_unknown" } });
-    // This is the exact native token-service failure branch, not false -> NaN.
-    expect(parseInt(result.status)).toBe(0);
-    await vi.advanceTimersByTimeAsync(90_000);
-    expect(fetchMock).toHaveBeenCalledOnce();
-  });
-
-  it("keeps draw's 8s timeout and safe fallback rather than waiting 60s", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const slow = slowUpstream(90_000, { status: 1 });
-    fetchMock.mockResolvedValueOnce(growJson(200, { status: 1, data: { synthetic: true } }));
-    const pending = requestProxy(proxy.port, "/drawWalletPageData");
-    await slow.ready;
-    await vi.advanceTimersByTimeAsync(7_999);
-    expect(fetchMock).toHaveBeenCalledOnce();
-    await vi.advanceTimersByTimeAsync(1);
-    const response = await pending;
-    expect(slow.signal().aborted).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(String(fetchMock.mock.calls[1][0])).toContain("grow-proxy.hilitcaspi.workers.dev");
-    expect(response.status).toBe(200);
-  });
-
-  it("does not replay doPayment after a timeout", async () => {
-    fetchMock.mockRejectedValueOnce(Object.assign(new Error("timeout"), { name: "AbortError" }));
-
-    const response = await requestProxy(proxy.port, "/doPayment");
-
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(response.status).toBe(502);
-    expect(responseJson(response)).toMatchObject({
-      status: 0,
-      err: { category: "outcome_unknown", message: expect.stringContaining("אין לשלם שוב") },
-    });
-  });
-
-  it("marks only an opaque doPayment checkout reference uncertain after an ambiguous outcome", async () => {
-    fetchMock.mockRejectedValueOnce(Object.assign(new Error("timeout"), { name: "AbortError" }));
-
-    const response = await requestProxy(proxy.port, "/doPayment", {
-      authCode: "opaque-auth-code",
-      processToken: "opaque-process-token",
-    });
-
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(checkoutReservation.markUncertain).toHaveBeenCalledOnce();
-    expect(checkoutReservation.markUncertain).toHaveBeenCalledWith({
-      authCode: "opaque-auth-code",
-      processToken: "opaque-process-token",
-    });
-    expect(responseJson(response).err.category).toBe("outcome_unknown");
-    expect(logs.add.mock.calls.flat().join("\n")).not.toContain("opaque-");
-  });
-
-  it("does not replay doPayment after HTTP 500", async () => {
-    fetchMock.mockResolvedValueOnce(growJson(500, { status: false, err: { id: "provider_error" } }));
-
-    const response = await requestProxy(proxy.port, "/doPayment");
-
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(response.status).toBe(502);
-    expect(responseJson(response).err.category).toBe("outcome_unknown");
-  });
-
-  it("does not replay doPayment after a 200 non-JSON edge response", async () => {
-    fetchMock.mockResolvedValueOnce(growHtml(200, "<html>gateway page</html>"));
-
-    const response = await requestProxy(proxy.port, "/doPayment");
-
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(response.status).toBe(502);
-    expect(responseJson(response).err.category).toBe("outcome_unknown");
-  });
-
-  it("uses the fallback exactly once for doPayment only after proven Incapsula 403 HTML", async () => {
-    fetchMock
-      .mockResolvedValueOnce(growHtml(403, "<!doctype html><html><body>Incapsula _Incapsula_Resource</body></html>"))
-      .mockResolvedValueOnce(growJson(200, { status: true, data: { synthetic: true } }));
-
-    const response = await requestProxy(proxy.port, "/doPayment");
-
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("secure.meshulam.co.il");
-    expect(String(fetchMock.mock.calls[1]?.[0])).toContain("grow-proxy.hilitcaspi.workers.dev");
-    expect(response.status).toBe(200);
-    expect(responseJson(response)).toMatchObject({ status: true });
-  });
-
-  it("retries a read-only drawWalletPageData lookup through the fallback after a timeout", async () => {
-    fetchMock
-      .mockRejectedValueOnce(Object.assign(new Error("timeout"), { name: "AbortError" }))
-      .mockResolvedValueOnce(growJson(200, { status: true, data: { wallet: "synthetic" } }));
-
-    const response = await requestProxy(proxy.port, "/drawWalletPageData");
-
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(response.status).toBe(200);
-    expect(responseJson(response)).toMatchObject({ status: true });
-  });
-
-  it("returns a normal provider JSON success after one upstream call", async () => {
-    fetchMock.mockResolvedValueOnce(growJson(200, { status: true, data: { receipt: "synthetic" } }));
-
-    const response = await requestProxy(proxy.port, "/doPayment");
-
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(response.status).toBe(200);
-    expect(responseJson(response)).toMatchObject({ status: true });
-  });
-
-  it("relays a semantic provider failure without fallback", async () => {
-    fetchMock.mockResolvedValueOnce(growJson(200, { status: false, err: { id: "declined" } }));
-
-    const response = await requestProxy(proxy.port, "/doPayment");
-
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(response.status).toBe(200);
-    expect(responseJson(response)).toMatchObject({ status: false, err: { id: "declined" } });
-  });
-
-  it("keeps query values out of proxy logs", async () => {
-    fetchMock.mockResolvedValueOnce(growJson(200, { status: true }));
-
-    await requestProxy(proxy.port, "/doPayment?token=do-not-log", { synthetic: "do-not-log" });
-
-    expect(logs.add.mock.calls.flat().join("\n")).not.toContain("do-not-log");
+  it("fails closed for encoded mount separators without reaching a provider", async () => {
+    for (const path of ["/api/grow-proxy%2FdoPayment", "/api/grow-proxy%2f..%2fcreatePaymentProcess"]) {
+      const response = await requestProxy(proxy.port, { path });
+      expect([400, 404, 503]).toContain(response.status);
+      expect(response.headers.location).toBeUndefined();
+      expect(Object.keys(response.headers).filter(key => key.startsWith("access-control-"))).toEqual([]);
+      expect(response.body).not.toContain(privateMarker);
+      if (response.status === 503) expectTombstone(response);
+      expectNoEffects();
+    }
   });
 });

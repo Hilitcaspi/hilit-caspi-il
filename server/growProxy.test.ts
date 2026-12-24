@@ -1,70 +1,52 @@
 import { describe, it, expect, vi } from "vitest";
 import express from "express";
 import type { AddressInfo } from "net";
+import { registerGrowProxy } from "./_core/growProxy";
 
-vi.mock("./routers", () => ({ addToPaymentLogBuffer: vi.fn() }));
-vi.mock("./checkoutReservation", () => ({ markCheckoutReservationPaymentUncertain: vi.fn() }));
-import { encodeGrowUrlEncodedBody, registerGrowProxy } from "./_core/growProxy";
-
-/** Real local HTTP/body parsers; all provider requests use synthetic responses. */
-describe("grow proxy (post-body-parser, no hang)", () => {
-  it("rebuilds nested Apple Pay fields with bracket notation", () => {
-    const encoded = encodeGrowUrlEncodedBody({
-      token_type: "ApplePay",
-      initial_payment_id: "payment-id",
-      card_token: {
-        paymentData: {
-          data: "encrypted+payload/with=symbols",
-          signature: "signature-value",
-          header: { transactionId: "transaction-id" },
-        },
-        paymentMethod: { network: "Visa", type: "debit" },
-      },
-    });
-    const decoded = new URLSearchParams(encoded);
-    expect(decoded.get("card_token[paymentData][data]")).toBe("encrypted+payload/with=symbols");
-    expect(decoded.get("card_token[paymentData][header][transactionId]")).toBe("transaction-id");
-    expect(decoded.get("card_token[paymentMethod][network]")).toBe("Visa");
-    expect(encoded).not.toContain("%5Bobject+Object%5D");
-  });
-
-  it("returns a synthetic authCode quickly through the proxy without provider egress", async () => {
+/** Real loopback HTTP only; the retired proxy stays closed, with no reopening. */
+describe("retired Grow proxy", () => {
+  it("returns a closed 503 without echo, reflected CORS or provider egress", async () => {
     const app = express();
-    app.use(express.json({ limit: "10mb" }));
-    app.use(express.urlencoded({ limit: "10mb", extended: true }));
+    app.use(express.json());
+    app.use(express.urlencoded({ extended: true }));
     registerGrowProxy(app);
-    const server = app.listen(0);
-    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>(resolve => server.once("listening", resolve));
     const port = (server.address() as AddressInfo).port;
     const localFetch = globalThis.fetch;
-    const providerFetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
-      status: 1, data: { authCode: "synthetic-auth-code" },
-    }), { status: 200, headers: { "content-type": "application/json" } }));
-    // Only the captured native fetch talks to the loopback server. The route
-    // itself sees this stub and can never contact a live payment provider.
-    globalThis.fetch = providerFetch;
+    // The captured native fetch may only reach our loopback HTTP server.
+    // Every request made by route code is fully stubbed and fails offline.
+    const providerFetch = vi.fn().mockRejectedValue(new Error("Provider egress forbidden in offline test"));
+    vi.stubGlobal("fetch", providerFetch);
+    const origin = "https://synthetic-untrusted.example.test";
+    const privateValues = ["synthetic-private-page", "synthetic-private-user", "synthetic-private-card-token", origin];
     try {
-      const body = new URLSearchParams({
-        pageCode: "synthetic-page", userId: "synthetic-user", sum: "299",
-        description: "synthetic proxy check", successUrl: "https://example.invalid/thank-you",
-        cancelUrl: "https://example.invalid", paymentNum: "1",
-      });
-      const start = Date.now();
       const res = await localFetch(`http://127.0.0.1:${port}/api/grow-proxy/api/light/server/1.0/createPaymentProcess`, {
-        method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString(),
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: origin,
+          Referer: `${origin}/synthetic-checkout`,
+        },
+        body: JSON.stringify({
+          pageCode: privateValues[0], userId: privateValues[1],
+          card_token: { paymentData: { data: privateValues[2] } },
+          successUrl: `${origin}/synthetic-success`, sum: "299",
+        }),
+        signal: AbortSignal.timeout(5000),
       });
-      expect(Date.now() - start).toBeLessThan(25000);
-      expect(res.status).toBe(200);
-      const json = await res.json();
-      expect(json.status).toBe(1);
-      expect(json.data.authCode).toBe("synthetic-auth-code");
-      expect(providerFetch).toHaveBeenCalledOnce();
-      const upstreamBody = new URLSearchParams(String(providerFetch.mock.calls[0][1].body));
-      expect(upstreamBody.get("pageCode")).toBe("synthetic-page");
-      expect(upstreamBody.get("sum")).toBe("299");
+      expect(res.status).toBe(503);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("access-control-allow-origin")).toBeNull();
+      expect(res.headers.get("access-control-allow-credentials")).toBeNull();
+      const text = await res.text();
+      expect(JSON.parse(text)).toMatchObject({ status: 0, err: { category: "provider_security_review" } });
+      for (const value of privateValues) expect(text).not.toContain(value);
+      expect(providerFetch).not.toHaveBeenCalled();
     } finally {
-      globalThis.fetch = localFetch;
+      vi.unstubAllGlobals();
+      server.closeAllConnections();
       await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     }
-  }, 30000);
+  }, 10000);
 });

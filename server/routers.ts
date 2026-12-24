@@ -8265,6 +8265,10 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
   // Creates a payment process on Grow's server and returns an authCode for the
   // frontend SDK to open the inline wallet (no redirect to pay.grow.link).
   payment: router({
+    checkoutAvailability: publicProcedure.query(async () => {
+      const { getGrowApiCheckoutAvailability } = await import("../shared/growApiSecurity");
+      return getGrowApiCheckoutAvailability();
+    }),
     plusCheckoutConfig: publicProcedure.query(async () => {
       const { getPlusCheckoutConfig } = await import("./growPayment");
       const { getPlusWednesdayOfferPublicStatus } = await import("../shared/plusWednesdayOffer");
@@ -8325,6 +8329,10 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         origin: z.string().url().max(500).optional(),
       }))
       .mutation(async ({ input, ctx }) => {
+        const { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } = await import("../shared/growApiSecurity");
+        if (GROW_API_CHECKOUT_SUSPENDED) {
+          throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: GROW_API_SUSPENSION_MESSAGE });
+        }
         const { isClosedSeasonalProduct, TU_BAV_CLOSED_MESSAGE } = await import("../shared/closedSeasonalOffers");
         const { isNovemberBundleOfferActive, NOVEMBER_BUNDLE_PRODUCT } = await import("../shared/novemberBundleOffer");
         if (isClosedSeasonalProduct(input.product)) {
@@ -9066,6 +9074,13 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         processToken: z.string().optional(),
       }))
       .mutation(async ({ input }) => {
+        const { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } = await import("../shared/growApiSecurity");
+        // An already-open tab may still run the former client and report the
+        // exact create hold with its stack suffix. Do not emit another failure
+        // email for this known pre-provider rejection; preserve real failures.
+        if (GROW_API_CHECKOUT_SUSPENDED && input.stage === "createProcess" && !input.processToken &&
+            (input.errorMessage === GROW_API_SUSPENSION_MESSAGE ||
+             input.errorMessage?.startsWith(`${GROW_API_SUSPENSION_MESSAGE} | stack:`))) return { ok: true };
         const emailDomain = input.customerEmail.includes("@")
           ? input.customerEmail.split("@").pop()
           : "unknown";

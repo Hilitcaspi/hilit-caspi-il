@@ -108,10 +108,13 @@ describe("Grow wallet SDK readiness", () => {
     expect(reportIndex).toBeGreaterThan(guardIndex);
   });
 
-  it("uses the local proxied SDK instead of the Incapsula-prone CDN runtime", () => {
+  it("uses the official SDK for a future approved integration without injecting or patching fetch", () => {
     const source = readFileSync(resolve(process.cwd(), "client/src/components/GrowWallet.tsx"), "utf8");
 
-    expect(source).toContain('const GROW_SDK_URL = "/grow-sdk/gs.min.js"');
-    expect(source).not.toContain('const GROW_SDK_URL = "https://cdn.meshulam.co.il/sdk/gs.min.js"');
+    // Static contract only: no SDK fetch/injection and no actual reopening.
+    expect(source).toContain('const GROW_SDK_URL = "https://cdn.meshulam.co.il/sdk/gs.min.js"');
+    expect(source).not.toContain('const GROW_SDK_URL = "/grow-sdk/gs.min.js"');
+    expect(source).not.toContain("grow-proxy.hilitcaspi.workers.dev");
+    expect(source).not.toMatch(/window\.fetch\s*=|globalThis\.fetch\s*=|__growFetchPatched/);
   });
 });

@@ -12,9 +12,9 @@
  *   GROW_PAGE_CODE_COACHING / GROW_PAGE_CODE_SESSION
  */
 
-// NOTE: We use globalThis.fetch (native Node 18+) instead of node-fetch.
-// node-fetch sends a "node-fetch" User-Agent which gets blocked by Incapsula (403).
-// Native fetch + browser-like headers bypasses this.
+// Native fetch uses the supported server-side transport. Provider suspension
+// must never be bypassed with an alternate relay or automatic create retry.
+import { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } from "../shared/growApiSecurity";
 import { normalizeIsraeliPhone } from "../shared/profileValidation";
 import { PLUS_HOLIDAY_LAUNCH_COHORT } from "./plusLaunchOffer";
 import { requirePlusDatabaseCheckout } from "./plusDatabaseCheckout";
@@ -104,7 +104,6 @@ const GROW_API_BASE = IS_GROW_PROD
   : "https://sandbox.meshulam.co.il";
 
 const GROW_API_URL = `${GROW_API_BASE}/api/light/server/1.0/createPaymentProcess`;
-const GROW_CREATE_FALLBACK_URL = "https://grow-proxy.hilitcaspi.workers.dev/api/light/server/1.0/createPaymentProcess";
 const GROW_APPROVE_URL = `${GROW_API_BASE}/api/light/server/1.0/approveTransaction`;
 const GROW_PLUS_API_URL = "https://secure.meshulam.co.il/api/light/server/1.0/createPaymentProcess";
 const GROW_PLUS_APPROVE_URL = "https://secure.meshulam.co.il/api/light/server/1.0/approveTransaction";
@@ -148,15 +147,6 @@ const PAGE_CODES: Record<string, string> = {
 };
 
 const SITE_BASE = "https://hilitcaspi.com";
-
-export function shouldUseGrowCreateFallback(status: number, contentType: string | null, body: string): boolean {
-  // The fallback is another POST. It is safe only when Incapsula demonstrably
-  // blocked the direct request before Grow could start processing it.
-  return status === 403 && (
-    Boolean(contentType?.toLowerCase().includes("text/html"))
-    || /Incapsula|_Incapsula_Resource|Request unsuccessful/i.test(body)
-  );
-}
 
 async function postGrowCreatePayment(url: string, body: string, timeoutMs = 12000): Promise<Response> {
   const controller = new AbortController();
@@ -280,6 +270,9 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
   if (isClosedSeasonalProduct(input.product)) {
     throw new GrowCreateProcessError(TU_BAV_CLOSED_MESSAGE, "safe_rejected");
   }
+  if (GROW_API_CHECKOUT_SUSPENDED) {
+    throw new GrowCreateProcessError(GROW_API_SUSPENSION_MESSAGE, "safe_rejected");
+  }
   if (input.product === "plus") {
     try {
       await requirePlusDatabaseCheckout(input.email, input.personalToken);
@@ -306,9 +299,8 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
   if (plusCheckout?.mode === "production") {
     const pageCode = process.env.GROW_PAGE_CODE_PLUS?.trim() || "";
     const userId = process.env.GROW_PLUS_USER_ID?.trim() || "";
-    const callbackBase = input.origin && /^https:\/\//i.test(input.origin)
-      ? input.origin.replace(/\/$/, "")
-      : SITE_BASE;
+    // Callback destinations are server-authoritative, never caller-controlled.
+    const callbackBase = SITE_BASE;
     const form = new FormData();
     form.append("userId", userId);
     form.append("pageCode", pageCode);
@@ -484,26 +476,6 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
   }
 
   responseText = await res.text();
-  if (shouldUseGrowCreateFallback(res.status, res.headers.get("content-type"), responseText)) {
-    console.warn(`[GrowPayment] Direct Grow confirmed blocked with HTTP ${res.status}; trying established fallback`);
-    try {
-      res = await postGrowCreatePayment(GROW_CREATE_FALLBACK_URL, params.toString());
-    } catch {
-      logGrowCreateFailure(input.product, "transport", "uncertain");
-      const message = "Grow create outcome is uncertain: fallback network failure";
-      void notifyPaymentFailure({
-        customerName: input.fullName,
-        customerEmail: input.email,
-        customerPhone: normalizedPhone || undefined,
-        product: input.product,
-        amount: sum,
-        errorMessage: message,
-        stage: "createProcess",
-      });
-      throw new GrowCreateProcessError(message, "uncertain");
-    }
-    responseText = await res.text();
-  }
 
   type OneTimeCreatePayload = {
     status?: number | boolean | string;
@@ -569,6 +541,9 @@ export async function approveTransaction(
   webhookData?: Record<string, any>,
   product?: string
 ): Promise<boolean> {
+  // Even a public duplicate webhook must not induce a provider API call during
+  // Grow's security suspension. Existing verified accounting remains intact.
+  if (GROW_API_CHECKOUT_SUSPENDED) return false;
   const data = webhookData ?? {};
   const isPlus = product === "plus";
   const growUserId = isPlus

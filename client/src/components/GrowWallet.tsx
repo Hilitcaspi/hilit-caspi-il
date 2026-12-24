@@ -2,6 +2,7 @@ import { isPlusBonusCouponCode } from "@shared/plusWednesdayOffer";
 import { LIVE_POST_DATABASE_CODE, LIVE_POST_PLUS_CODE } from "@shared/livePostOffer";
 import { boostEntryChannelFromSearch } from "../../../shared/boostEntryChannel";
 import { BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED } from "../../../shared/boostCheckoutRecovery";
+import { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } from "@shared/growApiSecurity";
 /*
  * GrowWallet — Payment component using Grow Wallet SDK
  * ─────────────────────────────────────────────────────────────────────────────
@@ -76,7 +77,6 @@ import {
 // ─── Grow SDK config ─────────────────────────────────────────────────────────
 const GROW_ENV = "PRODUCTION" as string; // "DEV" for sandbox, "PRODUCTION" for live
 const GROW_VERSION = 1;
-const GROW_PROXY_URL = "https://grow-proxy.hilitcaspi.workers.dev";
 
 const PRODUCT_CONFIGS: Record<
   string,
@@ -151,11 +151,9 @@ const SITE_BASE = window.location.origin;
 // NOTE: createPaymentProcess is handled server-side via tRPC (payment.createProcess)
 // This avoids CORS issues and keeps credentials secure on the server.
 
-// Official Meshulam CDN SDK
-// Keep the wallet on the local 1.3.5 loader. It rewrites Grow's browser-side
-// API calls through our same-origin /api/grow-proxy route, whose Cloudflare
-// fallback protects checkout from intermittent Incapsula blocks.
-const GROW_SDK_URL = "/grow-sdk/gs.min.js";
+// Future approved integration: official SDK without a global fetch monkey-patch.
+// No SDK is loaded or opened while Grow's security suspension remains active.
+const GROW_SDK_URL = "https://cdn.meshulam.co.il/sdk/gs.min.js";
 
 // ─── SDK Script Preloader ─────────────────────────────────────────────────────
 // Just loads the script tag — does NOT call init()
@@ -176,6 +174,7 @@ function isAmbiguousGrowSdkFailure(response: unknown): boolean {
 }
 
 function preloadGrowSDKScript(): Promise<void> {
+  if (GROW_API_CHECKOUT_SUSPENDED) return Promise.resolve();
   if (scriptLoadPromise) return scriptLoadPromise;
   scriptLoadPromise = new Promise((resolve, reject) => {
     if (window.growPayment) {
@@ -537,6 +536,7 @@ export default function GrowWallet({
   };
 
   const requestMatchmakingQuote = (): Promise<CouponApplyOutcome> => {
+    if (GROW_API_CHECKOUT_SUSPENDED) return Promise.resolve("invalid");
     if (product !== "personal_matchmaking" || customerInputFrozen || checkoutLockRef.current) return Promise.resolve("invalid");
     if (!isValidCheckoutEmail(quoteInput.email)) {
       setMatchmakingQuoteError("כדי לבדוק את המחיר וההטבות, יש להזין כתובת אימייל תקינה.");
@@ -573,6 +573,7 @@ export default function GrowWallet({
   };
 
   useEffect(() => {
+    if (GROW_API_CHECKOUT_SUSPENDED) return;
     if (product !== "personal_matchmaking" || personalMatchmakingResume || customerInputFrozen) return;
     invalidateMatchmakingQuote();
     if (!isValidCheckoutEmail(quoteInput.email)) return;
@@ -611,6 +612,7 @@ export default function GrowWallet({
   useEffect(() => {
     // A late landing-offer click must not change an in-flight personal checkout.
     // Personal matchmaking uses only its dedicated server quote, never coupons.validate.
+    if (GROW_API_CHECKOUT_SUSPENDED) return;
     if (product === "personal_matchmaking") return;
     const requestedCode = prefillCoupon?.trim().toUpperCase();
     const normalizedEmail = email.trim().toLowerCase();
@@ -657,6 +659,7 @@ export default function GrowWallet({
   const couponInputId = `gw-coupon-${instanceId}`;
 
   const handleApplyCoupon = (): Promise<CouponApplyOutcome> => {
+    if (GROW_API_CHECKOUT_SUSPENDED) return Promise.resolve("invalid");
     if (product === "personal_matchmaking") return requestMatchmakingQuote();
     const normalizedCode = couponCode.trim();
     if (!normalizedCode) return Promise.resolve("invalid");
@@ -671,6 +674,7 @@ export default function GrowWallet({
   };
 
   const applyCouponCode = async (normalizedCode: string): Promise<CouponApplyOutcome> => {
+    if (GROW_API_CHECKOUT_SUSPENDED) return "invalid";
     setCouponError("");
     setCouponLoading(true);
     try {
@@ -730,6 +734,7 @@ export default function GrowWallet({
 
   // Preload SDK script on mount (background, no init yet)
   useEffect(() => {
+    if (GROW_API_CHECKOUT_SUSPENDED) return;
     preloadGrowSDKScript().catch(err => {
       console.warn("[GrowWallet] Script preload failed:", err);
     });
@@ -737,6 +742,7 @@ export default function GrowWallet({
 
   // Hosted Plus has no embedded wallet; TEST1 still uses the one-time SDK flow.
   useEffect(() => {
+    if (GROW_API_CHECKOUT_SUSPENDED) return;
     if (product !== "plus" || prefillCoupon?.trim().toUpperCase() === "TEST1" ||
         couponApplied?.code === "TEST1" || couponCode.trim().toUpperCase() === "TEST1") {
       void preloadApplePaySDKScript().catch(() => {});
@@ -753,6 +759,10 @@ export default function GrowWallet({
   }, []);
 
   const handlePay = useCallback(async () => {
+    if (GROW_API_CHECKOUT_SUSPENDED) {
+      toast.message(GROW_API_SUSPENSION_MESSAGE);
+      return;
+    }
     // This ref is intentionally set before the first await. React state alone
     // cannot prevent two click handlers from entering in the same event turn.
     if (checkoutLockRef.current || checkoutAttemptRef.current?.outcomeUnknown ||
@@ -1594,6 +1604,28 @@ export default function GrowWallet({
     { fullName: name, email, phone },
     normalizeIsraeliPhone(phone),
   );
+
+  if (GROW_API_CHECKOUT_SUSPENDED) {
+    return (
+      <section
+        className="grow-wallet-container rounded-2xl border border-[#d8cde8] bg-[#f5f0fa] p-6 text-[#191265] shadow-sm"
+        dir="rtl"
+        aria-labelledby={`gw-suspended-${instanceId}`}
+      >
+        <h3 id={`gw-suspended-${instanceId}`} className="mb-3 text-xl font-bold">
+          התשלום אינו זמין כרגע
+        </h3>
+        <p className="mb-5 text-sm leading-7" role="status">{GROW_API_SUSPENSION_MESSAGE}</p>
+        <button
+          type="button"
+          disabled
+          className="w-full rounded-2xl bg-[#e6dff0] px-4 py-3 font-bold text-[#655581] cursor-not-allowed"
+        >
+          התשלום מושהה עד לחידוש השירות
+        </button>
+      </section>
+    );
+  }
 
   return (
     <div

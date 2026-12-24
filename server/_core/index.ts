@@ -12,6 +12,7 @@ import { registerOAuthRoutes } from "./oauth";
 import { registerStorageProxy } from "./storageProxy";
 import { registerEmailImageProxy } from "./emailImageProxy";
 import { registerGrowProxy } from "./growProxy";
+import { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } from "../../shared/growApiSecurity";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
@@ -99,9 +100,8 @@ async function startServer() {
   app.use("/api/trpc/leads.", formLimiter);
   app.use("/api/trpc/matchmaking.", formLimiter);
 
-  // Local Grow payment proxy — forwards browser SDK requests to Meshulam server-side
-  // (replaces the external Cloudflare Worker grow-proxy.hilitcaspi.workers.dev).
-  // MUST be registered BEFORE express.json/global limiters so raw bodies pass through untouched.
+  // Retired Grow relay: permanent fail-closed response, never an upstream call.
+  // Body parsers and limiters still protect this route; no request data is used.
   registerGrowProxy(app);
 
   // OAuth callback under /api/oauth/callback
@@ -1143,6 +1143,10 @@ async function startServer() {
         }
         // Personal map errors stay in their private API; never forward summary data in email alerts.
         if (path?.startsWith("clickMap.")) return;
+        // Expected provider security hold, not a new payment failure. Keep all
+        // other SERVICE_UNAVAILABLE/provider/unknown-outcome alerts intact.
+        if (GROW_API_CHECKOUT_SUSPENDED && path === "payment.createProcess" &&
+            error.code === "SERVICE_UNAVAILABLE" && error.message === GROW_API_SUSPENSION_MESSAGE) return;
         // Email an alert on real server errors. Skip expected client-side errors
         // (bad input, unauthorized, forbidden, not-found) to avoid inbox noise.
         const code = error?.code;

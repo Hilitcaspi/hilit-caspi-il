@@ -1,5 +1,22 @@
-import { describe, it, expect } from "vitest";
-import { createPaymentProcess, approveTransaction, isGrowPhoneValidationFailure, PAYMENT_PHONE_INVALID, PRODUCT_CONFIGS, shouldUseGrowCreateFallback } from "./growPayment";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
+
+// Test-only approved-future contracts; this does not reopen actual checkout.
+vi.mock("../shared/growApiSecurity", async importOriginal => ({
+  ...await importOriginal<typeof import("../shared/growApiSecurity")>(),
+  GROW_API_CHECKOUT_SUSPENDED: false,
+}));
+import { createPaymentProcess, approveTransaction, isGrowPhoneValidationFailure, PAYMENT_PHONE_INVALID, PRODUCT_CONFIGS } from "./growPayment";
+
+beforeEach(() => {
+  vi.stubEnv("GROW_ENV", "");
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Unexpected offline test request")));
+});
+afterEach(() => {
+  expect(fetch).not.toHaveBeenCalled();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 describe("growPayment module", () => {
   it("classifies Grow error 946 as user phone validation rather than a platform outage", () => {
@@ -14,10 +31,11 @@ describe("growPayment module", () => {
     expect(PAYMENT_PHONE_INVALID).toBe("PAYMENT_PHONE_INVALID");
   });
 
-  it("uses the fallback only for Incapsula-style createProcess responses", () => {
-    expect(shouldUseGrowCreateFallback(403, "text/html", "Request unsuccessful - Incapsula")).toBe(true);
-    expect(shouldUseGrowCreateFallback(200, "application/json", '{"status":1}')).toBe(false);
-    expect(shouldUseGrowCreateFallback(400, "application/json", '{"status":0}')).toBe(false);
+  it("contains no Worker create fallback or obsolete fallback helper", () => {
+    const source = readFileSync("server/growPayment.ts", "utf8");
+    expect(source).not.toContain("grow-proxy.hilitcaspi.workers.dev");
+    expect(source).not.toContain("shouldUseGrowCreateFallback");
+    expect(source).not.toMatch(/GROW_(?:CREATE_)?FALLBACK(?:_URL|_BASE)?/);
   });
 
   it("exports createPaymentProcess function", () => {

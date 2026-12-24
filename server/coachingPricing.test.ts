@@ -2,13 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+// Test-only approved-future contracts; this does not reopen actual checkout.
+vi.mock("../shared/growApiSecurity", async importOriginal => ({
+  ...await importOriginal<typeof import("../shared/growApiSecurity")>(),
+  GROW_API_CHECKOUT_SUSPENDED: false,
+}));
+
 const mocks = vi.hoisted(() => ({ getDb: vi.fn(), sendEmail: vi.fn(), notifyOwner: vi.fn() }));
 vi.mock("./db", () => ({ getDb: mocks.getDb, resetDb: vi.fn() }));
 vi.mock("./brevo", () => ({ sendEmail: mocks.sendEmail, addContactToList: vi.fn() }));
 vi.mock("./_core/notification", () => ({ notifyOwner: mocks.notifyOwner }));
 vi.mock("../client/src/lib/acquisitionTracking", () => ({ getMarketingUtmParams: () => ({}) }));
 
-import { PRODUCT_CONFIGS, approveTransaction, createPaymentProcess } from "./growPayment";
+let grow: typeof import("./growPayment");
 import { GA_PRODUCTS, gaBeginCheckout, gaPurchase, gaViewItem } from "../client/src/lib/ga";
 import { GA4_PRODUCTS, ga4Purchase } from "./_core/ga4";
 import { computeCouponPrice } from "./couponPolicy";
@@ -20,15 +26,20 @@ const packages = [
   { product: "coaching_mas" as const, sessions: 12, perSession: 400, total: 4800, installments: 10 },
 ];
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules();
   vi.clearAllMocks();
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
-    ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }),
-    text: async () => JSON.stringify({ status: 1, data: { authCode: "offline-auth", processToken: "offline-process" } }),
-    json: async () => ({ status: 1 }),
-  }));
-  vi.stubGlobal("window", { dataLayer: [] });
+  vi.stubEnv("GROW_USER_ID", "synthetic-coaching-user");
+  vi.stubEnv("GROW_PAGE_CODE_DATABASE", "synthetic-coaching-shared-page");
+  for (const key of ["COACHING", "COACHING_MAS"]) vi.stubEnv(`GROW_PAGE_CODE_${key}`, "");
+  vi.stubGlobal("fetch", vi.fn()
+    .mockRejectedValue(new Error("Unexpected offline test request"))
+    .mockResolvedValueOnce(new Response(JSON.stringify({
+      status: 1, data: { authCode: "offline-auth", processToken: "offline-process" },
+    }), { status: 200, headers: { "content-type": "application/json" } })));
+  vi.stubGlobal("window", { dataLayer: [], location: { pathname: "/synthetic-coaching-checkout" } });
   vi.spyOn(console, "log").mockImplementation(() => {});
+  grow = await import("./growPayment");
 });
 afterEach(() => {
   expect(mocks.getDb).not.toHaveBeenCalled();
@@ -36,12 +47,13 @@ afterEach(() => {
   expect(mocks.notifyOwner).not.toHaveBeenCalled();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("owner-approved December coaching prices", () => {
   it.each(packages)("calculates $product from $sessions sessions at $perSession ILS", ({ product, sessions, perSession, total, installments }) => {
     expect(sessions * perSession).toBe(total);
-    expect(PRODUCT_CONFIGS[product]).toMatchObject({ sum: total, maxPaymentNum: installments });
+    expect(grow.PRODUCT_CONFIGS[product]).toMatchObject({ sum: total, maxPaymentNum: installments });
     expect(GA_PRODUCTS[product]).toMatchObject({ price: total, currency: "ILS" });
     expect(GA4_PRODUCTS[product].price).toBe(total);
     const wallet = source("client/src/components/GrowWallet.tsx");
@@ -49,18 +61,18 @@ describe("owner-approved December coaching prices", () => {
   });
 
   it.each(packages)("encodes the full $total ILS in the actual $product provider request", async ({ product, total, installments }) => {
-    await createPaymentProcess({ product, fullName: "Synthetic Coaching", email: "coaching@example.test", phone: "0500000000" });
+    await grow.createPaymentProcess({ product, fullName: "Synthetic Coaching", email: "coaching@example.test", phone: "0500000000" });
     expect(fetch).toHaveBeenCalledOnce();
     const request = vi.mocked(fetch).mock.calls[0][1]!;
     const body = new URLSearchParams(String(request.body));
     expect(body.get("sum")).toBe(String(total));
     expect(body.get("maxPaymentNum")).toBe(String(installments));
-    expect(body.get("description")).toBe(PRODUCT_CONFIGS[product].description);
+    expect(body.get("description")).toBe(grow.PRODUCT_CONFIGS[product].description);
   });
 
   it.each(packages)("recognizes the exact new $product total without changing legacy payment amounts", ({ product, total }) => {
     expect(detectProductByAmount(total)).toBe(product);
-    expect(detectProductByDesc(PRODUCT_CONFIGS[product].description)).toBe(product);
+    expect(detectProductByDesc(grow.PRODUCT_CONFIGS[product].description)).toBe(product);
     expect(detectProductByAmount(2960)).toBe("coaching");
     expect(detectProductByAmount(4200)).toBe("coaching_mas");
     expect(detectProductByDesc("קליק אישי - מסלול השידוכים האישי עם הילית כספי")).toBe("personal_matchmaking");
@@ -68,7 +80,7 @@ describe("owner-approved December coaching prices", () => {
   });
 
   it.each(packages)("uses the new $product base for existing coupon types without inventing discounts", ({ product, total }) => {
-    const base = PRODUCT_CONFIGS[product].sum;
+    const base = grow.PRODUCT_CONFIGS[product].sum;
     expect(computeCouponPrice(base, {})).toBe(total);
     expect(computeCouponPrice(base, { discountPercent: 10 })).toBe(Math.round(total * 0.9));
     expect(computeCouponPrice(base, { discountAmount: 500 })).toBe(total - 500);
@@ -102,7 +114,8 @@ describe("owner-approved December coaching prices", () => {
   });
 
   it("preserves the original captured provider sum when acknowledging a historical payment", async () => {
-    await approveTransaction("123456789", { sum: 2960, firstPaymentSum: 370, paymentsNum: 8 }, "coaching");
+    await expect(grow.approveTransaction("123456789", { sum: 2960, firstPaymentSum: 370, paymentsNum: 8 }, "coaching")).resolves.toBe(true);
+    expect(fetch).toHaveBeenCalledOnce();
     const body = new URLSearchParams(String(vi.mocked(fetch).mock.calls[0][1]!.body));
     expect(body.get("sum")).toBe("2960");
     expect(body.get("firstPaymentSum")).toBe("370");

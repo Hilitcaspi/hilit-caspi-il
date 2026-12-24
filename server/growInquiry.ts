@@ -10,6 +10,8 @@
  * data, store transaction identifiers, or invoke a payment-processing endpoint.
  */
 
+import { GROW_API_CHECKOUT_SUSPENDED } from "../shared/growApiSecurity";
+
 const GROW_TRANSACTION_INFO_URL =
   "https://secure.meshulam.co.il/api/light/server/1.0/getTransactionInfo";
 const REQUEST_TIMEOUT_MS = 8_000;
@@ -180,6 +182,9 @@ function unavailable(): GetTransactionInfoResult {
 export async function verifyGrowTransaction(
   input: GetTransactionInfoInput,
 ): Promise<GetTransactionInfoResult> {
+  // Notifications may still be retained as pending, but public callers cannot
+  // induce a merchant API inquiry while Grow's security suspension is active.
+  if (GROW_API_CHECKOUT_SUSPENDED) return unavailable();
   // Development and tests must never reach Grow's live environment.
   if (process.env.NODE_ENV !== "production") return unavailable();
   if (!isExpectedAmount(input.expectedAmountAgorot)) return unavailable();
