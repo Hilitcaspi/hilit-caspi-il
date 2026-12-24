@@ -83,11 +83,13 @@ const BROWSER_HEADERS = {
   "Referer": "https://hilitcaspi.com/",
 };
 
-// Credentials — fall back to test credentials in dev
-const GROW_USER_ID = process.env.GROW_USER_ID || "e02cfda4ca3d4736";
+// Merchant identifiers are server-only protected values. Never fall back to
+// checked-in identifiers, including after a provider credential rotation.
+const GROW_USER_ID = process.env.GROW_USER_ID?.trim() || "";
 
-// Per-product page codes (production). In dev we use the sandbox pageCode for all.
-const PROD_PAGE_CODE = "b497c06813ac";
+// Preserve the existing shared one-time page via its protected configuration.
+// Plus remains dedicated and must never fall back to this page.
+const PROD_PAGE_CODE = process.env.GROW_PAGE_CODE_DATABASE?.trim() || "";
 
 const PAGE_CODES: Record<string, string> = {
   database: process.env.GROW_PAGE_CODE_DATABASE || PROD_PAGE_CODE,
@@ -530,8 +532,12 @@ export async function approveTransaction(
     : GROW_USER_ID;
   const pageCode = isPlus
     ? process.env.GROW_PAGE_CODE_PLUS?.trim() || ""
-    : product ? (PAGE_CODES[product] ?? GROW_USER_ID) : GROW_USER_ID;
+    : product ? (PAGE_CODES[product] || "") : PROD_PAGE_CODE;
   const approveUrl = isPlus ? GROW_PLUS_APPROVE_URL : GROW_APPROVE_URL;
+
+  // Missing or unknown configuration is not a reason to send an invalid
+  // approval, or to use a merchant identifier in place of a payment page.
+  if (!pageCode || !growUserId) return false;
 
   const params = new URLSearchParams();
   // Required: pageCode and userId

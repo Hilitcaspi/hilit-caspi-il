@@ -12,7 +12,7 @@
 - [x] Update `client/public/grow-sdk/gs.min.js` to point the fetch monkey-patch at local `/api/grow-proxy`
 - [x] Confirm runtime uses fetch only (no XHR) — monkey-patch catches all Meshulam calls
 - [x] Test full wallet open flow in browser — SDK loads + services load ✓; createProcess returns 403 Incapsula (sandbox datacenter IP blocked by Meshulam — expected, not a code issue)
-- [x] Root cause of payment error 701: code used sandbox Grow credentials against secure.meshulam.co.il. Fixed with verified PRODUCTION userId e02cfda4ca3d4736 + wallet pageCode b497c06813ac (server + VITE_), validated by growPayment.live.test.ts
+- [x] Root cause of payment error 701: sandbox Grow credentials were used against secure.meshulam.co.il. Production checkout now uses server-only `GROW_USER_ID` and `GROW_PAGE_CODE_DATABASE`; historical browser merchant configuration has been retired.
 - [x] Save checkpoint & push to GitHub
 
 ## Live DB + Schedulers + Email links (this session)
@@ -3099,3 +3099,10 @@
 - [x] Show exact missing fields and a direct profile-completion action in the personal area
 - [x] Verify the affected account now has one eligible Boost option and no blocker without sending or charging
 - [x] Run 504 tests, TypeScript, build and diff validation
+
+## Grow client credential cleanup — 24.12.2026
+
+- [x] Remove unused merchant identifiers and browser environment access from `GrowWallet`; preserve SDK initialization, UI, quote/createProcess, callbacks, fields and checkout logic.
+- [x] Retire the unrouted `GuideTest` browser-direct payment experiment and redirect to the existing `/guide` server-backed checkout without adding product UI.
+- [x] Replace historical live merchant values in this document with server environment variable names; never store replacement values in client code or documentation.
+- [ ] Parent validation: run the existing tests, TypeScript and build; no provider, browser, database or messaging checks were performed for this cleanup.

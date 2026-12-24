@@ -73,39 +73,10 @@ import {
   type CheckoutOwnerLease,
 } from "@/lib/checkoutSafety";
 
-// ─── Grow config from VITE env vars ──────────────────────────────────────────
+// ─── Grow SDK config ─────────────────────────────────────────────────────────
 const GROW_ENV = "PRODUCTION" as string; // "DEV" for sandbox, "PRODUCTION" for live
 const GROW_VERSION = 1;
 const GROW_PROXY_URL = "https://grow-proxy.hilitcaspi.workers.dev";
-
-const GROW_USER_ID = import.meta.env.VITE_GROW_USER_ID || "e02cfda4ca3d4736";
-
-const PROD_PAGE_CODE = "b497c06813ac";
-const PAGE_CODES: Record<string, string> = {
-  database: import.meta.env.VITE_GROW_PAGE_CODE_DATABASE || PROD_PAGE_CODE,
-  guide: import.meta.env.VITE_GROW_PAGE_CODE_GUIDE || PROD_PAGE_CODE,
-  course: import.meta.env.VITE_GROW_PAGE_CODE_COURSE || PROD_PAGE_CODE,
-  coaching: import.meta.env.VITE_GROW_PAGE_CODE_COACHING || PROD_PAGE_CODE,
-  coaching_mas:
-    import.meta.env.VITE_GROW_PAGE_CODE_COACHING_MAS || PROD_PAGE_CODE,
-  personal_matchmaking:
-    import.meta.env.VITE_GROW_PAGE_CODE_PERSONAL_MATCHMAKING || PROD_PAGE_CODE,
-  session: import.meta.env.VITE_GROW_PAGE_CODE_SESSION || PROD_PAGE_CODE,
-  bundle_tubav: import.meta.env.VITE_GROW_PAGE_CODE_DATABASE || PROD_PAGE_CODE,
-  bundle_new_year:
-    import.meta.env.VITE_GROW_PAGE_CODE_DATABASE || PROD_PAGE_CODE,
-  bundle_november:
-    import.meta.env.VITE_GROW_PAGE_CODE_DATABASE || PROD_PAGE_CODE,
-  match_boost:
-    import.meta.env.VITE_GROW_PAGE_CODE_MATCH_BOOST ||
-    import.meta.env.VITE_GROW_PAGE_CODE_DATABASE ||
-    PROD_PAGE_CODE,
-  live_october:
-    import.meta.env.VITE_GROW_PAGE_CODE_LIVE_OCTOBER ||
-    import.meta.env.VITE_GROW_PAGE_CODE_DATABASE ||
-    PROD_PAGE_CODE,
-  plus: import.meta.env.VITE_GROW_PAGE_CODE_PLUS || "",
-};
 
 const PRODUCT_CONFIGS: Record<
   string,
