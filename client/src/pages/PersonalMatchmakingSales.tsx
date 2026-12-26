@@ -23,7 +23,7 @@ export default function PersonalMatchmakingSales() {
   const [showSticky, setShowSticky] = useState(false);
   const [requestedCoupon, setRequestedCoupon] = useState(() => {
     const code = normalizePersonalMatchmakingCouponCode(new URLSearchParams(window.location.search).get("coupon") || undefined);
-    return code && ["DATABASE299", "DATABASE10", "CLICK10", "MATCH500", "MATCH800"].includes(code) ? code : undefined;
+    return code && ["DATABASE299", "DATABASE10", "CLICK10", "MATCH500", "MATCH800", "LOVE20"].includes(code) ? code : undefined;
   });
   const [entry] = useState(() => {
     const params = new URLSearchParams(window.location.search);

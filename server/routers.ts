@@ -126,6 +126,8 @@ import { getDatabaseDemographics } from "./databaseDemographics";
 import { assertGrowCheckoutAvailable, issueGrowCheckoutIntent, requireGrowCheckoutIntent } from "./growCheckoutAuthorization";
 import { enforceGrowPaymentRateLimit, growPaymentProcedureRateLimit } from "./growPaymentRateLimit";
 import { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } from "../shared/growApiSecurity";
+import { outageRecoveryRouter } from "./outageRecoveryRouter";
+import { isOutagePriceCode, requireOutagePriceWindow, validateOutageRecoveryPrice } from "./outageRecoveryPricing";
 
 // ─── Payment log ring buffer (in-memory, last 200 entries) ─────────────────────
 const PAYMENT_LOG_BUFFER: string[] = [];
@@ -708,6 +710,7 @@ export async function generateMatchesForSingle(singleId: number, gender: "female
 export const appRouter = router({
   personalMatchmaking: personalMatchmakingRouter,
   clickMap: clickMapRouter,
+  outageRecovery: outageRecoveryRouter,
   system: systemRouter,
   serviceHealth: router({
     check: publicProcedure.query(() => getServiceHealth()),
@@ -8033,6 +8036,16 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
       }))
       .mutation(async ({ input }) => {
         const requested = input.code.trim().toUpperCase();
+        if (isOutagePriceCode(requested)) {
+          if (input.product === "personal_matchmaking" && input.email) {
+            try {
+              const { quotePersonalMatchmaking } = await import("./personalMatchmakingQuote");
+              const quote = await quotePersonalMatchmaking({ email: input.email, personalToken: input.personalToken, couponCode: requested, launchRequested: false });
+              return { valid: true as const, code: requested, discountPercent: 20, discountAmount: undefined, fixedPrice: quote.amountAgorot / 100 };
+            } catch { return { valid: false as const, error: "הטבת LOVE20 אינה זמינה כרגע. לא נפתח תשלום במחיר אחר." }; }
+          }
+          return validateOutageRecoveryPrice({ code: requested, product: input.product });
+        }
         const { validatePersonalMatchmakingTimedCoupon } = await import("../shared/personalMatchmakingLaunch");
         const personalCoupon = validatePersonalMatchmakingTimedCoupon(input);
         if (personalCoupon) return personalCoupon;
@@ -8501,6 +8514,9 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         }, async () => {
         // This callback runs only for a NEW reservation. Replays keep the exact
         // original provider process, rather than changing its price or eligibility.
+        const outagePrice = isOutagePriceCode(reservedCode)
+          ? await validateOutageRecoveryPrice({ code: reservedCode, product: input.product }) : null;
+        if (outagePrice && !outagePrice.valid) throw new TRPCError({ code: "PRECONDITION_FAILED", message: outagePrice.error });
         let sessionUpgradeFixedPrice: number | undefined;
         if (reservedCode === "MEET10") {
           const { validateSessionUpgradeCoupon } = await import("./sessionUpgradeOffers");
@@ -8533,6 +8549,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
             matchId: input.boostMatchId,
             entryChannel: input.boostEntryChannel,
             diagnosticTest,
+            couponCode: outagePrice?.valid ? reservedCode : undefined,
           });
           preparedBoostRequestId = prepared.requestId;
           preparedBoostCheckoutReference = prepared.checkoutReference;
@@ -8711,9 +8728,10 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         // derive 269.10 through generic whole-shekel coupon rounding.
         if (validatedRecoveryCode) finalSum = recoveryFixedPrice;
         if (choose50FixedPrice !== undefined) finalSum = choose50FixedPrice;
+        if (outagePrice?.valid) finalSum = outagePrice.fixedPrice;
         if (personalQuote) finalSum = personalQuote.amountAgorot / 100;
         if (sessionUpgradeFixedPrice !== undefined) finalSum = sessionUpgradeFixedPrice;
-        if (input.couponCode && db && !personalQuote && sessionUpgradeFixedPrice === undefined && choose50FixedPrice === undefined && !validatedRecoveryCode && input.product !== "plus" && input.product !== "match_boost" && reservedCode !== "LIVE" && reservedCode !== "LIVE48" && reservedCode !== "LIVEPLUS" && reservedCode !== "FRIENDS" && reservedCode !== "TEST1") {
+        if (input.couponCode && db && !personalQuote && !isOutagePriceCode(reservedCode) && sessionUpgradeFixedPrice === undefined && choose50FixedPrice === undefined && !validatedRecoveryCode && input.product !== "plus" && input.product !== "match_boost" && reservedCode !== "LIVE" && reservedCode !== "LIVE48" && reservedCode !== "LIVEPLUS" && reservedCode !== "FRIENDS" && reservedCode !== "TEST1") {
           const { discountCodes } = await import("../drizzle/schema");
           const [code] = await db.select().from(discountCodes)
             .where(eq(discountCodes.code, reservedCode!))
@@ -8907,6 +8925,12 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           }
         }
         try {
+          if (outagePrice?.valid) {
+            const currentWindow = await requireOutagePriceWindow();
+            if (currentWindow.startedAt !== outagePrice.marker.startedAt || currentWindow.endsAt !== outagePrice.marker.endsAt) {
+              throw new TRPCError({ code: "PRECONDITION_FAILED", message: "חלון ההטבה השתנה. לא נפתח תהליך תשלום חדש." });
+            }
+          }
           // Reserve ownership durably before this POST. A transport error is
           // ambiguous and must not release a second payable process.
           providerCreateStarted = true;

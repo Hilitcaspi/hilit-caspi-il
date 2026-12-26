@@ -19,12 +19,14 @@ import { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } from "@share
 import { useState, useCallback, useEffect, useRef, useId } from "react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Loader2 } from "lucide-react";
+import OutageInterestForm from "@/components/OutageInterestForm";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { gaBeginCheckout } from "@/lib/ga";
 import { trackInitiateCheckout } from "@/lib/metaPixel";
+import { resolveOutageRecoveryPrefill } from "@/lib/outageRecoveryCoupon";
 import {
   rememberPersonalMatchmakingCheckoutProof,
   personalMatchmakingQuoteInput,
@@ -447,7 +449,7 @@ export default function GrowWallet({
   prefillEmail,
   prefillPhone,
   customerGender,
-  prefillCoupon,
+  prefillCoupon: suppliedPrefillCoupon,
   onSuccess,
   onFailure,
   termsPath,
@@ -461,6 +463,11 @@ export default function GrowWallet({
   onFreeAccessCode,
   plusConsents,
 }: GrowWalletProps) {
+  const prefillCoupon = resolveOutageRecoveryPrefill({
+    search: window.location.search,
+    prefillCoupon: suppliedPrefillCoupon,
+    isResume: Boolean(personalMatchmakingResume || registrationResumeToken),
+  });
   const [name, setName] = useState(prefillName || "");
   const [email, setEmail] = useState(prefillEmail || "");
   const [phone, setPhone] = useState(prefillPhone || "");
@@ -518,8 +525,12 @@ export default function GrowWallet({
 
   // Recognize server-priced MATCH upgrades from the quote, including immutable
   // resumed processes. A zero-discount legacy quote must never claim the new 10%.
+  const currentQuoteCoupon = (boundQuote ? checkoutAttemptRef.current?.couponCode : personalMatchmakingResume?.couponCode) ?? quoteInput.couponCode;
   const isSessionUpgradeQuote = Boolean(currentMatchmakingQuote && !currentMatchmakingQuote.launchActive &&
+    ["MATCH500", "MATCH800"].includes(currentQuoteCoupon || "") &&
     [50000, 80000].includes(currentMatchmakingQuote.databaseCreditAgorot));
+  const isOutageRecoveryQuote = Boolean(currentMatchmakingQuote && !currentMatchmakingQuote.launchActive && currentQuoteCoupon === "LOVE20");
+  const isOutageRecoveryCoupon = quoteInput.couponCode === "LOVE20";
   const isSessionUpgradeCoupon = ["MATCH500", "MATCH800"].includes(quoteInput.couponCode || "");
   const isClickDecemberCoupon = quoteInput.couponCode === "CLICK10" && isPersonalMatchmakingClickDecemberActive();
   const isClickDecemberQuote = Boolean(currentMatchmakingQuote && !currentMatchmakingQuote.launchActive &&
@@ -1621,23 +1632,7 @@ export default function GrowWallet({
 
   if (GROW_API_CHECKOUT_SUSPENDED) {
     return (
-      <section
-        className="grow-wallet-container rounded-2xl border border-[#d8cde8] bg-[#f5f0fa] p-6 text-[#191265] shadow-sm"
-        dir="rtl"
-        aria-labelledby={`gw-suspended-${instanceId}`}
-      >
-        <h3 id={`gw-suspended-${instanceId}`} className="mb-3 text-xl font-bold">
-          התשלום אינו זמין כרגע
-        </h3>
-        <p className="mb-5 text-sm leading-7" role="status">{GROW_API_SUSPENSION_MESSAGE}</p>
-        <button
-          type="button"
-          disabled
-          className="w-full rounded-2xl bg-[#e6dff0] px-4 py-3 font-bold text-[#655581] cursor-not-allowed"
-        >
-          התשלום מושהה עד לחידוש השירות
-        </button>
-      </section>
+      <OutageInterestForm key={product} product={product} prefillName={name} prefillEmail={email} prefillPhone={phone} />
     );
   }
 
@@ -1739,6 +1734,8 @@ export default function GrowWallet({
           </div>
           {isSessionUpgradeCoupon || isSessionUpgradeQuote ?
             <p className="mt-2 text-xs leading-6 text-[#746d7c]">קוד השדרוג הוזן בשדה הקופון הקיים. הקיזוז וההנחה שאושרו מופיעים בסיכום הקופה; המחיר הסופי נקבע בהצעת השרת. הכניסה למאגר כלולה במסלול לאחר אישור התשלום, ללא תשלום נוסף.</p> :
+            isOutageRecoveryCoupon || isOutageRecoveryQuote ?
+              <p className="mt-2 text-xs leading-6 text-[#746d7c]">קוד LOVE20 הוא מחווה בעקבות התקלה, עד סוף יום שלישי, 29.12, לפי שעון ישראל. תוקף ההטבה, הקיזוז והמחיר הסופי נבדקים בשרת ומופיעים בסיכום הקופה. אין שילוב אוטומטי עם קוד נוסף.</p> :
             isClickDecemberCoupon ?
               <p className="mt-2 text-xs leading-6 text-[#746d7c]">קוד CLICK10 וגם CLICK מעניקים 10% הנחה על קליק אישי עד {PERSONAL_MATCHMAKING_CLICK_DECEMBER_END_TEXT}: 2,295 ₪ במקום 2,550 ₪, לאחר אימות בקופה. ללא מייל אימות וללא שילוב קוד נוסף.</p> :
               <p className="mt-2 text-xs leading-6 text-[#746d7c]">קוד DATABASE299 מקזז 299 ₪ ללא מייל אימות. {isPersonalMatchmakingLaunchActive() && <>עד {PERSONAL_MATCHMAKING_LAUNCH_END_TEXT}, DATABASE10 מקזז 299 ₪ ומעניק 10% נוספים על היתרה; CLICK10 וגם CLICK מעניקים 10% הנחה. </>}אפשר לשלם ישירות. הכניסה למאגר כלולה במסלול לאחר אישור התשלום.</p>}
@@ -1924,7 +1921,7 @@ export default function GrowWallet({
               <dl className="mt-3 space-y-2 text-sm">
                 <div className="flex items-start justify-between gap-3"><dt>מחיר המסלול</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.amountAgorot < currentMatchmakingQuote.baseAgorot ? <del className="text-[#746d7c]">{formatPersonalMatchmakingMoney(currentMatchmakingQuote.baseAgorot)}</del> : formatPersonalMatchmakingMoney(currentMatchmakingQuote.baseAgorot)}</dd></div>
                 <div className="flex items-start justify-between gap-3"><dt>{currentMatchmakingQuote.databaseCreditAgorot === 50000 ? "קיזוז פגישת ההיכרות" : currentMatchmakingQuote.databaseCreditAgorot === 80000 ? "קיזוז הפגישה והמאגר יחד" : "קיזוז מאגר במסגרת ההטבה"}</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.databaseCreditAgorot > 0 ? "−" : ""}{formatPersonalMatchmakingMoney(currentMatchmakingQuote.databaseCreditAgorot)}</dd></div>
-                {(currentMatchmakingQuote.launchDiscountAgorot > 0 || currentMatchmakingQuote.launchActive) && <div className="flex items-start justify-between gap-3"><dt>{isSessionUpgradeQuote ? "10% הנחה נוספת על היתרה" : isClickDecemberQuote ? "10% הנחת CLICK10" : currentMatchmakingQuote.launchDiscountAgorot > 0 ? "10% הנחת השקה על היתרה" : "הנחת השקה"}</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.launchDiscountAgorot > 0 ? "−" : ""}{formatPersonalMatchmakingMoney(currentMatchmakingQuote.launchDiscountAgorot)}</dd></div>}
+                {(currentMatchmakingQuote.launchDiscountAgorot > 0 || currentMatchmakingQuote.launchActive) && <div className="flex items-start justify-between gap-3"><dt>{isOutageRecoveryQuote ? "20% בעקבות התקלה" : isSessionUpgradeQuote ? "10% הנחה נוספת על היתרה" : isClickDecemberQuote ? "10% הנחת CLICK10" : currentMatchmakingQuote.launchDiscountAgorot > 0 ? "10% הנחת השקה על היתרה" : "הנחת השקה"}</dt><dd className="whitespace-nowrap">{currentMatchmakingQuote.launchDiscountAgorot > 0 ? "−" : ""}{formatPersonalMatchmakingMoney(currentMatchmakingQuote.launchDiscountAgorot)}</dd></div>}
                 <div className="flex items-start justify-between gap-3 border-t border-[#ded5eb] pt-3 font-bold"><dt>סה״כ לתשלום</dt><dd className="whitespace-nowrap text-xl">{formatPersonalMatchmakingMoney(currentMatchmakingQuote.amountAgorot)}</dd></div>
               </dl>
               <p className="mt-3 text-sm font-bold">המסלול שאושר: לפחות {currentMatchmakingQuote.proposalTarget} הצעות אישיות ופגישה של 60 דקות עם הילית.</p>

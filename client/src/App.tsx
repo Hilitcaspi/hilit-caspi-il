@@ -14,6 +14,7 @@ import ClientSeoHead from "@/components/ClientSeoHead";
 import PrivacyFooter from "@/components/PrivacyFooter";
 import PageScrollReset from "@/components/PageScrollReset";
 import BackToTop from "@/components/BackToTop";
+import OutageRecoveryPopup from "@/components/OutageRecoveryPopup";
 import { isClickMapPath, clickMapNavigationRequiresReload } from "@shared/clickMapPrivacy";
 
 // Eagerly loaded (critical path)
@@ -445,6 +446,7 @@ function HeRouter() {
       </Suspense>
       <PrivacyFooter />
       <ContextualUpsell />
+      <OutageRecoveryPopup />
       <BackToTop />
     </>
   );

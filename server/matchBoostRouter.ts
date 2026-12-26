@@ -27,6 +27,7 @@ import { recordProposalEmailResults } from "./matchDeliveryLog";
 import { isBoostExcludedProfile, loadBoostExclusionAnchors, type BoostExclusionAnchors } from "./boostExclusions";
 import { BOOST_CANDIDATE_NOTE_MARKER, REGULAR_REVIEW_NOTE_MARKER, isBoostCandidate, isBoostScore, isRegularReviewScore, regularReviewNotes } from "../shared/boostScorePolicy";
 import { resolvePlusServiceCycle } from "../shared/plusServiceCycle";
+import { calculateOutageRecoveryPrice, isOutagePriceCode, requireOutagePriceWindow } from "./outageRecoveryPricing";
 export { BOOST_CANDIDATE_NOTE_MARKER, MIN_BOOST_SCORE, MAX_BOOST_SCORE } from "../shared/boostScorePolicy";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -34,6 +35,14 @@ export const BOOST_PRICE_AGOROT = 1990;
 const LEGACY_BOOST_PRICE_AGOROT = 1999;
 const MAX_BOOST_OPTIONS = 6;
 export const BOOST_CONSENT_VERSION = "2026-08-29-v2";
+export const OUTAGE_BOOST_PRICE_AGOROT = calculateOutageRecoveryPrice(BOOST_PRICE_AGOROT).amountAgorot;
+/** The discounted amount needs a signed reference AND the immutable paid request. */
+export function isPaidBoostPaymentAmountAllowed(amountAgorot: number, request: { source?: string; amountAgorot?: number } | null, hasBoundReference: boolean) {
+  if (request?.amountAgorot === OUTAGE_BOOST_PRICE_AGOROT || amountAgorot === OUTAGE_BOOST_PRICE_AGOROT) {
+    return hasBoundReference && request?.source === "paid" && request.amountAgorot === OUTAGE_BOOST_PRICE_AGOROT && amountAgorot === OUTAGE_BOOST_PRICE_AGOROT;
+  }
+  return [BOOST_PRICE_AGOROT, LEGACY_BOOST_PRICE_AGOROT].some(amount => Math.abs(amountAgorot - amount) <= 1);
+}
 const OPEN_BOOST_STATUSES = ["paid", "queued", "reviewing"] as const;
 /**
  * The Plus service cycle is computed from the original activation (30-day windows), exactly like
@@ -663,6 +672,8 @@ export async function preparePaidBoostCheckout(input: {
   matchId?: number;
   /** TEST1 only: validate eligibility without creating a request, consent event, or match activity. */
   diagnosticTest?: boolean;
+  /** Parent checkout supplies only the dedicated server-validated recovery code. */
+  couponCode?: string;
 }) {
   const { db, single } = await getVerifiedSingle(input.email, input.token);
   const context = await loadBoostContext(db, single);
@@ -685,6 +696,8 @@ export async function preparePaidBoostCheckout(input: {
   }
 
   const now = Date.now();
+  const outage = isOutagePriceCode(input.couponCode);
+  if (outage) await requireOutagePriceWindow(now);
   const idempotencyKey = `paid-checkout:${single.id}:${crypto.randomUUID()}`;
   const requestId = await db.transaction(async (tx: any) => {
     const [insertResult] = await tx.insert(matchBoostRequests).values({
@@ -693,7 +706,7 @@ export async function preparePaidBoostCheckout(input: {
       source: "paid",
       entryChannel: input.entryChannel || "unknown",
       status: "awaiting_payment",
-      amountAgorot: BOOST_PRICE_AGOROT,
+      amountAgorot: outage ? OUTAGE_BOOST_PRICE_AGOROT : BOOST_PRICE_AGOROT,
       idempotencyKey,
       requestedAt: now,
       expiresAt: now + 30 * 60 * 1000,
@@ -744,7 +757,8 @@ export async function fulfillPaidBoostPayment(input: {
 }) {
   const db = await getDb();
   if (!db) throw new Error("DB unavailable");
-  if (![BOOST_PRICE_AGOROT, LEGACY_BOOST_PRICE_AGOROT].some(amount => Math.abs(input.amountAgorot - amount) <= 1)) {
+  if (![BOOST_PRICE_AGOROT, LEGACY_BOOST_PRICE_AGOROT].some(amount => Math.abs(input.amountAgorot - amount) <= 1) &&
+    !(input.amountAgorot === OUTAGE_BOOST_PRICE_AGOROT && input.checkoutReference)) {
     throw new Error(`Unexpected Boost payment amount: ${input.amountAgorot}`);
   }
   const normalizedEmail = normalizeEmail(input.email);
@@ -765,6 +779,7 @@ export async function fulfillPaidBoostPayment(input: {
       eq(matchBoostRequests.source, "paid"),
     )).limit(1);
     if (!request) throw new Error("Bound Boost checkout was not found");
+    if (!isPaidBoostPaymentAmountAllowed(input.amountAgorot, request, true)) throw new Error("Boost amount does not match the original checkout");
     if (["paid", "queued", "reviewing", "approved", "rejected"].includes(request.status) || (request.status === "refunded" && request.paidAt)) {
       return {
         success: true,
@@ -783,6 +798,9 @@ export async function fulfillPaidBoostPayment(input: {
     )).orderBy(desc(matchBoostRequests.requestedAt)).limit(1);
   }
   if (!request) throw new Error(`No pending Boost checkout found for ${normalizedEmail}`);
+  const reference = input.checkoutReference && parseBoostCheckoutReference(input.checkoutReference);
+  const boundReference = Boolean(reference && reference.singleId === single.id && reference.requestId === request.id);
+  if (!isPaidBoostPaymentAmountAllowed(input.amountAgorot, request, boundReference)) throw new Error("Boost amount does not match the original checkout");
   if (request.status === "approved" && request.fulfilledAt) {
     return { success: true, delivered: true, creditAvailable: false, requestId: request.id, alreadyProcessed: true };
   }

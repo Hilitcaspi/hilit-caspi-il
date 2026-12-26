@@ -797,10 +797,20 @@ async function startServer() {
         limit: 30,
         minMarketingGapHours: settings.minMarketingGapHours,
       });
+      // Prepared outage campaign only. This call cannot claim or send: exact
+      // payload/audience approval and production adapters are deliberately absent.
+      // The existing verified owner and feature flag remain mandatory.
+      const { processOutageRecoveryCampaign } = await import("../outageRecoveryCampaign");
+      const outageRecovery = await processOutageRecoveryCampaign({
+        featureEnabled: settings.isEnabled === true,
+        managedTaskVerified: isCron,
+        taskUid: isCron ? taskUid : undefined,
+        dryRun: true,
+      });
       const now = Date.now();
       await db.update(lifecycleMarketingSettings).set({ updatedAt: now })
         .where(eq(lifecycleMarketingSettings.id, settings.id));
-      res.json({ success: true, enabled: true, recoveryQueued, sent, matchReminderEmails, postSessionJourney });
+      res.json({ success: true, enabled: true, recoveryQueued, sent, matchReminderEmails, postSessionJourney, outageRecovery });
     } catch (err) {
       console.error("[LifecycleAutomation] Error:", err);
       void sendErrorAlert({ source: "express:lifecycle-automation", error: err, context: { route: req.path } });

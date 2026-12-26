@@ -7,6 +7,8 @@ import { hasActivePlusCouponEntitlement } from "./couponPolicy";
 import { calculatePersonalMatchmakingPrice, isPersonalMatchmakingClickDecemberActive, isPersonalMatchmakingLaunchActive, normalizePersonalMatchmakingCouponCode, PERSONAL_MATCHMAKING_CLICK_DECEMBER, PERSONAL_MATCHMAKING_LAUNCH, type PersonalMatchmakingPrice, type PersonalMatchmakingQuote } from "../shared/personalMatchmakingLaunch";
 import { isSessionUpgradeCode, SESSION_UPGRADE_OFFERS } from "../shared/sessionUpgradeOffers";
 import { assertSessionUpgradeEligibility } from "./sessionUpgradeOffers";
+import { calculateOutageRecoveryPrice, isOutagePriceCode, outageCreditAmount, requireOutagePriceWindow, validOutagePriceWindow, type OutageCreditKind, type OutagePriceMarker } from "./outageRecoveryPricing";
+import { readOutagePromotion } from "./outageRecovery";
 
 export const PERSONAL_CODES = ["CLICK", "CLICK10", "DATABASE299", "DATABASE10", "MATCH500", "MATCH800"] as const;
 export type PersonalQuoteInput = { email: string; personalToken?: string; couponCode?: string; launchRequested: boolean };
@@ -27,6 +29,8 @@ export interface PersonalQuoteClaims extends PersonalMatchmakingPrice {
   sessionUpgradeDiscountAgorot?: number;
   /** Separate CLICK-only restoration; absent on legacy quotes and never Plus authority. */
   clickDecemberDiscountAgorot?: number;
+  /** Independent, immutable approved recovery window ending Tuesday. */
+  outageRecovery?: OutagePriceMarker;
 }
 function secret() {
   const value = process.env.JWT_SECRET;
@@ -53,6 +57,16 @@ export function verifyPersonalQuote(token: string, email: string, personalToken?
       claims.emailHmac !== personalIdentityHmac(email) || claims.identityHmac !== personalIdentityHmac(email, personalToken) ||
       !Number.isSafeInteger(claims.amountAgorot) || claims.amountAgorot <= 0 || !Number.isSafeInteger(claims.expiresAt) ||
       (couponCode !== undefined && normalizePersonalMatchmakingCouponCode(couponCode) !== claims.couponCode)) throw new Error();
+    if (isOutagePriceCode(claims.couponCode)) {
+      const marker = claims.outageRecovery;
+      if (!marker || !validOutagePriceWindow(marker, claims.issuedAt)) throw new Error();
+      const price = calculateOutageRecoveryPrice(PERSONAL_MATCHMAKING_LAUNCH.baseAgorot, outageCreditAmount(marker.creditKind));
+      if (claims.baseAgorot !== price.baseAgorot || claims.databaseCreditAgorot !== price.creditAgorot || claims.launchDiscountAgorot !== price.discountAgorot ||
+        claims.amountAgorot !== price.amountAgorot || claims.launchActive !== false || claims.priorityMeeting !== false || claims.proposalTarget !== 5 ||
+        claims.publicDatabaseCredit !== undefined || claims.sessionUpgradeCreditAgorot !== undefined || claims.sessionUpgradeDiscountAgorot !== undefined ||
+        claims.clickDecemberDiscountAgorot !== undefined || !Number.isSafeInteger(claims.issuedAt) || claims.expiresAt <= claims.issuedAt ||
+        claims.expiresAt > Math.min(claims.issuedAt + PERSONAL_MATCHMAKING_LAUNCH.quoteTtlMs, marker.endsAt)) throw new Error();
+    } else if (claims.outageRecovery !== undefined) throw new Error();
     if (claims.clickDecemberDiscountAgorot !== undefined) {
       if (claims.couponCode !== "CLICK10" || claims.clickDecemberDiscountAgorot !== PERSONAL_MATCHMAKING_CLICK_DECEMBER.discountAgorot ||
         claims.baseAgorot !== PERSONAL_MATCHMAKING_LAUNCH.baseAgorot || claims.databaseCreditAgorot !== 0 ||
@@ -118,6 +132,7 @@ function hasPublicDatabase10Credit(code: string, now: number) {
 
 export async function quotePersonalMatchmaking(input: PersonalQuoteInput, now = Date.now()): Promise<PersonalMatchmakingQuote> {
   const code = normalizePersonalMatchmakingCouponCode(input.couponCode);
+  if (isOutagePriceCode(code)) return quoteOutagePersonalMatchmaking(input, now);
   if (code && !(PERSONAL_CODES as readonly string[]).includes(code)) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "קוד ההטבה אינו תקף לקליק אישי. אין שילוב עם קופון אחר" });
   }
@@ -164,6 +179,40 @@ export async function quotePersonalMatchmaking(input: PersonalQuoteInput, now = 
   return { ...price, expiresAt, requiresIdentityVerification, quoteToken: requiresIdentityVerification ? "" : signPersonalQuote(claims) };
 }
 
+async function verifiedOutageCredit(email: string, kind: OutageCreditKind, now: number) {
+  if (kind === "none") return;
+  const { getSessionUpgradeEligibility } = await import("./sessionUpgradeOffers");
+  const evidence = await getSessionUpgradeEligibility(email, now);
+  if (evidence.hasClick || (kind === "database" && !evidence.paidDatabase) ||
+    (kind === "session" && !evidence.sessionPaid) || (kind === "session_database" && (!evidence.sessionPaid || !evidence.paidDatabase))) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "הזכאות לקיזוז השתנתה. יש לבקש הצעת מחיר חדשה" });
+  }
+}
+
+async function quoteOutagePersonalMatchmaking(input: PersonalQuoteInput, now: number): Promise<PersonalMatchmakingQuote> {
+  const marker = await requireOutagePriceWindow(now);
+  const state = await readOutagePromotion(now);
+  let kind: OutageCreditKind = "none";
+  // This is an approved pricing policy, never a client flag or a second coupon.
+  if ((state as { pricingPolicy?: string }).pricingPolicy === "after_verified_credit") {
+    const { getSessionUpgradeEligibility } = await import("./sessionUpgradeOffers");
+    const evidence = await getSessionUpgradeEligibility(input.email, now);
+    if (!evidence.hasClick) kind = evidence.sessionPaid ? (evidence.paidDatabase ? "session_database" : "session") : evidence.paidDatabase ? "database" : "none";
+  }
+  let member: Awaited<ReturnType<typeof verifiedPersonalMember>> = null;
+  try { member = await verifiedPersonalMember(input.email, input.personalToken, now); }
+  catch (error) { if (!(error instanceof TRPCError) || error.code !== "FORBIDDEN") throw error; }
+  const calculated = calculateOutageRecoveryPrice(PERSONAL_MATCHMAKING_LAUNCH.baseAgorot, outageCreditAmount(kind));
+  const price: PersonalMatchmakingPrice = { baseAgorot: calculated.baseAgorot, databaseCreditAgorot: calculated.creditAgorot,
+    launchDiscountAgorot: calculated.discountAgorot, amountAgorot: calculated.amountAgorot, proposalTarget: 5, priorityMeeting: false, launchActive: false };
+  const expiresAt = Math.min(now + PERSONAL_MATCHMAKING_LAUNCH.quoteTtlMs, marker.endsAt);
+  const claims: PersonalQuoteClaims = { ...price, version: PERSONAL_MATCHMAKING_LAUNCH.policyVersion, id: randomUUID(),
+    emailHmac: personalIdentityHmac(input.email), identityHmac: personalIdentityHmac(input.email, input.personalToken),
+    verifiedSingleId: member?.singleId ?? null, issuedAt: now, expiresAt, couponCode: "LOVE20",
+    outageRecovery: { ...marker, creditKind: kind } };
+  return { ...price, expiresAt, requiresIdentityVerification: false, quoteToken: signPersonalQuote(claims) };
+}
+
 export async function preparePersonalMatchmakingOrder(claims: PersonalQuoteClaims, input: { email: string; fullName: string; phone?: string; personalToken?: string; trackingToken: string }, now = Date.now()): Promise<string> {
   if (claims.expiresAt <= now || claims.issuedAt > now ||
     (claims.clickDecemberDiscountAgorot !== undefined && !isPersonalMatchmakingClickDecemberActive(now)) ||
@@ -173,9 +222,16 @@ export async function preparePersonalMatchmakingOrder(claims: PersonalQuoteClaim
   // Called only by the reservation-winning new-order callback. Parsing an old
   // signed quote for an existing process must never reprice or recheck eligibility.
   if (isSessionUpgradeCode(claims.couponCode)) await assertSessionUpgradeEligibility(input.email, claims.couponCode, now);
+  if (claims.outageRecovery) {
+    const current = await requireOutagePriceWindow(now);
+    if (current.startedAt !== claims.outageRecovery.startedAt || current.endsAt !== claims.outageRecovery.endsAt) {
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "חלון ההטבה השתנה. יש לבקש הצעת מחיר חדשה" });
+    }
+    await verifiedOutageCredit(input.email, claims.outageRecovery.creditKind, now);
+  }
   const member = claims.verifiedSingleId ? await verifiedPersonalMember(input.email, input.personalToken, now) : null;
   const publicDatabaseCredit = (claims.publicDatabaseCredit === true && claims.couponCode === "DATABASE299") ||
-    (claims.launchActive && hasPublicDatabase10Credit(claims.couponCode, claims.issuedAt)) || isSessionUpgradeCode(claims.couponCode);
+    (claims.launchActive && hasPublicDatabase10Credit(claims.couponCode, claims.issuedAt)) || isSessionUpgradeCode(claims.couponCode) || Boolean(claims.outageRecovery);
   if (claims.verifiedSingleId && (member?.singleId !== claims.verifiedSingleId ||
     (claims.databaseCreditAgorot > 0 && !publicDatabaseCredit && !member.paidDatabase) || (claims.priorityMeeting && !member.paidPlus))) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "הזכאות השתנתה. יש לאמת הצעת מחיר חדשה" });
