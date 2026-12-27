@@ -441,7 +441,7 @@ async function sendScheduledEmail({
 /**
  * Inject tracking pixel and wrap CTA links with click tracking for a given emailLogId
  */
-function injectEmailTracking(html: string, emailLogId: number): string {
+function injectEmailTracking(html: string, emailLogId: number, normalizeBoostLinks = false): string {
   const base = SITE_BASE;
   // 1. Inject open-tracking pixel just before </body>
   const pixel = `<img src="${base}/api/email/open/${emailLogId}" width="1" height="1" alt="" style="display:none;border:0;width:1px;height:1px;" />`;
@@ -452,7 +452,10 @@ function injectEmailTracking(html: string, emailLogId: number): string {
     if (url.includes('/unsubscribe') || url.includes('/api/email/') || url.startsWith('mailto:') || url.startsWith('tel:')) {
       return match;
     }
-    const trackedUrl = `${base}/api/email/click/${emailLogId}?url=${encodeURIComponent(url)}`;
+    // Only refreshed Boost invitations need escaped query separators decoded.
+    // Preserve all other journeys' existing tracking behavior in this release.
+    const destination = normalizeBoostLinks ? url.replace(/&amp;/g, "&") : url;
+    const trackedUrl = `${base}/api/email/click/${emailLogId}?url=${encodeURIComponent(destination)}`;
     return `<a ${before}href="${trackedUrl}"${after}>`;
   });
   return html;
@@ -747,18 +750,34 @@ export async function processPendingEmails(options: { minMarketingGapHours?: num
       if (isMarketing) await releaseRecipientMarketingLock(db, entry.recipientEmail, entry.id, now);
       continue;
     }
-    // Inject open pixel + click tracking before sending
-    const trackedHtml = injectEmailTracking(entry.htmlBody, entry.id);
     let delivered = false;
+    let cancelledBeforeDelivery = false;
     try {
+      let content = { subject: entry.subject, htmlBody: entry.htmlBody, textBody: entry.textBody ?? "" };
+      if (entry.journeyKey.startsWith("boost_opportunity_v1:")) {
+        const { refreshBoostOpportunityEmailForDelivery } = await import("./lifecycleEmailQueue");
+        const refreshed = await refreshBoostOpportunityEmailForDelivery(db, entry);
+        if (!refreshed || "cancellationReason" in refreshed) {
+          cancelledBeforeDelivery = true;
+          await db.update(emailLog).set({
+            status: "cancelled",
+            errorMessage: refreshed?.cancellationReason || "boost_option_unavailable",
+            sentAt: Date.now(),
+          }).where(eq(emailLog.id, entry.id));
+          continue;
+        }
+        content = refreshed.content;
+      }
+      // Tracking is applied only after refreshing the same verified card.
+      const trackedHtml = injectEmailTracking(content.htmlBody, entry.id, entry.journeyKey.startsWith("boost_opportunity_v1:"));
       delivered = await sendScheduledEmail({
         db,
         emailLogId: entry.id,
         email: entry.recipientEmail,
         firstName: entry.recipientName ?? "",
-        subject: entry.subject,
+        subject: content.subject,
         htmlBody: trackedHtml,
-        textBody: entry.textBody ?? "",
+        textBody: content.textBody,
         journeyKey: entry.journeyKey,
         emailIndex: entry.emailIndex,
       });
@@ -774,7 +793,7 @@ export async function processPendingEmails(options: { minMarketingGapHours?: num
           db,
           entry.recipientEmail,
           entry.id,
-          Date.now() + minMarketingGapMs,
+          cancelledBeforeDelivery ? Date.now() : Date.now() + minMarketingGapMs,
         );
       }
     }

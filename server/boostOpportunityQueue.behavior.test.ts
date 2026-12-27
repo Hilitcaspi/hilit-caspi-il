@@ -14,7 +14,7 @@ vi.mock("./vibrate", () => ({ sendSMS: external.provider }));
 vi.mock("./matchSms", () => ({ sendInitialMatchSmsOnce: external.provider }));
 vi.mock("./matchProposalEmail", () => ({ sendMatchProposalEmail: external.provider }));
 
-import { processBoostOpportunityEmails } from "./lifecycleEmailQueue";
+import { processBoostOpportunityEmails, refreshBoostOpportunityEmailForDelivery } from "./lifecycleEmailQueue";
 import { BOOST_CONSENT_VERSION, getEligibleBoostOpportunityForSingle } from "./matchBoostRouter";
 import { computeFullScore } from "./compatibility";
 
@@ -408,5 +408,120 @@ describe("invitation-only shared current-proposal availability protection", () =
     expect(h.state.insertedMatches).toEqual([]);
     expect(h.state.ensureUpdates).toBe(1); // Only the unblocked owner reaches ensure.
     expect(h.rows(matches).some(row => row.singleAId === owner.id && row.singleBId === candidate.id)).toBe(false);
+  });
+});
+
+describe("real anonymous preview and read-only exact-card delivery refresh", () => {
+  const deliveryEntry = { journeyKey: "boost_opportunity_v1:101", recipientEmail: "member-10@example.com" };
+  const candidateFacts = { age: 38, city: "חיפה", occupation: "הנדסת תוכנה", education: "bachelor", height: 182, firstName: "PRIVATE_FIRST", lastName: "PRIVATE_LAST", email: "private-side@example.invalid", phone: "PRIVATE_PHONE", photoUrl: "/PRIVATE_PHOTO.jpg", about: "PRIVATE_ABOUT with sufficient details to complete profile", partnerDescription: "PRIVATE_PARTNER_DESCRIPTION with enough details" };
+  function setup() {
+    const h = memoryDb(); const owner = h.addMember();
+    const card = h.addCard(owner, 101, { score: 91 }, candidateFacts);
+    use(h); return { h, owner, ...card };
+  }
+  function assertPrivate(content: unknown) {
+    expect(JSON.stringify(content)).not.toMatch(/PRIVATE_|private-side@example|100101/);
+  }
+
+  it("returns only allowlisted facts for the chosen candidate, preserving default exact API shape", async () => {
+    const { h, owner } = setup();
+    const normal = await getEligibleBoostOpportunityForSingle(h.db, owner, 101, NOW);
+    expect(Object.keys(normal!)).toEqual(["id", "score"]);
+    const option = await getEligibleBoostOpportunityForSingle(h.db, owner, 101, NOW, { includeEmailPreview: true });
+    expect(option).toMatchObject({ id: 101, preview: { age: 38, region: "צפון הארץ", height: 182, education: "תואר ראשון" } });
+    expect(Object.keys(option!.preview!).sort()).toEqual(["age", "education", "height", "occupation", "region"]);
+    assertPrivate(option);
+    expect(option!.preview).not.toHaveProperty("reasons");
+  });
+
+  it("places the same real candidate facts and freshly computed score into the produced email", async () => {
+    const { h } = setup();
+    expect((await processBoostOpportunityEmails({ now: NOW, queueLimit: 1 })).queued).toBe(1);
+    const message = h.rows(emailLog)[0];
+    expect(message.journeyKey).toBe(deliveryEntry.journeyKey);
+    for (const body of [message.htmlBody, message.textBody]) {
+      expect(body).toContain("38"); expect(body).toContain("צפון הארץ");
+      expect(body).toContain("182 ס״מ"); expect(body).toContain("תואר ראשון");
+      expect(body).toContain("boostMatch=101"); expect(body).toContain("#boost-option-101");
+    }
+    expect(message.subject).not.toContain("91%");
+    assertPrivate(message);
+  });
+
+  it("refreshes changed current facts instead of sending the stored snapshot and performs no writes", async () => {
+    const { h, candidate } = setup();
+    await processBoostOpportunityEmails({ now: NOW, queueLimit: 1 });
+    const old = structuredClone(h.rows(emailLog)[0]);
+    Object.assign(candidate, { age: 39, city: "תל אביב", height: 184 });
+    const before = tables.map(table => structuredClone(h.rows(table)));
+    const result = await refreshBoostOpportunityEmailForDelivery(h.db, deliveryEntry, NOW);
+    expect(result && "content" in result).toBe(true);
+    if (!result || !("content" in result)) throw new Error("Expected refreshed content");
+    expect(result.content.textBody).toContain("גיל: 39");
+    expect(result.content.textBody).toContain("אזור: מרכז הארץ");
+    expect(result.content.textBody).toContain("גובה: 184 ס״מ");
+    expect(result.content.textBody).not.toContain("גיל: 38");
+    expect(result.content.textBody).not.toContain("צפון הארץ");
+    expect(result.content.subject).toContain(`${Math.round(computeFullScore(h.rows(singles)[0] as any, candidate as any, [], []).total)}%`);
+    const target = new URL(result.content.textBody.match(/https:\/\/hilitcaspi.com\/my-profile\?\S+/)![0]);
+    expect(target.searchParams.get("boostMatch")).toBe("101");
+    expect(target.hash).toBe("#boost-option-101");
+    expect(target.searchParams.get("utm_campaign")).toBe("boost_opportunity");
+    assertPrivate(result);
+    expect(tables.map(table => h.rows(table))).toEqual(before);
+    expect(h.rows(emailLog)[0]).toEqual(old);
+    expect(h.state.insertedMatches).toEqual([]); expect(h.state.ensureUpdates).toBe(0);
+  });
+
+  it.each(["owner", "candidate"])("cancels a newly unavailable %s without substituting another available card", async side => {
+    const { h, owner, candidate } = setup(); h.addCard(owner, 102);
+    h.rows(matches).push({ id: 900, singleAId: side === "owner" ? owner.id : candidate.id, singleBId: 999999, status: "proposed", proposedAt: NOW - 1000, ownerApprovedAt: NOW - 1000 });
+    const before = tables.map(table => structuredClone(h.rows(table)));
+    expect(await refreshBoostOpportunityEmailForDelivery(h.db, deliveryEntry, NOW)).toEqual({ cancellationReason: "boost_option_or_eligibility_changed" });
+    expect(tables.map(table => h.rows(table))).toEqual(before);
+  });
+
+  it.each(["rejected", "returned", "inactive", "consent"])("cancels the original card after %s change and never falls back", async reason => {
+    const { h, owner, row, candidate } = setup(); h.addCard(owner, 102);
+    if (reason === "rejected") row.status = "rejected";
+    if (reason === "returned") row.returnedToPoolAt = NOW - 1;
+    if (reason === "inactive") candidate.isActive = false;
+    if (reason === "consent") h.rows(matchBoostMemberships).find(item => item.singleId === candidate.id)!.termsAccepted = false;
+    expect(await refreshBoostOpportunityEmailForDelivery(h.db, deliveryEntry, NOW)).toEqual({ cancellationReason: "boost_option_or_eligibility_changed" });
+    expect(h.rows(emailLog)).toEqual([]); expect(h.state.insertedMatches).toEqual([]);
+  });
+
+  it.each(["missing_token", "duplicate_email", "missing_member"])("fails closed for %s without returning content", async reason => {
+    const { h, owner } = setup();
+    if (reason === "missing_token") Object.assign(owner, { questionnaireToken: null });
+    if (reason === "duplicate_email") h.addMember(99, { email: owner.email });
+    if (reason === "missing_member") owner.email = "different@example.com";
+    expect(await refreshBoostOpportunityEmailForDelivery(h.db, deliveryEntry, NOW)).toEqual({ cancellationReason: "boost_member_unavailable" });
+  });
+
+  it("omits unrecognized location and occupation rather than guessing a region or free-text occupation", async () => {
+    const { h, owner, candidate } = setup();
+    Object.assign(candidate, { city: "Unknown Synthetic Locality", occupation: "PRIVATE_FREE_TEXT" });
+    const option = await getEligibleBoostOpportunityForSingle(h.db, owner, 101, NOW, { includeEmailPreview: true });
+    expect(option!.preview).toMatchObject({ region: null, occupation: null });
+    assertPrivate(option);
+  });
+
+  it.each(["boost_opportunity_v1:0", "boost_opportunity_v1:101junk", "boost_opportunity_v1:101:other"])("rejects malformed journey %s", async journeyKey => {
+    const { h } = setup();
+    expect(await refreshBoostOpportunityEmailForDelivery(h.db, { ...deliveryEntry, journeyKey }, NOW)).toEqual({ cancellationReason: "boost_option_unavailable" });
+  });
+
+  it("leaves unrelated journeys untouched without even reading a DB", async () => {
+    expect(await refreshBoostOpportunityEmailForDelivery({ select: () => { throw new Error("DB must not be read"); } }, { ...deliveryEntry, journeyKey: "boost_plus_upsell_v1:101" }, NOW)).toBeNull();
+  });
+});
+
+describe("gender-neutral anonymous education labels", () => {
+  it.each([["technician", "הכשרה הנדסאית"], ["student", "לימודים אקדמיים"]])("normalizes %s without exposing free text", async (education, expected) => {
+    const h = memoryDb(); const owner = h.addMember(); h.addCard(owner, 101, {}, { education });
+    const option = await getEligibleBoostOpportunityForSingle(h.db, owner, 101, NOW, { includeEmailPreview: true });
+    expect(option?.preview?.education).toBe(expected);
+    expect(option?.preview?.education).not.toContain("/");
   });
 });

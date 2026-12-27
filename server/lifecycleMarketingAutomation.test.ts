@@ -67,7 +67,9 @@ describe("lifecycle marketing automation", () => {
     const router = read("server/matchBoostRouter.ts");
     const automation = read("server/automation.ts");
     expect(queue).toContain("boostMatch=${option.id}");
-    expect(queue).toContain("שליטה נשארת אצלך");
+    expect(read("server/boostOpportunityCopy.ts")).toContain("הבחירה נשארת אצלך");
+    expect(queue).toContain("buildBoostOpportunityEmail");
+    expect(automation).toContain("refreshBoostOpportunityEmailForDelivery(db, entry)");
     expect(queue).toContain("scheduledAt: now + 72 * 60 * 60 * 1000");
     expect(automation).toContain("plus_already_active");
     expect(dashboard).toContain("requestedBoostMatchId");

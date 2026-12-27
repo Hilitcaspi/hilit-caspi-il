@@ -14,6 +14,7 @@ import { getDb } from "./db";
 import { ensureBoostCandidatesForSingle, getEligibleBoostOpportunityForSingle } from "./matchBoostRouter";
 import { withBoostEmailTracking } from "../shared/boostEntryChannel";
 import { getUnavailableSingleIds } from "./matchingAvailabilityPolicy";
+import { buildBoostOpportunityCopy } from "./boostOpportunityCopy";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SITE_BASE = "https://hilitcaspi.com";
@@ -44,6 +45,25 @@ function lifecycleTemplate(input: {
 }) {
   const unsubscribeUrl = buildSignedUnsubscribeUrl({ email: input.recipientEmail });
   return `<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#f0eadc;font-family:Rubik,Arial,sans-serif;color:#191265}.wrap{max-width:620px;margin:0 auto;background:#fff}.head{background:linear-gradient(145deg,#76143c,#3c1235);padding:34px 28px;text-align:center;color:#fff}.head b{color:#ffe27c;font-size:13px;letter-spacing:1px}.body{padding:34px 30px;line-height:1.75;font-size:16px}.body h1{font-size:28px;line-height:1.25;margin:0 0 18px}.card{background:#fff5f7;border:1px solid #f1c9d4;border-radius:18px;padding:22px;margin:22px 0}.cta{display:block;background:#191265;color:#fff!important;text-decoration:none;text-align:center;font-weight:800;border-radius:999px;padding:15px 22px;margin:26px 0}.foot{background:#191265;color:#fff;padding:22px;text-align:center;font-size:12px}.foot a{color:#ffe27c}</style></head><body><div class="wrap"><div class="head"><b>HILIT CASPI</b><div style="font-size:22px;font-weight:800;margin-top:8px">מדע של התאמה, עם לב</div></div><div class="body"><h1>${input.firstName}, ${input.headline}</h1>${input.bodyHtml}<a class="cta" href="${input.ctaUrl}">${input.ctaLabel}</a><p style="font-size:14px;color:#625966">באהבה,<br><strong>הילית כספי</strong></p></div><div class="foot">הילית כספי · Relationship Expert &amp; Matchmaker<br><a href="${unsubscribeUrl}">הסרה מרשימת התפוצה</a></div></div></body></html>`;
+}
+
+export function buildBoostOpportunityEmail(input: {
+  firstName: string; score: number; link: string; recipientEmail: string;
+  preview?: import("./boostOpportunityCopy").BoostOpportunityPreview;
+}) {
+  const copy = buildBoostOpportunityCopy(input);
+  return {
+    subject: copy.subject,
+    htmlBody: lifecycleTemplate({
+      firstName: input.firstName,
+      headline: copy.headline,
+      bodyHtml: copy.bodyHtml,
+      ctaLabel: copy.ctaLabel,
+      ctaUrl: input.link,
+      recipientEmail: input.recipientEmail,
+    }),
+    textBody: copy.textBody,
+  };
 }
 
 async function hasRecentJourney(db: any, email: string, journeyPattern: string, since: number) {
@@ -137,6 +157,38 @@ async function loadBoostInvitationAvailability(db: any, now: number, singleIds?:
   return getUnavailableSingleIds(rows, now);
 }
 
+/** Read-only refresh of the original invitation. Never create/fallback to another card. */
+export async function refreshBoostOpportunityEmailForDelivery(db: any, entry: {
+  journeyKey: string; recipientEmail: string;
+}, now = Date.now()): Promise<null | { cancellationReason: string } | {
+  content: ReturnType<typeof buildBoostOpportunityEmail>;
+}> {
+  if (!entry.journeyKey.startsWith("boost_opportunity_v1:")) return null;
+  const matchIdText = /^boost_opportunity_v1:([1-9]\d*)$/.exec(entry.journeyKey)?.[1];
+  const matchId = Number(matchIdText);
+  if (!Number.isSafeInteger(matchId) || matchId <= 0) return { cancellationReason: "boost_option_unavailable" };
+  const normalizedEmail = String(entry.recipientEmail || "").trim().toLowerCase();
+  const members = await db.select().from(singles)
+    .where(sql`LOWER(TRIM(${singles.email})) = ${normalizedEmail}`).limit(2);
+  if (members.length !== 1 || !members[0].questionnaireToken) return { cancellationReason: "boost_member_unavailable" };
+  const single = members[0];
+  const [selectedMatch] = await db.select({ singleAId: matches.singleAId, singleBId: matches.singleBId })
+    .from(matches).where(eq(matches.id, matchId)).limit(1);
+  if (!selectedMatch || ![selectedMatch.singleAId, selectedMatch.singleBId].includes(single.id)) {
+    return { cancellationReason: "boost_option_or_eligibility_changed" };
+  }
+  const unavailableSingleIds = await loadBoostInvitationAvailability(db, now, [selectedMatch.singleAId, selectedMatch.singleBId]);
+  const option = await getEligibleBoostOpportunityForSingle(db, single, matchId, now, {
+    unavailableSingleIds, includeEmailPreview: true,
+  });
+  if (!option?.preview) return { cancellationReason: "boost_option_or_eligibility_changed" };
+  const link = withBoostEmailTracking(`${SITE_BASE}/my-profile?email=${encodeURIComponent(single.email)}&token=${encodeURIComponent(single.questionnaireToken)}&tab=boost&boostMatch=${option.id}#boost-option-${option.id}`, "boost_opportunity");
+  return { content: buildBoostOpportunityEmail({
+    firstName: single.firstName || "", score: Math.round(option.score), link,
+    recipientEmail: entry.recipientEmail, preview: option.preview,
+  }) };
+}
+
 export async function processBoostOpportunityEmails(options: { now?: number; queueLimit?: number } = {}) {
   const reasonCounts = { missing_identity: 0, suppressed: 0, recent_journey: 0, unavailable: 0, no_fresh_visible_card: 0, duplicate_claim: 0 };
   const db = await getDb();
@@ -225,8 +277,8 @@ export async function processBoostOpportunityEmails(options: { now?: number; que
       reasonCounts.unavailable++;
       continue;
     }
-    option = await getEligibleBoostOpportunityForSingle(db, single, option.id, options.now ?? Date.now(), { excludedMatchIds, unavailableSingleIds: freshUnavailableSingleIds });
-    if (!option) {
+    option = await getEligibleBoostOpportunityForSingle(db, single, option.id, options.now ?? Date.now(), { excludedMatchIds, unavailableSingleIds: freshUnavailableSingleIds, includeEmailPreview: true });
+    if (!option?.preview) {
       reasonCounts.no_fresh_visible_card++;
       continue;
     }
@@ -234,22 +286,14 @@ export async function processBoostOpportunityEmails(options: { now?: number; que
     const score = Math.max(0, Math.min(100, Math.round(Number(option.score || 0))));
     const link = withBoostEmailTracking(`${SITE_BASE}/my-profile?email=${encodeURIComponent(single.email)}&token=${encodeURIComponent(single.questionnaireToken)}&tab=boost&boostMatch=${option.id}#boost-option-${option.id}`, "boost_opportunity");
     const firstName = single.firstName || "";
-    const subject = `${firstName}, יש לך Boost של ${score}% שמחכה באזור האישי`;
-    const bodyHtml = lifecycleTemplate({
-      firstName,
-      headline: `יש לך התאמת Boost של ${score}% שמחכה`,
-      bodyHtml: `<div class="card"><p style="margin:0 0 8px;font-size:20px;font-weight:900">${score}% התאמה</p><p style="margin:0">מצאנו עבורך אפשרות חדשה במסלול Boost. אפשר להיכנס, לראות את הפרטים האנונימיים ולהחליט אם לשלוח הצעת התאמה.</p></div><p><strong>השליטה נשארת אצלך:</strong> שום הצעה לא נשלחת מהמייל עצמו. הכפתור פותח את ההצעה המדויקת באזור האישי, ושם אפשר לעבור על הפרטים ולאשר.</p>`,
-      ctaLabel: "לראות את ה־Boost ולשלוח בעצמי",
-      ctaUrl: link,
-      recipientEmail: single.email,
-    });
+    const content = buildBoostOpportunityEmail({ firstName, score, link, recipientEmail: single.email, preview: option.preview });
     const didQueue = await queueLifecycleEmail(db, {
       email: single.email,
       firstName,
       journeyKey: `boost_opportunity_v1:${option.id}`,
-      subject,
-      htmlBody: bodyHtml,
-      textBody: `${firstName}, יש לך התאמת Boost של ${score}% שמחכה באזור האישי.\n\nלצפייה בפרטים ולשליחה: ${link}\n\nהילית`,
+      subject: content.subject,
+      htmlBody: content.htmlBody,
+      textBody: content.textBody,
       scheduledAt: now,
     });
     if (didQueue) queued++;

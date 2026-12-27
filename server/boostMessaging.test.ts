@@ -35,11 +35,13 @@ describe("Boost dual-approval messaging", () => {
     expect(email.htmlBody).toContain("פרטי יצירת הקשר נחשפים רק אחרי אישור הדדי");
   });
 
-  it("asks the paying sender to approve separately and shows the same full profile", () => {
+  it("asks every sender to approve separately without claiming payment and shows the same full profile", () => {
     const email = buildMatchProposalEmail({ ...baseParams, boostRole: "sender" });
     expect(email.subject).toContain("בקשת ה־Boost שלך נשלחה ומחכה לאישור");
     expect(email.htmlBody).toContain("בקשת ה־Boost שלך נשלחה לשני הצדדים");
-    expect(email.htmlBody).toContain("התשלום ושליחת ה־Boost אינם אישור להתאמה");
+    expect(email.htmlBody).toContain("שליחת ה־Boost אינה אישור להתאמה");
+    expect(email.htmlBody).not.toContain("התשלום");
+    expect(email.textBody).not.toContain("התשלום");
     expect(email.textBody).toContain("גם האישור שלך עדיין נדרש בעמוד ההצעה");
     expect(email.htmlBody).toContain(baseParams.yesUrl);
     expect(email.htmlBody).toContain(baseParams.noUrl);

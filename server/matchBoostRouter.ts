@@ -642,6 +642,7 @@ async function loadBoostContext(db: any, single: any) {
 export async function getEligibleBoostOpportunityForSingle(db: any, single: any, matchId?: number, now = Date.now(), options: {
   excludedMatchIds?: ReadonlySet<number>;
   unavailableSingleIds?: ReadonlySet<number>;
+  includeEmailPreview?: boolean;
 } = {}) {
   if (options.unavailableSingleIds?.has(single.id)) return null;
   const context = await loadBoostContext(db, single);
@@ -661,7 +662,28 @@ export async function getEligibleBoostOpportunityForSingle(db: any, single: any,
   const option = matchId
     ? boostOptions.find((candidate: any) => candidate.id === matchId)
     : boostOptions[0];
-  return option ? { id: option.id as number, score: Number(option.score || 0) } : null;
+  if (!option) return null;
+  const result: { id: number; score: number; preview?: import("./boostOpportunityCopy").BoostOpportunityPreview } = {
+    id: option.id as number, score: Number(option.score || 0),
+  };
+  if (options.includeEmailPreview && option.candidateProfile) {
+    const card = buildAnonymousBoostCard(option.candidateProfile, option, single);
+    const { getIsraeliSearchRegion, ISRAELI_SEARCH_REGIONS } = await import("../shared/israeliSearchRegions");
+    const regionId = getIsraeliSearchRegion(option.candidateProfile.city);
+    // Only these already-anonymous facts leave this service. Never return the profile,
+    // its free text, identity, photo, contact details or stale breakdown reasons.
+    result.preview = {
+      age: Number.isInteger(card.age) && card.age >= 18 && card.age <= 120 ? card.age : null,
+      region: ISRAELI_SEARCH_REGIONS.find(region => region.id === regionId)?.label ?? null,
+      occupation: card.occupation === "תחום מקצועי אחר" ? null : card.occupation,
+      height: Number.isFinite(card.height) && card.height >= 100 && card.height <= 250 ? card.height : null,
+      education: card.education === "לא צוין" ? null
+        : card.education === "הנדסאי/ת" ? "הכשרה הנדסאית"
+        : card.education === "סטודנט/ית" ? "לימודים אקדמיים" : card.education,
+    };
+    if (!Object.values(result.preview).some(value => value !== null && value !== "")) delete result.preview;
+  }
+  return result;
 }
 
 export async function preparePaidBoostCheckout(input: {
