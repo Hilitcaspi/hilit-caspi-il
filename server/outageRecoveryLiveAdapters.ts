@@ -51,9 +51,10 @@ const defaults: OutageLiveBoundary = {
 };
 /** Fully paginate current SMTP blocks. Incomplete/malformed/changing counts,
  * a full uncounted page limit or a failed GET all hold; no cached allow decision. */
-export async function readOutageSmtpBlocks(boundary: OutageLiveBoundary): Promise<Set<string>> {
+export async function readOutageSmtpBlocks(boundary: OutageLiveBoundary, requireCompleteCount = false): Promise<Set<string>> {
   const key = boundary.brevoKey(); if (!key) throw new Error("outage_brevo_not_ready");
   const blocked = new Set<string>(); let count: number | undefined;
+  const recordKeys = new Set<string>();
   for (let offset = 0; offset < 100000; offset += 100) {
     const response = await boundary.fetcher(`https://api.brevo.com/v3/smtp/blockedContacts?limit=100&offset=${offset}`, {
       method: "GET", headers: { "api-key": key, Accept: "application/json" }, signal: AbortSignal.timeout(12000),
@@ -61,6 +62,7 @@ export async function readOutageSmtpBlocks(boundary: OutageLiveBoundary): Promis
     if (!response.ok) throw new Error("outage_smtp_blocks_unavailable");
     const data = await response.json();
     if (!Array.isArray(data.contacts) || data.contacts.length > 100
+        || (requireCompleteCount && data.count === undefined)
         || (data.count !== undefined && (!Number.isSafeInteger(data.count) || data.count < 0))) throw new Error("outage_smtp_blocks_malformed");
     if (data.count !== undefined) {
       if (count !== undefined && count !== data.count) throw new Error("outage_smtp_blocks_changed");
@@ -68,6 +70,12 @@ export async function readOutageSmtpBlocks(boundary: OutageLiveBoundary): Promis
     }
     for (const item of data.contacts) {
       if (!item || typeof item.email !== "string" || !item.email.includes("@")) throw new Error("outage_smtp_blocks_malformed");
+      // Brevo counts block records, not distinct emails: sender/reason/date can
+      // legitimately differ. Any such record still suppresses the whole email.
+      const recordKey = JSON.stringify([canonical(item.email), item.senderEmail ?? null,
+        item.blockedAt ?? null, item.reason ?? null]);
+      if (requireCompleteCount && recordKeys.has(recordKey)) throw new Error("outage_smtp_blocks_changed");
+      recordKeys.add(recordKey);
       blocked.add(canonical(item.email));
     }
     const consumed = offset + data.contacts.length;
@@ -80,8 +88,42 @@ export async function readOutageSmtpBlocks(boundary: OutageLiveBoundary): Promis
   }
   throw new Error("outage_smtp_blocks_page_limit");
 }
-export function createOutageRecoveryLiveAdapters(db: OutageDb, overrides: Partial<OutageLiveBoundary> = {}): OutageCampaignAdapters {
+/** Explicit finite-run options only. No old caller opts in; no permissive cache.
+ * Every contact GET stays fresh and failed refresh invalidates the entire snapshot. */
+export type OutageLiveOptions = {
+  smtpSnapshotTtlMs?: number;
+  content?: {
+    campaignKey: string; contentHash(): string;
+    newsletter: typeof buildOutageRecoveryNewsletter; sms: typeof buildOutageRecoverySms;
+    input: typeof templateInput;
+  };
+};
+export function createOutageRecoveryLiveAdapters(db: OutageDb, overrides: Partial<OutageLiveBoundary> = {},
+  options: OutageLiveOptions = {}): OutageCampaignAdapters {
   const boundary = { ...defaults, ...overrides };
+  const campaignKey = options.content?.campaignKey ?? OUTAGE_RECOVERY_CAMPAIGN;
+  const contentHash = options.content?.contentHash ?? outageRecoveryNativeContentHash;
+  const newsletter = options.content?.newsletter ?? buildOutageRecoveryNewsletter;
+  const sms = options.content?.sms ?? buildOutageRecoverySms;
+  const input = options.content?.input ?? templateInput;
+  const ttl = options.smtpSnapshotTtlMs;
+  if (ttl !== undefined && (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > 120000)) throw new Error("outage_snapshot_ttl_invalid");
+  let snapshot: { blocked: Set<string>; readAt: number } | undefined;
+  let loading: Promise<Set<string>> | undefined;
+  const smtpBlocks = async () => {
+    if (ttl === undefined) return readOutageSmtpBlocks(boundary);
+    const now = boundary.now();
+    if (snapshot && now >= snapshot.readAt && now - snapshot.readAt < ttl) return snapshot.blocked;
+    snapshot = undefined;
+    if (!loading) {
+      const startedAt = now;
+      loading = readOutageSmtpBlocks(boundary, true).then(blocked => {
+        if (boundary.now() < startedAt || boundary.now() - startedAt >= ttl) throw new Error("outage_snapshot_expired_during_read");
+        snapshot = { blocked, readAt: startedAt }; return blocked;
+      }).finally(() => { loading = undefined; });
+    }
+    return loading;
+  };
   const providerSuppression = async (row: PurchaseRecoveryRecipient, channel: OutageChannel): Promise<OutageDecision> => {
     if (channel === "sms" && row.smsConsent !== true) return { allowed: false, reason: "sms_affirmative_consent_required" };
     if (channel === "email" && isPermanentlyBlockedEmail(row.email)) return { allowed: false, reason: "local_permanent_email_block" };
@@ -98,7 +140,7 @@ export function createOutageRecoveryLiveAdapters(db: OutageDb, overrides: Partia
         if (flag !== false) return { allowed: false, reason: "provider_suppression_malformed" };
       }
       if (channel === "email") {
-        if ((await readOutageSmtpBlocks(boundary)).has(canonical(row.email))) return { allowed: false, reason: "smtp_block" };
+        if ((await smtpBlocks()).has(canonical(row.email))) return { allowed: false, reason: "smtp_block" };
       } else {
         if (!boundary.smsReady()) return { allowed: false, reason: "sms_not_ready" };
         const balance = await boundary.smsBalance();
@@ -108,12 +150,12 @@ export function createOutageRecoveryLiveAdapters(db: OutageDb, overrides: Partia
     } catch { return { allowed: false, reason: "provider_suppression_unavailable" }; }
   };
   return {
-    contentHash: outageRecoveryNativeContentHash(), providerSuppression,
+    contentHash: contentHash(), providerSuppression,
     isTestIdentity: row => /(?:^|[+._-])(?:test|seed|synthetic|sandbox|qa)(?:[+._@-]|$)/i.test(row.email)
       || /@(?:example\.(?:com|org|net|test)|[^@]*\.invalid|[^@]*\.test)$/i.test(row.email)
       || /בדיקה|בדיקות|test|synthetic|sandbox|seed/i.test(row.name || ""),
     deliver: async (row, channel, gate, beforeProviderDispatch) => {
-      if (!gate.active || gate.endsAt !== OUTAGE_RECOVERY_ENDS_AT || gate.contentHash !== outageRecoveryNativeContentHash()) {
+      if (!gate.active || gate.endsAt !== OUTAGE_RECOVERY_ENDS_AT || gate.contentHash !== contentHash()) {
         throw new Error("outage_content_unapproved");
       }
       const key = outageDeliveryIdempotencyKey(row.email, channel, row.phone);
@@ -121,22 +163,22 @@ export function createOutageRecoveryLiveAdapters(db: OutageDb, overrides: Partia
         // No SMS readiness, balance or provider traffic occurs without actual consent.
         if (!row.smsConsent) throw new Error("outage_sms_not_consented");
         const unsubscribeUrl = buildSignedSmsUnsubscribeUrl({ phone: row.phone || "" });
-        const message = buildOutageRecoverySms(templateInput("sms", unsubscribeUrl));
+        const message = sms(input("sms", unsubscribeUrl));
         const fresh = await beforeProviderDispatch();
         const sent = await boundary.smsSender({ messages: [{ phone: fresh.phone || "", message }], idempotencyKey: key,
-          campaignId: OUTAGE_RECOVERY_CAMPAIGN });
+          campaignId: campaignKey });
         const accepted = sent.accepted === true && !sent.error && isRealOutageProviderId(sent.providerRunId);
         return { accepted, providerId: accepted ? sent.providerRunId! : undefined };
       }
       const unsubscribeUrl = buildSignedUnsubscribeUrl({ email: row.email });
-      const mail = buildOutageRecoveryNewsletter(templateInput("email", unsubscribeUrl));
+      const mail = newsletter(input("email", unsubscribeUrl));
       const content = addEmailContactNotice(mail), now = boundary.now();
       const trackingToken = outageEmailTrackingToken(row.email);
       // cancelled is worker-owned audit state, NEVER legacy pending/processing.
       const inserted: any = await db.insert(emailLog).values({ recipientEmail: row.email,
-        journeyKey: OUTAGE_RECOVERY_CAMPAIGN, emailIndex: 1, subject: mail.subject,
+        journeyKey: campaignKey, emailIndex: 1, subject: mail.subject,
         htmlBody: content.htmlContent, textBody: content.textContent, scheduledAt: now,
-        status: "cancelled", errorMessage: JSON.stringify({ version: 1, owner: OUTAGE_RECOVERY_CAMPAIGN,
+        status: "cancelled", errorMessage: JSON.stringify({ version: 1, owner: campaignKey,
           trackingToken, status: "claimed", recipientId: row.id, payloadHash: gate.payloadHash }), createdAt: now });
       const logId = Number(inserted?.[0]?.insertId ?? inserted?.insertId);
       if (!Number.isSafeInteger(logId) || logId <= 0) throw new Error("outage_log_not_saved");
@@ -156,7 +198,7 @@ export function createOutageRecoveryLiveAdapters(db: OutageDb, overrides: Partia
       let auditFailed = false;
       try {
         const saved = await db.update(emailLog).set({ status: id ? "sent" : "failed", sentAt: id ? boundary.now() : null,
-          errorMessage: JSON.stringify({ version: 1, owner: OUTAGE_RECOVERY_CAMPAIGN, trackingToken,
+          errorMessage: JSON.stringify({ version: 1, owner: campaignKey, trackingToken,
             recipientId: row.id, payloadHash: gate.payloadHash, providerMessageId: id || null,
             status: id ? "provider_accepted_not_delivered" : "unknown_permanent_hold" }) }).where(eq(emailLog.id, logId));
         if (outageChanged(saved) !== 1) throw new Error("outage_receipt_log_unconfirmed");

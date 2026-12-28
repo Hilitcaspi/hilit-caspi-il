@@ -105,9 +105,20 @@ export type OutageRunInput = {
   featureEnabled?: boolean; managedTaskVerified?: boolean; taskUid?: string; approvedPayloadHash?: string;
   dryRun?: boolean; limit?: number; scanLimit?: number; now?: number;
 };
+/** Explicit additive policy; omitted by every historical caller. Claims deliberately
+ * stay in outageRecoveryClaimKeys' original cross-wave namespace. */
+export type OutageCampaignPolicy = {
+  campaignKey: string;
+  qualifiedMetadata(...args: Parameters<typeof qualifiedOutageMetadata>): any | null;
+  readGate(now: number): Promise<OutageCampaignGate>;
+  verifySources(db: OutageDb, row: PurchaseRecoveryRecipient, metadata: any): Promise<boolean>;
+  verifyConsent(db: OutageDb, row: PurchaseRecoveryRecipient, metadata: any, channel: OutageChannel): Promise<boolean>;
+};
 /** No timer, staging or launch; default paused + dry-run. */
-export async function processOutageRecoveryCampaign(input: OutageRunInput = {}, deps?: OutageCampaignDependencies) {
-  const result = { campaign: OUTAGE_RECOVERY_CAMPAIGN, dryRun: input.dryRun !== false, skipped: "",
+export async function processOutageRecoveryCampaign(input: OutageRunInput = {}, deps?: OutageCampaignDependencies,
+  policy?: OutageCampaignPolicy) {
+  const qualify = policy?.qualifiedMetadata ?? qualifiedOutageMetadata;
+  const result = { campaign: policy?.campaignKey ?? OUTAGE_RECOVERY_CAMPAIGN, dryRun: input.dryRun !== false, skipped: "",
     scanned: 0, eligible: 0, claims: 0, accepted: 0, held: 0, unknown: 0, errors: 0, scanLimitReached: false };
   if (!input.featureEnabled || !input.managedTaskVerified || !input.taskUid || !input.approvedPayloadHash || !deps) {
     result.skipped = "paused_or_unverified"; return result;
@@ -130,24 +141,24 @@ export async function processOutageRecoveryCampaign(input: OutageRunInput = {}, 
         try {
           const now = clock(), gate = await deps.readGate(now);
           if (!gateMatches(gate, input, now)) { result.skipped = "gate_changed"; return result; }
-          if (!qualifiedOutageMetadata(row, channel, gate, now, "queued")) { result.held++; continue; }
+          if (!qualify(row, channel, gate, now, "queued")) { result.held++; continue; }
           const keys = outageRecoveryClaimKeys(row.email, channel, row.phone);
           if (keys.some(key => handled.has(key))) { result.held++; continue; }
           const before = await deps.refreshEligibility(row, channel, now, gate);
           if (!before.allowed || !before.row || !sameBinding(original, before.row)
-              || !qualifiedOutageMetadata(before.row, channel, gate, clock(), "queued")) { result.held++; continue; }
+              || !qualify(before.row, channel, gate, clock(), "queued")) { result.held++; continue; }
           row = before.row;
           keys.forEach(key => handled.add(key)); result.eligible++;
           if (result.dryRun) continue;
           const claimGate = await deps.readGate(clock());
-          if (!gateMatches(claimGate, input, clock()) || !qualifiedOutageMetadata(row, channel, claimGate, clock(), "queued")) { result.held++; continue; }
+          if (!gateMatches(claimGate, input, clock()) || !qualify(row, channel, claimGate, clock(), "queued")) { result.held++; continue; }
           claimed = await deps.claim(row, channel, clock(), claimGate);
           if (!claimed) { result.held++; continue; }
           result.claims++;
           const finalGate = await deps.readGate(clock());
           const final = await deps.refreshEligibility(row, channel, clock(), finalGate);
           if (!gateMatches(finalGate, input, clock()) || !final.allowed || !final.row || !sameBinding(original, final.row)
-              || !qualifiedOutageMetadata(final.row, channel, finalGate, clock(), "processing")) {
+              || !qualify(final.row, channel, finalGate, clock(), "processing")) {
             await deps.finish(row, channel, "skipped", clock()); result.held++; continue;
           }
           row = final.row;
@@ -283,11 +294,15 @@ export async function verifyOutageChannelConsent(db: OutageDb, row: PurchaseReco
   return false;
 }
 export function createOutageRecoveryCampaignDependencies(db: OutageDb, taskUid: string,
-  adapters: OutageCampaignAdapters, minMarketingGapHours = 20): OutageCampaignDependencies {
+  adapters: OutageCampaignAdapters, minMarketingGapHours = 20, policy?: OutageCampaignPolicy): OutageCampaignDependencies {
+  const campaignKey = policy?.campaignKey ?? OUTAGE_RECOVERY_CAMPAIGN;
+  const qualify = policy?.qualifiedMetadata ?? qualifiedOutageMetadata;
+  const verifySources = policy?.verifySources ?? verifyOutageAttemptSources;
+  const verifyConsent = policy?.verifyConsent ?? verifyOutageChannelConsent;
   const gapMs = Math.max(20, Number.isFinite(minMarketingGapHours) ? minMarketingGapHours : 20) * 3600000;
   const field = (channel: OutageChannel) => stateField(channel);
   class ClaimHeld extends Error {}
-  const readGate = async (now: number): Promise<OutageCampaignGate> => {
+  const readGate = policy?.readGate ?? (async (now: number): Promise<OutageCampaignGate> => {
     const owners = await db.select().from(lifecycleMarketingSettings)
       .where(eq(lifecycleMarketingSettings.lifecycleCronTaskUid, taskUid)).limit(2);
     const ownerVerified = owners.length === 1 && owners[0].name === "israel-site-lifecycle"
@@ -298,18 +313,18 @@ export function createOutageRecoveryCampaignDependencies(db: OutageDb, taskUid: 
       taskUid: approval?.payload.taskUid || null, payloadHash: approval?.payloadHash || null,
       contentHash: approval?.payload.contentHash || null, audienceHash: approval?.payload.audienceHash || null,
       audienceCutoff: approval?.payload.audienceCutoff ?? null };
-  };
+  });
   const refresh: OutageCampaignDependencies["refreshEligibility"] = async (row, channel, now, gate) => {
     const [fresh] = await db.select().from(purchaseRecoveryRecipients).where(and(
-      eq(purchaseRecoveryRecipients.id, row.id), eq(purchaseRecoveryRecipients.campaignKey, OUTAGE_RECOVERY_CAMPAIGN))).limit(1);
+      eq(purchaseRecoveryRecipients.id, row.id), eq(purchaseRecoveryRecipients.campaignKey, campaignKey))).limit(1);
     const expectedState = channel === "email" ? fresh?.emailState : fresh?.smsState;
     const metadata = fresh && ["queued", "processing"].includes(expectedState)
-      ? qualifiedOutageMetadata(fresh, channel, gate, now, expectedState as "queued" | "processing") : null;
+      ? qualify(fresh, channel, gate, now, expectedState as "queued" | "processing") : null;
     if (!fresh || !sameBinding(row, fresh) || !metadata || adapters.isTestIdentity(fresh)) {
       return { allowed: false, reason: "current_consent_or_binding_hold" };
     }
-    if (!await verifyOutageAttemptSources(db, fresh, metadata)) return { allowed: false, reason: "original_attempt_unproven" };
-    if (!await verifyOutageChannelConsent(db, fresh, metadata, channel)) return { allowed: false, reason: "original_channel_consent_unproven" };
+    if (!await verifySources(db, fresh, metadata)) return { allowed: false, reason: "original_attempt_unproven" };
+    if (!await verifyConsent(db, fresh, metadata, channel)) return { allowed: false, reason: "original_channel_consent_unproven" };
     const email = canonical(fresh.email), phone = normalizeIsraeliPhone(fresh.phone || "");
     const checks = outageRows<{ blocked: number }>(await db.execute(sql`
       SELECT CASE WHEN
@@ -319,7 +334,7 @@ export function createOutageRecoveryCampaignDependencies(db: OutageDb, taskUid: 
           AND (isSeed=1 OR boostExcluded=1 OR COALESCE(market,'')<>'il' OR isCoachingClient=1
             OR (isActive=0 AND (isPaid=1 OR COALESCE(paymentRef,'')<>''))
             OR (${channel}='email' AND consentEmailMarketing=0)))
-        OR EXISTS(SELECT 1 FROM purchase_recovery_recipients WHERE campaign_key=${OUTAGE_RECOVERY_CAMPAIGN}
+        OR EXISTS(SELECT 1 FROM purchase_recovery_recipients WHERE (${policy !== undefined} OR campaign_key=${OUTAGE_RECOVERY_CAMPAIGN})
           AND (LOWER(TRIM(email))=${email} OR (${channel}='sms' AND phone=${phone}))
           AND ((${channel}='email' AND email_consent=0)
             OR (suppression_reason IS NOT NULL AND (${channel}='email'
@@ -339,18 +354,18 @@ export function createOutageRecoveryCampaignDependencies(db: OutageDb, taskUid: 
   };
   const readCurrent = async (row: PurchaseRecoveryRecipient) => {
     const [current] = await db.select().from(purchaseRecoveryRecipients).where(and(
-      eq(purchaseRecoveryRecipients.id, row.id), eq(purchaseRecoveryRecipients.campaignKey, OUTAGE_RECOVERY_CAMPAIGN))).limit(1);
+      eq(purchaseRecoveryRecipients.id, row.id), eq(purchaseRecoveryRecipients.campaignKey, campaignKey))).limit(1);
     return current;
   };
   return {
     readGate,
     readDue: (channel, afterId, limit) => db.select().from(purchaseRecoveryRecipients).where(and(
-      eq(purchaseRecoveryRecipients.campaignKey, OUTAGE_RECOVERY_CAMPAIGN), eq(field(channel), "queued"),
+      eq(purchaseRecoveryRecipients.campaignKey, campaignKey), eq(field(channel), "queued"),
       eq(purchaseRecoveryRecipients.scheduleCronTaskUid, taskUid), sql`${purchaseRecoveryRecipients.id}>${afterId}`))
       .orderBy(asc(purchaseRecoveryRecipients.id)).limit(limit),
     refreshEligibility: refresh,
     claim: async (row, channel, now, gate) => {
-      if (!qualifiedOutageMetadata(row, channel, gate, now, "queued")) return false;
+      if (!qualify(row, channel, gate, now, "queued")) return false;
       try {
         return await db.transaction(async tx => {
           for (const key of outageRecoveryClaimKeys(row.email, channel, row.phone)) {
@@ -366,7 +381,7 @@ export function createOutageRecoveryCampaignDependencies(db: OutageDb, taskUid: 
           }
           const updated = await tx.update(purchaseRecoveryRecipients).set(channel === "email"
             ? { emailState: "processing", updatedAt: now } : { smsState: "processing", updatedAt: now }).where(and(
-            eq(purchaseRecoveryRecipients.id, row.id), eq(purchaseRecoveryRecipients.campaignKey, OUTAGE_RECOVERY_CAMPAIGN),
+            eq(purchaseRecoveryRecipients.id, row.id), eq(purchaseRecoveryRecipients.campaignKey, campaignKey),
             eq(field(channel), "queued"), eq(channel === "email" ? purchaseRecoveryRecipients.emailConsent : purchaseRecoveryRecipients.smsConsent, true),
             eq(purchaseRecoveryRecipients.email, row.email), sql`${purchaseRecoveryRecipients.phone}<=>${row.phone}`,
             eq(purchaseRecoveryRecipients.product, row.product), eq(purchaseRecoveryRecipients.offerCode, OUTAGE_RECOVERY_CODE),
@@ -384,7 +399,7 @@ export function createOutageRecoveryCampaignDependencies(db: OutageDb, taskUid: 
       const updated = await db.update(purchaseRecoveryRecipients).set(channel === "email"
         ? { emailState: state, emailSentAt: state === "accepted" ? now : null, emailProviderMessageId: providerId || null, updatedAt: now }
         : { smsState: state, smsSentAt: state === "accepted" ? now : null, smsProviderMessageId: providerId || null, updatedAt: now })
-        .where(and(eq(purchaseRecoveryRecipients.id, row.id), eq(purchaseRecoveryRecipients.campaignKey, OUTAGE_RECOVERY_CAMPAIGN),
+        .where(and(eq(purchaseRecoveryRecipients.id, row.id), eq(purchaseRecoveryRecipients.campaignKey, campaignKey),
           eq(purchaseRecoveryRecipients.email, row.email), eq(field(channel), "processing")));
       if (outageChanged(updated) !== 1) throw new Error("outage_finish_unconfirmed");
     },
@@ -394,7 +409,7 @@ export function createOutageRecoveryCampaignDependencies(db: OutageDb, taskUid: 
       const fresh = await refresh(row, channel, now, gate);
       if (!gateMatches(gate, { taskUid, approvedPayloadHash: previousGate.payloadHash! }, now)
           || gate.contentHash !== adapters.contentHash || !fresh.allowed || !fresh.row
-          || !qualifiedOutageMetadata(fresh.row, channel, gate, now, "processing")) throw new Error("outage_dispatch_unapproved");
+          || !qualify(fresh.row, channel, gate, now, "processing")) throw new Error("outage_dispatch_unapproved");
       return adapters.deliver(fresh.row, channel, gate, async () => {
         const dispatchAt = Date.now(), dispatchGate = await readGate(dispatchAt);
         const dispatch = await refresh(fresh.row!, channel, dispatchAt, dispatchGate);
@@ -403,7 +418,7 @@ export function createOutageRecoveryCampaignDependencies(db: OutageDb, taskUid: 
         if (!gateMatches(dispatchGate, { taskUid, approvedPayloadHash: gate.payloadHash! }, dispatchAt)
             || !gateMatches(readyGate, { taskUid, approvedPayloadHash: gate.payloadHash! }, readyAt)
             || !dispatch.allowed || !current || !sameBinding(fresh.row!, current)
-            || !qualifiedOutageMetadata(current, channel, readyGate, Date.now(), "processing")) {
+            || !qualify(current, channel, readyGate, Date.now(), "processing")) {
           throw new Error("outage_final_dispatch_hold");
         }
         return current;

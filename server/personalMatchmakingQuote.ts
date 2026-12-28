@@ -4,10 +4,10 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { completedPayments, personalMatchmakingOrders, plusPilotMembers, singles } from "../drizzle/schema";
 import { getDb } from "./db";
 import { hasActivePlusCouponEntitlement } from "./couponPolicy";
-import { calculatePersonalMatchmakingPrice, isPersonalMatchmakingClickDecemberActive, isPersonalMatchmakingLaunchActive, normalizePersonalMatchmakingCouponCode, PERSONAL_MATCHMAKING_CLICK_DECEMBER, PERSONAL_MATCHMAKING_LAUNCH, type PersonalMatchmakingPrice, type PersonalMatchmakingQuote } from "../shared/personalMatchmakingLaunch";
+import { calculatePersonalMatchmakingPrice, isPersonalMatchmakingClickDecemberActive, isPersonalMatchmakingLaunchActive, normalizePersonalMatchmakingCouponCode, PERSONAL_MATCHMAKING_CLICK_DECEMBER, PERSONAL_MATCHMAKING_LAUNCH, PERSONAL_MATCHMAKING_LOVE299, type PersonalMatchmakingPrice, type PersonalMatchmakingQuote } from "../shared/personalMatchmakingLaunch";
 import { isSessionUpgradeCode, SESSION_UPGRADE_OFFERS } from "../shared/sessionUpgradeOffers";
 import { assertSessionUpgradeEligibility } from "./sessionUpgradeOffers";
-import { calculateOutageRecoveryPrice, isOutagePriceCode, outageCreditAmount, requireOutagePriceWindow, validOutagePriceWindow, type OutageCreditKind, type OutagePriceMarker } from "./outageRecoveryPricing";
+import { calculateOutageRecoveryPrice, isOutagePersonalPriceCode, outageCreditAmount, requireOutagePriceWindow, validOutagePriceWindow, type OutageCreditKind, type OutagePriceMarker } from "./outageRecoveryPricing";
 import { readOutagePromotion } from "./outageRecovery";
 
 export const PERSONAL_CODES = ["CLICK", "CLICK10", "DATABASE299", "DATABASE10", "MATCH500", "MATCH800"] as const;
@@ -57,9 +57,13 @@ export function verifyPersonalQuote(token: string, email: string, personalToken?
       claims.emailHmac !== personalIdentityHmac(email) || claims.identityHmac !== personalIdentityHmac(email, personalToken) ||
       !Number.isSafeInteger(claims.amountAgorot) || claims.amountAgorot <= 0 || !Number.isSafeInteger(claims.expiresAt) ||
       (couponCode !== undefined && normalizePersonalMatchmakingCouponCode(couponCode) !== claims.couponCode)) throw new Error();
-    if (isOutagePriceCode(claims.couponCode)) {
+    if (isOutagePersonalPriceCode(claims.couponCode)) {
       const marker = claims.outageRecovery;
       if (!marker || !validOutagePriceWindow(marker, claims.issuedAt)) throw new Error();
+      // The new public credit cannot be borrowed by LOVE20, nor can LOVE299
+      // inherit a verified 500/800 credit. Canonical code and marker are signed.
+      if (claims.couponCode === PERSONAL_MATCHMAKING_LOVE299.code ? marker.creditKind !== "public_database"
+        : claims.couponCode !== "LOVE20" || marker.creditKind === "public_database") throw new Error();
       const price = calculateOutageRecoveryPrice(PERSONAL_MATCHMAKING_LAUNCH.baseAgorot, outageCreditAmount(marker.creditKind));
       if (claims.baseAgorot !== price.baseAgorot || claims.databaseCreditAgorot !== price.creditAgorot || claims.launchDiscountAgorot !== price.discountAgorot ||
         claims.amountAgorot !== price.amountAgorot || claims.launchActive !== false || claims.priorityMeeting !== false || claims.proposalTarget !== 5 ||
@@ -132,7 +136,7 @@ function hasPublicDatabase10Credit(code: string, now: number) {
 
 export async function quotePersonalMatchmaking(input: PersonalQuoteInput, now = Date.now()): Promise<PersonalMatchmakingQuote> {
   const code = normalizePersonalMatchmakingCouponCode(input.couponCode);
-  if (isOutagePriceCode(code)) return quoteOutagePersonalMatchmaking(input, now);
+  if (isOutagePersonalPriceCode(code)) return quoteOutagePersonalMatchmaking(input, now);
   if (code && !(PERSONAL_CODES as readonly string[]).includes(code)) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "קוד ההטבה אינו תקף לקליק אישי. אין שילוב עם קופון אחר" });
   }
@@ -180,7 +184,7 @@ export async function quotePersonalMatchmaking(input: PersonalQuoteInput, now = 
 }
 
 async function verifiedOutageCredit(email: string, kind: OutageCreditKind, now: number) {
-  if (kind === "none") return;
+  if (kind === "none" || kind === "public_database") return;
   const { getSessionUpgradeEligibility } = await import("./sessionUpgradeOffers");
   const evidence = await getSessionUpgradeEligibility(email, now);
   if (evidence.hasClick || (kind === "database" && !evidence.paidDatabase) ||
@@ -190,11 +194,14 @@ async function verifiedOutageCredit(email: string, kind: OutageCreditKind, now: 
 }
 
 async function quoteOutagePersonalMatchmaking(input: PersonalQuoteInput, now: number): Promise<PersonalMatchmakingQuote> {
+  const code = normalizePersonalMatchmakingCouponCode(input.couponCode);
   const marker = await requireOutagePriceWindow(now);
-  const state = await readOutagePromotion(now);
-  let kind: OutageCreditKind = "none";
+  const publicCredit = code === PERSONAL_MATCHMAKING_LOVE299.code;
+  let kind: OutageCreditKind = publicCredit ? "public_database" : "none";
   // This is an approved pricing policy, never a client flag or a second coupon.
-  if ((state as { pricingPolicy?: string }).pricingPolicy === "after_verified_credit") {
+  // LOVE299 is an exclusive public offer even when verified 500/800 exists.
+  const state = publicCredit ? null : await readOutagePromotion(now);
+  if (state?.pricingPolicy === "after_verified_credit") {
     const { getSessionUpgradeEligibility } = await import("./sessionUpgradeOffers");
     const evidence = await getSessionUpgradeEligibility(input.email, now);
     if (!evidence.hasClick) kind = evidence.sessionPaid ? (evidence.paidDatabase ? "session_database" : "session") : evidence.paidDatabase ? "database" : "none";
@@ -208,7 +215,7 @@ async function quoteOutagePersonalMatchmaking(input: PersonalQuoteInput, now: nu
   const expiresAt = Math.min(now + PERSONAL_MATCHMAKING_LAUNCH.quoteTtlMs, marker.endsAt);
   const claims: PersonalQuoteClaims = { ...price, version: PERSONAL_MATCHMAKING_LAUNCH.policyVersion, id: randomUUID(),
     emailHmac: personalIdentityHmac(input.email), identityHmac: personalIdentityHmac(input.email, input.personalToken),
-    verifiedSingleId: member?.singleId ?? null, issuedAt: now, expiresAt, couponCode: "LOVE20",
+    verifiedSingleId: member?.singleId ?? null, issuedAt: now, expiresAt, couponCode: code,
     outageRecovery: { ...marker, creditKind: kind } };
   return { ...price, expiresAt, requiresIdentityVerification: false, quoteToken: signPersonalQuote(claims) };
 }

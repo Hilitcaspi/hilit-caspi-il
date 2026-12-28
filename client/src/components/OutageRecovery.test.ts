@@ -43,6 +43,7 @@ beforeEach(() => {
   localStorage.clear();
   savedPayloads = [];
   saveResult = { success: true };
+  Object.defineProperty(navigator, "clipboard", { configurable: true, get: () => undefined });
   saveError = false;
   missingDate = false;
   holdSave = false;
@@ -82,6 +83,7 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, "clipboard");
   delete window.growPayment;
 });
 async function advance(ms = 25) {
@@ -220,7 +222,7 @@ describe("rendered public recovery popup with authoritative global window", () =
     expect(transport).not.toHaveBeenCalled();
   });
 
-  it.each(["suspended", "inactive", "future", "expired", "missing-window", "missing-date", "wrong-code", "different-deadline"])("does not show %s campaign", async state => {
+  it.each(["suspended", "inactive", "future", "expired", "missing-window", "missing-date", "wrong-code", "wrong-percent", "different-deadline"])("does not show %s campaign", async state => {
     if (state === "suspended") status.suspended = true;
     if (state === "inactive") status.promotion.active = false;
     if (state === "future") status.promotion.startedAt = NOW + 60_000;
@@ -228,6 +230,7 @@ describe("rendered public recovery popup with authoritative global window", () =
     if (state === "missing-window") status.promotion.endsAt = null;
     if (state === "missing-date") missingDate = true;
     if (state === "wrong-code") status.promotion.code = "UNAPPROVED";
+    if (state === "wrong-percent") status.promotion.percent = 25;
     if (state === "different-deadline") status.promotion.endsAt = END + 1000;
     await render(createElement(OutageRecoveryPopup));
     expect(popup()).toBeNull();
@@ -246,8 +249,98 @@ describe("rendered public recovery popup with authoritative global window", () =
     expect(popup()!.querySelector("time")!.textContent).toContain("23:59");
     expect(popup()!.querySelector("time")!.textContent).toContain("29 בדצמבר");
     expect(popup()!.querySelectorAll("nav a")).toHaveLength(5);
-    expect(popup()!.textContent).not.toMatch(/כל המוצרים|Plus|מעולם|—|48 שעות|MEAHAVA20/);
+    expect(popup()!.textContent).toContain("לא כולל מנוי Plus");
+    expect(popup()!.textContent).not.toMatch(/כל המוצרים|מעולם|—|48 שעות|MEAHAVA20/);
     expect(transport.mock.calls[0][1]).toMatchObject({ cache: "no-store", credentials: "same-origin" });
+  });
+
+  it("renders personal editorial copy, brand typography, safe owner portrait and all five original links", async () => {
+    window.history.replaceState(null, "", "/database?coupon=LOVE20&utm_campaign=recovery");
+    await render(createElement(OutageRecoveryPopup));
+    const notice = popup()!;
+    expect(notice.textContent).toContain("רציתי להחזיר לכם קצת אהבה");
+    expect(notice.textContent).toContain("אני מצטערת על התקלה");
+    expect(notice.textContent).toContain("הטבה כזו עוד לא הייתה, והיא לא תחזור");
+    expect(notice.textContent).toContain("מעתיקים את הקוד ומדביקים בשדה קוד ההטבה בקופה.");
+    expect(notice.textContent).toContain("ללא כפל קופונים");
+    expect(notice.querySelector("bdi")!.parentElement!.parentElement!.textContent).toContain("עד 29.12 בשעה 23:59, לפי שעון ישראל");
+    expect(notice.textContent).not.toMatch(/—|\/|synthetic@example\.test|0500000000/);
+    expect(notice.style.fontFamily).toContain("Rubik");
+    expect(notice.getAttribute("data-behavior-private")).toBe("true");
+    expect(notice.querySelector("table")).toBeNull();
+    expect(notice.querySelector("bdi")!.textContent).toBe("20%");
+    const image = notice.querySelector("img")!;
+    expect(image.getAttribute("alt")).toBe("הילית כספי");
+    expect(image.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(image.getAttribute("src")).toBe("https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-about_1da3754a.jpg");
+    expect(Array.from(notice.querySelectorAll("nav a"), link => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["מאגר", "/database?coupon=LOVE20"], ["מדריך", "/guide?coupon=LOVE20"], ["קורס", "/course?coupon=LOVE20"],
+      ["פגישה אישית", "/single-session?coupon=LOVE20"], ["קליק אישי", "/personal-matchmaking?coupon=LOVE20"],
+    ]);
+    expect(transport).toHaveBeenCalledOnce();
+    expect(String(transport.mock.calls[0][0])).not.toContain("utm_campaign");
+  });
+
+  it("never writes to clipboard on mount and reports success only after the clicked write resolves", async () => {
+    let resolveCopy!: () => void;
+    const writeText = vi.fn(() => new Promise<void>(resolve => { resolveCopy = resolve; }));
+    const clipboard = { writeText };
+    vi.spyOn(navigator, "clipboard", "get").mockReturnValue(clipboard as Clipboard);
+    await render(createElement(OutageRecoveryPopup));
+    const notice = popup()!;
+    const button = Array.from(notice.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent === "העתקת הקוד")!;
+    const code = notice.querySelector("code")!;
+    expect(writeText).not.toHaveBeenCalled();
+    expect(code.textContent).toBe("LOVE20");
+    expect(code.classList.contains("select-all")).toBe(true);
+    expect(code.tabIndex).toBe(0);
+    expect(code.getAttribute("aria-label")).toContain("LOVE20");
+    for (const id of button.getAttribute("aria-describedby")!.split(" ")) expect(document.getElementById(id)).not.toBeNull();
+    await act(async () => { button.click(); button.click(); });
+    expect(writeText).toHaveBeenCalledOnce();
+    expect(writeText).toHaveBeenCalledWith("LOVE20");
+    expect(button.disabled).toBe(true);
+    expect(notice.textContent).not.toContain("הקוד הועתק");
+    await act(async () => resolveCopy());
+    expect(button.disabled).toBe(false);
+    expect(button.textContent).toContain("הקוד הועתק");
+    const statusMessage = notice.querySelector('[role="status"]')!;
+    expect(statusMessage.getAttribute("aria-live")).toBe("polite");
+    expect(statusMessage.textContent).toBe("הקוד הועתק. עכשיו מדביקים אותו בקופה.");
+    expect(transport).toHaveBeenCalledOnce();
+  });
+
+  it.each(["rejected", "unavailable"])("keeps a selectable manual fallback after %s clipboard and allows explicit retry", async failure => {
+    const writeText = vi.fn().mockRejectedValue(new Error("Synthetic clipboard denied"));
+    let clipboard = failure === "unavailable" ? undefined : { writeText };
+    vi.spyOn(navigator, "clipboard", "get").mockImplementation(() => clipboard as Clipboard);
+    await render(createElement(OutageRecoveryPopup));
+    const notice = popup()!;
+    const button = Array.from(notice.querySelectorAll<HTMLButtonElement>("button")).find(item => item.textContent === "העתקת הקוד")!;
+    await act(async () => button.click());
+    expect(notice.textContent).not.toContain("הקוד הועתק");
+    const error = notice.querySelector('[role="alert"]')!;
+    expect(error.getAttribute("aria-live")).toBe("assertive");
+    expect(error.textContent).toContain("אפשר לסמן את LOVE20 ולהעתיק ידנית");
+    expect(notice.querySelector("code")!.textContent).toBe("LOVE20");
+    expect(button.disabled).toBe(false);
+    expect(button.textContent).toContain("העתקת הקוד");
+    writeText.mockResolvedValue(undefined);
+    clipboard = { writeText };
+    await act(async () => button.click());
+    expect(notice.querySelector('[role="alert"]')).toBeNull();
+    expect(notice.querySelector('[role="status"]')!.textContent).toContain("הקוד הועתק");
+    expect(transport).toHaveBeenCalledOnce();
+  });
+
+  it.each(["/database", "/guide", "/course", "/single-session", "/personal-matchmaking"])("dismisses the campaign on the preserved %s product link", async path => {
+    await render(createElement(OutageRecoveryPopup));
+    const link = popup()!.querySelector<HTMLAnchorElement>(`a[href="${path}?coupon=LOVE20"]`)!;
+    link.addEventListener("click", event => event.preventDefault());
+    await act(async () => link.click());
+    await advance();
+    expect(popup()).toBeNull();
+    expect(sessionStorage.getItem(`hilit_outage_recovery_dismissed:${status.promotion.startedAt}`)).toBe("1");
   });
 
   it("expires using elapsed server time without waiting for a new query or restarting for a visitor", async () => {

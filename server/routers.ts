@@ -128,7 +128,7 @@ import { enforceGrowPaymentRateLimit, growPaymentProcedureRateLimit } from "./gr
 import { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } from "../shared/growApiSecurity";
 import { GROW_CREDENTIAL_VERSION } from "./growCredentials";
 import { outageRecoveryRouter } from "./outageRecoveryRouter";
-import { isOutagePriceCode, requireOutagePriceWindow, validateOutageRecoveryPrice } from "./outageRecoveryPricing";
+import { isOutagePersonalPriceCode, requireOutagePriceWindow, validateOutageRecoveryPrice } from "./outageRecoveryPricing";
 
 // ─── Payment log ring buffer (in-memory, last 200 entries) ─────────────────────
 const PAYMENT_LOG_BUFFER: string[] = [];
@@ -8066,14 +8066,15 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         personalToken: z.string().min(16).max(200).optional(),
       }))
       .mutation(async ({ input }) => {
-        const requested = input.code.trim().toUpperCase();
-        if (isOutagePriceCode(requested)) {
+        const { normalizePersonalMatchmakingCouponCode } = await import("../shared/personalMatchmakingLaunch");
+        const requested = isOutagePersonalPriceCode(input.code) ? normalizePersonalMatchmakingCouponCode(input.code) : input.code.trim().toUpperCase();
+        if (isOutagePersonalPriceCode(requested)) {
           if (input.product === "personal_matchmaking" && input.email) {
             try {
               const { quotePersonalMatchmaking } = await import("./personalMatchmakingQuote");
               const quote = await quotePersonalMatchmaking({ email: input.email, personalToken: input.personalToken, couponCode: requested, launchRequested: false });
               return { valid: true as const, code: requested, discountPercent: 20, discountAmount: undefined, fixedPrice: quote.amountAgorot / 100 };
-            } catch { return { valid: false as const, error: "הטבת LOVE20 אינה זמינה כרגע. לא נפתח תשלום במחיר אחר." }; }
+            } catch { return { valid: false as const, error: `הטבת ${requested} אינה זמינה כרגע. לא נפתח תשלום במחיר אחר.` }; }
           }
           return validateOutageRecoveryPrice({ code: requested, product: input.product });
         }
@@ -8419,6 +8420,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         // The public CLICK alias must share signed proof, reservation identity,
         // and stored checkout coupon with CLICK10; never rewrite older orders.
         if (input.product === "personal_matchmaking" && input.couponCode?.trim().toUpperCase() === "CLICK") input.couponCode = "CLICK10";
+        if (input.product === "personal_matchmaking" && isOutagePersonalPriceCode(reservedCode)) input.couponCode = reservedCode;
+        if (input.product !== "personal_matchmaking" && reservedCode === "LOVE299") throw new TRPCError({ code: "BAD_REQUEST", message: "קוד LOVE299 תקף לקליק אישי בלבד" });
         if (input.product !== "personal_matchmaking" && ((PERSONAL_CODES as readonly string[]).includes(reservedCode || "") && reservedCode !== "DATABASE299")) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "קוד ההשקה תקף לקליק אישי בלבד" });
         }
@@ -8430,6 +8433,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           if (!input.quoteToken && reservedCode) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "יש לאמת הצעת מחיר לקליק אישי לפני פתיחת התשלום" });
           const quoteToken = input.quoteToken || (await quotePersonalMatchmaking({ email: normalizedCheckoutEmail, personalToken: input.personalToken, launchRequested: false })).quoteToken;
           personalQuote = verifyPersonalQuote(quoteToken, normalizedCheckoutEmail, input.personalToken, input.couponCode);
+          if (personalQuote.couponCode === "LOVE299" && reservedCode !== "LOVE299") throw new TRPCError({ code: "FORBIDDEN", message: "הצעת המחיר אינה תואמת לקוד ההטבה" });
         }
         if (reservedCode === NOVEMBER_COUPON_CODE) {
           if (!isNovemberCouponAllowed(input.product)) throw new TRPCError({ code: "BAD_REQUEST", message: NOVEMBER_COUPON_ERROR });
@@ -8545,7 +8549,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         }, async () => {
         // This callback runs only for a NEW reservation. Replays keep the exact
         // original provider process, rather than changing its price or eligibility.
-        const outagePrice = isOutagePriceCode(reservedCode)
+        const outagePrice = isOutagePersonalPriceCode(reservedCode)
           ? await validateOutageRecoveryPrice({ code: reservedCode, product: input.product }) : null;
         if (outagePrice && !outagePrice.valid) throw new TRPCError({ code: "PRECONDITION_FAILED", message: outagePrice.error });
         let sessionUpgradeFixedPrice: number | undefined;
@@ -8764,7 +8768,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         if (outagePrice?.valid) finalSum = outagePrice.fixedPrice;
         if (personalQuote) finalSum = personalQuote.amountAgorot / 100;
         if (sessionUpgradeFixedPrice !== undefined) finalSum = sessionUpgradeFixedPrice;
-        if (input.couponCode && db && !personalQuote && !isOutagePriceCode(reservedCode) && sessionUpgradeFixedPrice === undefined && choose50FixedPrice === undefined && !validatedRecoveryCode && input.product !== "plus" && input.product !== "match_boost" && reservedCode !== "LIVE" && reservedCode !== "LIVE48" && reservedCode !== "LIVEPLUS" && reservedCode !== "FRIENDS" && reservedCode !== "TEST1") {
+        if (input.couponCode && db && !personalQuote && !isOutagePersonalPriceCode(reservedCode) && sessionUpgradeFixedPrice === undefined && choose50FixedPrice === undefined && !validatedRecoveryCode && input.product !== "plus" && input.product !== "match_boost" && reservedCode !== "LIVE" && reservedCode !== "LIVE48" && reservedCode !== "LIVEPLUS" && reservedCode !== "FRIENDS" && reservedCode !== "TEST1") {
           const { discountCodes } = await import("../drizzle/schema");
           const [code] = await db.select().from(discountCodes)
             .where(eq(discountCodes.code, reservedCode!))

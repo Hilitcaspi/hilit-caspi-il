@@ -109,6 +109,52 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); safety.resetCheckou
 const quoteReady = async (h: ReturnType<typeof harness>) => { await vi.advanceTimersByTimeAsync(300); h.render(); };
 
 describe("real GrowWallet dedicated Click Personal quote", () => {
+  it.each(["LOVE299", "love20+love299", "love299 love20"].flatMap(coupon => [undefined, "synthetic-stale-link"].map(token => ({ coupon, token }))))("uses one field, one quote and one process for $coupon / $token", async ({ coupon, token }) => {
+    vi.setSystemTime(Date.parse("2026-12-28T14:00:00+02:00"));
+    const h = harness({ coupon, token, launch: true, quote: vi.fn().mockResolvedValue({ ...VALID_QUOTE,
+      amountAgorot: 180080, databaseCreditAgorot: 29900, launchDiscountAgorot: 45020,
+      launchActive: false, proposalTarget: 5, priorityMeeting: false, expiresAt: Date.now() + 60000 }) });
+    await quoteReady(h);
+    const view = h.render(), full = h.text(view.tree), summary = h.text(view.summary);
+    expect(view.all.filter(n => n.type === "Input" && n.props.id?.startsWith("gw-coupon-"))).toHaveLength(1);
+    expect(view.coupon.props["aria-describedby"]).toBe("gw-coupon-synthetic-wallet-love-helper");
+    expect(full).toContain("אפשר להזין LOVE20 או LOVE299");
+    expect(full).toContain("קוד LOVE299 כבר כולל קיזוז של 299 ₪");
+    expect(full).toContain("29.12.2026");
+    expect(full).toContain("אין צורך בקוד נוסף");
+    expect(summary).toContain("2,550.00 ₪"); expect(summary).toContain("299.00 ₪");
+    expect(summary).toContain("450.20 ₪"); expect(summary).toContain("1,800.80 ₪");
+    expect(summary).toContain("קיזוז LOVE299 במסגרת המחווה");
+    expect(summary).toContain("20% בעקבות התקלה על היתרה");
+    expect(summary).not.toContain("10%"); expect(summary).not.toContain("קיזוז מאגר במסגרת ההטבה");
+    expect(summary).not.toContain(helpers.PERSONAL_MATCHMAKING_PRIORITY_TEXT);
+    expect(h.quote).toHaveBeenLastCalledWith({ email: "synthetic@example.test", personalToken: token, couponCode: "LOVE299", launchRequested: false });
+    expect(h.validateCoupon).not.toHaveBeenCalled(); expect(view.pay.props.disabled).toBe(false);
+    const pay = view.pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await pay;
+    expect(h.createProcess).toHaveBeenCalledOnce();
+    expect(h.createProcess).toHaveBeenCalledWith(expect.objectContaining({ product: "personal_matchmaking", couponCode: "LOVE299", quoteToken: "synthetic-quote" }));
+    h.unmount();
+  });
+  it.each([{ credit: 0, discount: 51000, amount: 204000, display: "2,040.00 ₪" }, { credit: 80000, discount: 35000, amount: 140000, display: "1,400.00 ₪" }])("retains existing LOVE20 server credit $credit and only one 20%% row", async row => {
+    vi.setSystemTime(Date.parse("2026-12-28T14:00:00+02:00"));
+    const h = harness({ coupon: "LOVE20", quote: vi.fn().mockResolvedValue({ ...VALID_QUOTE,
+      amountAgorot: row.amount, databaseCreditAgorot: row.credit, launchDiscountAgorot: row.discount,
+      launchActive: false, proposalTarget: 5, priorityMeeting: false, expiresAt: Date.now() + 60000 }) });
+    await quoteReady(h);
+    const summary = h.text(h.render().summary);
+    expect(summary).toContain(row.display); expect(summary.match(/20%/g)).toHaveLength(1); expect(summary).not.toContain("10%");
+    expect(h.quote).toHaveBeenLastCalledWith(expect.objectContaining({ couponCode: "LOVE20", launchRequested: false }));
+    h.unmount();
+  });
+  it.each(["LOVE299", "LOVE20+LOVE299"])("blocks expired %s without silently using base price or another code", async coupon => {
+    vi.setSystemTime(Date.parse("2026-12-30T00:00:00+02:00"));
+    const h = harness({ coupon, quote: vi.fn().mockRejectedValue(new Error("הטבת LOVE299 הסתיימה")) });
+    await quoteReady(h);
+    expect(h.render().pay.props.disabled).toBe(true); expect(h.createProcess).not.toHaveBeenCalled();
+    expect(h.text(h.render().summary)).toContain("לא ניתן לאמת כרגע");
+    expect(h.quote).toHaveBeenLastCalledWith(expect.objectContaining({ couponCode: "LOVE299", launchRequested: false }));
+    h.unmount();
+  });
   it("uses dedicated server quote, exact display and a single manual code", async () => {
     const h = harness({ coupon: "database10", token: "synthetic-personal-proof" });
     await quoteReady(h);

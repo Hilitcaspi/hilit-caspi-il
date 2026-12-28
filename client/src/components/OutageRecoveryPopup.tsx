@@ -1,8 +1,8 @@
-import { useRef, useState, useEffect, type MutableRefObject } from "react";
+import { useRef, useState, useEffect, useId, type MutableRefObject } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { httpLink } from "@trpc/client";
 import superjson from "superjson";
-import { Heart, X } from "lucide-react";
+import { Check, Copy, Heart, X } from "lucide-react";
 import { useLocation } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { BEHAVIOR_PAGES, publicBehaviorPath } from "@shared/businessBehavior";
@@ -37,6 +37,43 @@ const PRODUCTS = [
   { label: "פגישה אישית", path: "/single-session" },
   { label: "קליק אישי", path: "/personal-matchmaking" },
 ] as const;
+
+function RecoveryCode() {
+  const id = useId();
+  const [copyState, setCopyState] = useState<"idle" | "copying" | "copied" | "error">("idle");
+  const copying = useRef(false);
+
+  async function copyCode() {
+    if (copying.current) return;
+    copying.current = true;
+    setCopyState("copying");
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(OUTAGE_RECOVERY_CODE);
+      setCopyState("copied");
+    } catch {
+      setCopyState("error");
+    } finally {
+      copying.current = false;
+    }
+  }
+
+  return (
+    <div className="px-6 pt-5 sm:px-9">
+      <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#d9c9c4] bg-[#fffdf9] p-2 pr-5">
+        <code dir="ltr" tabIndex={0} aria-label="קוד ההטבה LOVE20" className="select-all rounded font-['Rubik',sans-serif] text-2xl font-semibold tracking-[0.12em] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#191265]">{OUTAGE_RECOVERY_CODE}</code>
+        <button type="button" onClick={copyCode} disabled={copyState === "copying"} aria-describedby={`${id}-instruction ${id}-status`} className="flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#191265] px-4 py-3 text-sm font-medium text-[#fffdf9] transition-colors hover:bg-[#30277b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#191265] disabled:cursor-wait disabled:opacity-70 motion-reduce:transition-none">
+          {copyState === "copied" ? <Check aria-hidden="true" className="h-4 w-4" /> : <Copy aria-hidden="true" className="h-4 w-4" />}
+          {copyState === "copying" ? "מעתיקים..." : copyState === "copied" ? "הקוד הועתק" : "העתקת הקוד"}
+        </button>
+      </div>
+      <p id={`${id}-instruction`} className="mt-3 text-center text-sm leading-6 text-[#514966]">מעתיקים את הקוד ומדביקים בשדה קוד ההטבה בקופה.</p>
+      <p id={`${id}-status`} role={copyState === "error" ? "alert" : "status"} aria-live={copyState === "error" ? "assertive" : "polite"} aria-atomic="true" className={`mt-1 min-h-5 text-center text-xs leading-5 ${copyState === "error" ? "text-[#973b4c]" : "text-[#514966]"}`}>
+        {copyState === "copied" ? "הקוד הועתק. עכשיו מדביקים אותו בקופה." : copyState === "error" ? "ההעתקה לא הצליחה. אפשר לסמן את LOVE20 ולהעתיק ידנית." : copyState === "copying" ? "מעתיקים את הקוד..." : ""}
+      </p>
+    </div>
+  );
+}
 
 function RecoveryNotice({ clock }: { clock: MutableRefObject<ServerClock | null> }) {
   const query = trpc.outageRecovery.status.useQuery(undefined, {
@@ -81,20 +118,35 @@ function RecoveryNotice({ clock }: { clock: MutableRefObject<ServerClock | null>
 
   return (
     <Dialog open onOpenChange={value => { if (!value) dismiss(); }}>
-      <DialogContent dir="rtl" data-behavior-private="true" data-testid="outage-recovery-popup" showCloseButton={false} className="max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl border-[#dfd4ec] bg-[#fbf8f2] p-5 text-right text-[#191265] sm:max-w-lg sm:p-8 motion-reduce:animate-none" style={{ fontFamily: "Rubik, sans-serif" }}>
-        <DialogClose aria-label="סגירת ההטבה" className="absolute left-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-[#6d5a80] hover:bg-[#eee7f4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#191265]"><X aria-hidden="true" className="h-5 w-5" /></DialogClose>
-        <div className="flex items-center gap-3 pl-11"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#f3eef8]"><Heart aria-hidden="true" className="h-6 w-6" /></span><p className="text-sm font-medium text-[#6d5a80]">מהלב, הילית כספי</p></div>
-        <DialogTitle className="mt-1 text-2xl font-bold leading-snug">חזרנו, עם מחווה מהלב</DialogTitle>
-        <DialogDescription className="text-sm leading-7 text-[#5e5271]">אני מצטערת על העיכוב בזמן התקלה. אפשר שוב להמשיך לתשלום, והכנתי הטבה מיוחדת כאות תודה על הסבלנות.</DialogDescription>
-        <div className="rounded-2xl border border-[#dfd4ec] bg-[#f3eef8] p-5 text-center">
-          <p className="text-sm font-medium">מחווה חדפעמית בעקבות התקלה</p>
-          <p className="mt-2 text-4xl font-bold"><bdi>20%</bdi><span className="mr-2 text-xl">הנחה</span></p>
-          <p className="mt-3 text-xs text-[#6d5a80]">קוד ההטבה בקופה</p><p dir="ltr" className="mt-1 select-all text-2xl font-bold tracking-wider">LOVE20</p>
+      <DialogContent dir="rtl" data-behavior-private="true" data-testid="outage-recovery-popup" showCloseButton={false} className="block max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain rounded-[1.75rem] border-[#dfd0c9] bg-[#fbf8f2] p-0 text-right text-[#191265] shadow-[0_24px_90px_rgba(25,18,101,0.2)] sm:max-w-[540px] motion-reduce:animate-none" style={{ fontFamily: "Rubik, sans-serif" }}>
+        <DialogClose aria-label="סגירת ההטבה" className="absolute left-3 top-3 z-10 flex h-11 w-11 items-center justify-center rounded-full text-[#66596b] hover:bg-[#efe4df] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#191265]"><X aria-hidden="true" className="h-5 w-5" /></DialogClose>
+        <div className="px-6 pb-5 pt-6 sm:px-9 sm:pt-7">
+          <div className="mb-4 flex items-center gap-3 pl-11">
+            <img src="https://d2xsxph8kpxj0f.cloudfront.net/310519663464075430/ByosHxKceEZVvPCNnZPjYz/hilit-about_1da3754a.jpg" alt="הילית כספי" width={56} height={56} referrerPolicy="no-referrer" className="h-14 w-14 shrink-0 rounded-full border-2 border-white object-cover object-top shadow-sm" />
+            <div><p className="text-sm font-medium">ממני, אליכם</p><p className="mt-1 text-xs text-[#66596b]">הילית כספי <Heart aria-hidden="true" className="mr-1 inline h-3 w-3 text-[#a56879]" /></p></div>
+          </div>
+          <DialogTitle className="text-[1.7rem] font-semibold leading-[1.25] tracking-tight sm:text-[2rem]">רציתי להחזיר לכם <br />קצת אהבה</DialogTitle>
+          <DialogDescription className="mt-3 text-sm leading-6 text-[#514966]">אני מצטערת על התקלה ועל ההמתנה. עכשיו אפשר שוב להמשיך לתשלום, ורציתי להגיד תודה על הסבלנות שלכם, עם מחווה מהלב.</DialogDescription>
         </div>
-        <p className="text-sm leading-7">אפשר להכיר את המאגר, המדריך, הקורס, הפגישה האישית וקליק אישי. תנאי ההטבה והמחיר הסופי נבדקים בקופה, ללא שילוב אוטומטי עם הטבות אחרות.</p>
-        <nav aria-label="בחירת שירות" className="flex flex-wrap gap-2">{PRODUCTS.map(product => <a key={product.path} href={`${product.path}?coupon=LOVE20`} onClick={dismiss} className="flex min-h-11 items-center justify-center rounded-xl border border-[#d8cde8] bg-white px-4 py-2 text-sm font-semibold hover:bg-[#f3eef8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#191265]">{product.label}</a>)}</nav>
-        <div className="rounded-xl bg-white px-4 py-3 text-xs leading-6 text-[#5e5271]"><p className="font-semibold text-[#191265]">עד סוף יום שלישי, 29.12, לפי שעון ישראל.</p><p>ההטבה מסתיימת ב־<time dateTime={new Date(endsAt).toISOString()}>{deadlineText}</time>, באותו מועד לכולם.</p><p data-testid="outage-countdown">נותרו {remainingHours > 0 ? `${remainingHours} שעות ו־` : ""}{remainingMinutes % 60} דקות.</p></div>
-        <DialogClose className="min-h-11 rounded-xl text-sm font-medium text-[#6d5a80] underline underline-offset-4">אפשר לסגור ולהמשיך באתר</DialogClose>
+        <div className="relative mx-3 overflow-hidden rounded-2xl bg-[#ead5d5] px-4 pb-5 pt-4 text-center sm:mx-5">
+          <Heart aria-hidden="true" className="pointer-events-none absolute -left-5 top-5 h-28 w-28 -rotate-12 text-[#d3afb6]/35" strokeWidth={0.8} />
+          <p className="relative text-xs font-medium text-[#665064]">מחווה חדפעמית בעקבות התקלה</p>
+          <p className="relative mt-1 leading-none"><bdi className="text-[5.75rem] font-semibold tracking-[-0.06em] sm:text-[6.5rem]">20%</bdi><span className="mr-2 text-xl font-medium">הנחה</span></p>
+          <p className="relative mt-3 text-lg font-semibold leading-6">הטבה כזו עוד לא הייתה, <br />והיא לא תחזור</p>
+          <p className="relative mt-2 text-xs leading-5 text-[#665064]">עד 29.12 בשעה 23:59, לפי שעון ישראל</p>
+        </div>
+        <RecoveryCode />
+        <div className="px-6 pb-5 pt-3 sm:px-9">
+          <p className="mb-2 text-center text-xs text-[#66596b]">לאן הלב לוקח אתכם?</p>
+          <nav aria-label="בחירת שירות" className="flex flex-wrap justify-center gap-2">{PRODUCTS.map(product => <a key={product.path} href={`${product.path}?coupon=LOVE20`} onClick={dismiss} className="flex min-h-11 items-center justify-center rounded-full border border-[#d9c9c4] px-4 py-2 text-sm font-medium transition-colors hover:border-[#a56879] hover:bg-[#f2e5e3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#191265] motion-reduce:transition-none">{product.label}</a>)}</nav>
+        </div>
+        <div className="border-t border-[#e3d8d0] bg-[#f4ede5] px-6 pb-3 pt-4 text-center sm:px-9">
+          <p className="text-sm font-medium leading-6">עד סוף יום שלישי, 29.12, לפי שעון ישראל.</p>
+          <p className="mt-1 text-xs leading-5 text-[#66596b]"><time dateTime={new Date(endsAt).toISOString()}>{deadlineText}</time></p>
+          <p data-testid="outage-countdown" className="text-xs leading-5 text-[#66596b]">נותרו {remainingHours > 0 ? `${remainingHours} שעות ו־` : ""}{remainingMinutes % 60} דקות.</p>
+          <p className="mt-2 text-xs leading-5 text-[#66596b]">לא כולל מנוי Plus. ללא כפל קופונים. תנאי ההטבה והמחיר הסופי בקופה.</p>
+          <DialogClose className="mt-2 min-h-11 text-xs font-medium text-[#66596b] underline underline-offset-4">אפשר לסגור ולהמשיך באתר</DialogClose>
+        </div>
       </DialogContent>
     </Dialog>
   );

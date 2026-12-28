@@ -21,6 +21,13 @@ export const PERSONAL_MATCHMAKING_CLICK_DECEMBER = {
 } as const;
 export const PERSONAL_MATCHMAKING_CLICK_DECEMBER_END_TEXT = "סוף יום חמישי, 31.12.2026, לפי שעון ישראל";
 
+/** Public recovery pricing only; never membership or Plus authorization. */
+export const PERSONAL_MATCHMAKING_LOVE299 = {
+  code: "LOVE299",
+  creditAgorot: 29900,
+  discountPercent: 20,
+} as const;
+
 export interface PersonalMatchmakingPrice {
   amountAgorot: number;
   baseAgorot: number;
@@ -63,6 +70,10 @@ export function isPersonalMatchmakingClickDecemberActive(now = Date.now()): bool
 
 export function normalizePersonalMatchmakingCouponCode(value?: string): string {
   const normalized = value?.trim().toUpperCase() || "";
+  // One field may contain both LOVE codes. They authorize one combined offer,
+  // never two discounts; duplicates and every other combination remain invalid.
+  const lovePair = normalized.split(/[+\s,]+/);
+  if (lovePair.length === 2 && lovePair.includes("LOVE20") && lovePair.includes(PERSONAL_MATCHMAKING_LOVE299.code)) return PERSONAL_MATCHMAKING_LOVE299.code;
   return normalized === "CLICK" ? "CLICK10" : normalized;
 }
 
