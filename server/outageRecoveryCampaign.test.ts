@@ -4,25 +4,26 @@ import { purchaseRecoveryRecipients } from "../drizzle/purchaseRecoverySchema";
 import { OUTAGE_RECOVERY_CAMPAIGN, OUTAGE_RECOVERY_ENDS_AT } from "../shared/outageRecovery";
 import { processOutageRecoveryCampaign, outageRecoveryClaimKeys, createOutageRecoveryCampaignDependencies,
   type OutageCampaignDependencies, type OutageCampaignGate } from "./outageRecoveryCampaign";
-const now = Date.parse("2026-12-27T12:00:00+02:00");
+const now = Date.parse("2026-12-28T13:00:00+02:00");
 const taskUid = "synthetic-lifecycle";
 const gate: OutageCampaignGate = { active: true, suspended: false, taskUid,
   startedAt: now - 1, endsAt: OUTAGE_RECOVERY_ENDS_AT,
-  payloadHash: "a".repeat(64), contentHash: "b".repeat(64), audienceHash: "c".repeat(64) };
+  payloadHash: "a".repeat(64), contentHash: "b".repeat(64), audienceHash: "c".repeat(64), audienceCutoff: now - 200 };
 const run = { featureEnabled: true, managedTaskVerified: true, taskUid, approvedPayloadHash: gate.payloadHash!, now, dryRun: false };
 function row(id = 1, patch: any = {}): any {
   return { id, campaignKey: OUTAGE_RECOVERY_CAMPAIGN, name: "נועם דוגמה", email: "person@example.com", phone: "0501234567",
-    product: "database", evidence: "outage_interest_submitted", evidenceAt: now - 100,
+    product: "database", evidence: "identified_purchase_attempt", evidenceAt: now - 300,
     consentSource: "outage-v1", emailConsent: true, smsConsent: true, suppressionReason: null,
     emailState: "queued", smsState: "queued", sendAt: now - 1, sendExpiresAt: OUTAGE_RECOVERY_ENDS_AT,
-    metadata: JSON.stringify({ outageApprovedAudienceHash: gate.audienceHash }), ...patch };
+    offerCode: "LOVE20", scheduleCronTaskUid: taskUid,
+    metadata: JSON.stringify({version:1, outageApprovedAudienceHash: gate.audienceHash, outageAttemptSources:[{source:"payment_leads",reference:"12",at:now-300}],outageAudienceCutoff:gate.audienceCutoff,channelConsents:{email:{source:"singles.consentEmailMarketing",reference:"1",at:now-400},sms:{source:"outage_interest",reference:"1",at:now-400,phone:"0501234567"}}}), ...patch };
 }
 function dependencies(candidates: any[] = [row()]): OutageCampaignDependencies {
   const permanent = new Set<string>();
   return {
     readGate: vi.fn(async () => ({ ...gate })),
     readDue: vi.fn(async (_channel, afterId, limit) => candidates.filter(item => item.id > afterId).slice(0, limit)),
-    refreshEligibility: vi.fn(async () => ({ allowed: true })),
+    refreshEligibility: vi.fn(async (item,channel) => ({ allowed: true, row: {...item,[channel==="email"?"emailState":"smsState"]: permanent.has(outageRecoveryClaimKeys(item.email,channel,item.phone)[0]) ? "processing" : "queued"} })),
     claim: vi.fn(async (item, channel) => {
       const keys = outageRecoveryClaimKeys(item.email, channel, item.phone);
       if (keys.some(key => permanent.has(key))) return false;
@@ -72,14 +73,14 @@ describe("outage campaign worker permanent boundaries", () => {
   });
   it("holds suppression after irreversible claim and never retries it", async () => {
     const deps = dependencies([row(1, { smsConsent: false })]); let reads = 0;
-    deps.refreshEligibility = vi.fn(async () => ({ allowed: ++reads === 1 }));
+    deps.refreshEligibility = vi.fn(async item => ({ allowed: ++reads === 1, row: item }));
     expect(await processOutageRecoveryCampaign(run, deps)).toMatchObject({ claims: 1, accepted: 0 });
     expect(deps.deliver).not.toHaveBeenCalled(); expect(deps.finish).toHaveBeenCalledWith(expect.anything(), "email", "skipped", now);
     expect(await processOutageRecoveryCampaign(run, deps)).toMatchObject({ accepted: 0 });
   });
   it("rechecks security after claim, not only at scan", async () => {
     const deps = dependencies([row(1, { smsConsent: false })]); let gates = 0;
-    deps.readGate = vi.fn(async () => ({ ...gate, suspended: ++gates >= 3 }));
+    deps.readGate = vi.fn(async () => ({ ...gate, suspended: ++gates >= 4 }));
     expect(await processOutageRecoveryCampaign(run, deps)).toMatchObject({ claims: 1, accepted: 0 });
     expect(deps.deliver).not.toHaveBeenCalled();
   });
@@ -113,6 +114,9 @@ describe("native outage store uses current consent/suppression and atomic durabl
     db.execute = vi.fn(async (query: any) => {
       const q = new MySqlDialect().sqlToQuery(query); texts.push(q.sql);
       if (q.sql.includes("SELECT CASE")) return [[{ blocked }], []];
+      if (q.sql.includes("FROM purchase_recovery_recipients") && q.sql.includes("SELECT email,phone")) return [[{email:"person@example.com",phone:"0501234567",smsConsent:true,emailConsent:true,metadata:JSON.stringify({consentedAt:now-400,smsConsent:true,emailConsent:true})}], []];
+      if (q.sql.includes("SELECT id FROM singles")) return [[{id:1}], []];
+      if (q.sql.includes("FROM payment_leads")) return [[{ id:12,email:"person@example.com",product:"database",at:now-300 }], []];
       if (q.sql.includes("INSERT IGNORE INTO lifecycle_message_keys")) {
         const key = String(q.params[0]); if (keys.has(key)) return [{ affectedRows: 0 }]; keys.add(key); return [{ affectedRows: 1 }];
       }
@@ -127,21 +131,21 @@ describe("native outage store uses current consent/suppression and atomic durabl
     isTestIdentity: () => false, deliver: vi.fn(async () => ({ accepted: true, providerId: "synthetic" })) });
   it("checks current sms_optouts and every CRM unsubscribe; never infers permission or excludes purchases", async () => {
     const s = fakeDb(1), a = adapters(); const deps = createOutageRecoveryCampaignDependencies(s.db, taskUid, a);
-    expect(await deps.refreshEligibility(row(), "sms", now)).toMatchObject({ allowed: false });
+    expect(await deps.refreshEligibility(row(), "sms", now, gate)).toMatchObject({ allowed: false });
     expect(s.texts.join()).toContain("sms_optouts"); expect(s.texts.join()).toContain("emailUnsubscribed=1");
     expect(s.texts.join()).not.toContain("FROM completed_payments"); expect(a.providerSuppression).not.toHaveBeenCalled();
   });
   it("allows purchased broad identities with actual dedicated consent when no suppression exists", async () => {
     const s = fakeDb(0), a = adapters(); const deps = createOutageRecoveryCampaignDependencies(s.db, taskUid, a);
-    expect(await deps.refreshEligibility(row(), "email", now)).toEqual({ allowed: true });
+    expect(await deps.refreshEligibility(row(), "email", now, gate)).toMatchObject({ allowed: true });
     expect(a.providerSuppression).toHaveBeenCalledOnce();
   });
   it("atomically rolls back email key on duplicate phone across emails, never recycles claimed keys", async () => {
     const s = fakeDb(), deps = createOutageRecoveryCampaignDependencies(s.db, taskUid, adapters());
-    expect(await deps.claim(row(), "sms", now)).toBe(true);
-    expect(await deps.claim(row(2, { email: "another@example.com" }), "sms", now)).toBe(false);
+    expect(await deps.claim(row(), "sms", now, gate)).toBe(true);
+    expect(await deps.claim(row(2, { email: "another@example.com" }), "sms", now, gate)).toBe(false);
     expect(s.keys.size).toBe(2); expect(s.updated()).toBe(1);
-    expect(await deps.claim(row(), "sms", now)).toBe(false);
+    expect(await deps.claim(row(), "sms", now, gate)).toBe(false);
     expect(s.texts.join()).not.toMatch(/DELETE|REPLACE/);
   });
 });

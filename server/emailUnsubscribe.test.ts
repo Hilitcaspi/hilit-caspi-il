@@ -14,6 +14,8 @@ import {
   verifySignedUnsubscribeToken,
 } from "./emailUnsubscribe";
 import { EMAIL_SEQUENCES, renderTemplate } from "./emailTemplates";
+import { MySqlDialect } from "drizzle-orm/mysql-core";
+import { purchaseRecoveryRecipients } from "../drizzle/purchaseRecoverySchema";
 
 type UpdateCapture = { values: Record<string, unknown> };
 
@@ -89,10 +91,10 @@ describe("email unsubscribe security and suppression", () => {
     await expect(applyEmailUnsubscribe({ email: " Person@Example.com ", source: "signed_token" }))
       .resolves.toBe(true);
 
-    expect(mock.updates).toHaveLength(3);
+    expect(mock.updates).toHaveLength(5);
     expect(mock.updates[0].values).toMatchObject({ emailUnsubscribed: true });
     expect(mock.updates[1].values).toMatchObject({ consentEmailMarketing: false });
-    expect(mock.updates[2].values).toMatchObject({ status: "cancelled" });
+    expect(mock.updates[4].values).toMatchObject({ status: "cancelled" });
   });
 
   it("removes marketing consent from CRM without cancelling operational email or SMS queues", async () => {
@@ -102,7 +104,7 @@ describe("email unsubscribe security and suppression", () => {
     await expect(applyEmailUnsubscribe({ email: " Person@Example.com ", source: "admin_crm" }))
       .resolves.toBe(true);
 
-    expect(mock.updates).toHaveLength(2);
+    expect(mock.updates).toHaveLength(4);
     expect(mock.updates[0].values).toMatchObject({ emailUnsubscribed: true });
     expect(mock.updates[1].values).toMatchObject({ consentEmailMarketing: false });
   });
@@ -115,7 +117,29 @@ describe("email unsubscribe security and suppression", () => {
       .resolves.toBe(true);
     await expect(applyEmailUnsubscribe({ email: "person@example.com", source: "signed_token" }))
       .resolves.toBe(true);
-    expect(mock.update).toHaveBeenCalledTimes(6);
+    expect(mock.update).toHaveBeenCalledTimes(10);
+  });
+
+  it("revokes recipient-only exact email, only unsent email states, and never SMS/receipts", async () => {
+    const captures: any[] = [];
+    const db: any = { update: (table: any) => ({ set: (values: any) => ({ where: async (condition: any) => {
+      const q = new MySqlDialect().sqlToQuery(condition);
+      captures.push({table,values,...q}); return [{affectedRows:0}];
+    } }) }) };
+    vi.mocked(getDb).mockResolvedValue(db);
+    expect(await applyEmailUnsubscribe({email:" Recipient@Example.com ",source:"signed_token"})).toBe(true);
+    const updates=captures.filter(c=>c.table===purchaseRecoveryRecipients);
+    expect(updates).toHaveLength(2);
+    expect(updates[0].values).toMatchObject({emailConsent:false});
+    expect(updates[0].params).toEqual(["recipient@example.com"]);
+    expect(updates[1].params).toEqual(["recipient@example.com","draft","held","queued"]);
+    expect(updates[1].values).toMatchObject({emailState:"skipped"});
+    for(const update of updates){
+      expect(update.sql).toContain("LOWER(TRIM("); expect(update.sql).not.toContain("phone");
+      for(const key of ["smsConsent","smsState","suppressionReason","emailProviderMessageId","emailSentAt"])
+        expect(update.values).not.toHaveProperty(key);
+      expect(update.params).not.toContain("processing"); expect(update.params).not.toContain("accepted");
+    }
   });
 
   it("suppresses a CRM contact that previously opted out", async () => {

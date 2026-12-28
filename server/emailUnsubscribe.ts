@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { crmLeads, emailLog, singles } from "../drizzle/schema";
+import { purchaseRecoveryRecipients } from "../drizzle/purchaseRecoverySchema";
 import { getDb } from "./db";
 import { normalizeEmail } from "./emailNormalization";
 
@@ -149,6 +150,17 @@ export async function applyEmailUnsubscribe(input: {
   await db.update(singles)
     .set({ consentEmailMarketing: false, updatedAt: now })
     .where(singleIdentity);
+
+  // Recipient-only identities may have neither a CRM lead nor a profile. Revoke
+  // only exact-email marketing consent, never SMS or a shared suppression flag.
+  // Accepted/processing receipts and their timestamps/IDs remain untouched.
+  await db.update(purchaseRecoveryRecipients)
+    .set({ emailConsent: false, updatedAt: now })
+    .where(sql`LOWER(TRIM(${purchaseRecoveryRecipients.email})) = ${normalized}`);
+  await db.update(purchaseRecoveryRecipients)
+    .set({ emailState: "skipped", updatedAt: now })
+    .where(and(sql`LOWER(TRIM(${purchaseRecoveryRecipients.email})) = ${normalized}`,
+      inArray(purchaseRecoveryRecipients.emailState, ["draft", "held", "queued"])));
 
   // The CRM action is *marketing-only*: the send worker checks this opt-out
   // before delivery, but pending operational emails and SMS must remain queued.

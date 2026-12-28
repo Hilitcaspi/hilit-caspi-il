@@ -797,16 +797,18 @@ async function startServer() {
         limit: 30,
         minMarketingGapHours: settings.minMarketingGapHours,
       });
-      // Prepared outage campaign only. This call cannot claim or send: exact
-      // payload/audience approval and production adapters are deliberately absent.
-      // The existing verified owner and feature flag remain mandatory.
-      const { processOutageRecoveryCampaign } = await import("../outageRecoveryCampaign");
-      const outageRecovery = await processOutageRecoveryCampaign({
+      // Existing verified native owner and feature flag remain mandatory.
+      // Stored exact approval only; preparation stays read-only until release proof.
+      const { readOutageLaunchApproval } = await import("../outageRecovery");
+      const { runNativeOutageRecoveryHeartbeat } = await import("../outageRecoveryLiveAdapters");
+      const approval = isCron ? await readOutageLaunchApproval(db) : null;
+      const outageRecovery = await runNativeOutageRecoveryHeartbeat({
         featureEnabled: settings.isEnabled === true,
         managedTaskVerified: isCron,
         taskUid: isCron ? taskUid : undefined,
-        dryRun: true,
-      });
+        approvedPayloadHash: approval?.payloadHash,
+        dryRun: false,
+      }, { db });
       const now = Date.now();
       await db.update(lifecycleMarketingSettings).set({ updatedAt: now })
         .where(eq(lifecycleMarketingSettings.id, settings.id));

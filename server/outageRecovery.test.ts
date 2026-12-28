@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { lifecycleMarketingSettings, lifecycleRunClaims } from "../drizzle/schema";
 import { purchaseRecoveryRecipients } from "../drizzle/purchaseRecoverySchema";
@@ -12,12 +13,16 @@ import {
   OUTAGE_LAUNCH_SETTING, OUTAGE_LAUNCH_APPROVAL_KEY, matchesSubmittedInterest,
 } from "./outageRecovery";
 
-const now = Date.parse("2026-12-26T18:00:00+02:00");
+const now = Date.parse("2026-12-28T13:00:00+02:00");
+const proof = { version: 1, provider: "grow", mode: "production", kind: "provider_process_and_wallet_ready", checkoutOpenedAt: now - 5000, verifiedAt: now - 1000, checkoutBindingVerified: true, providerAcknowledged: true, walletUiOpened: true, checkoutProofHash: "c".repeat(64), providerProofHash: "d".repeat(64) };
+const proofJson = JSON.stringify(proof);
 const submitted = { name: "  נועם   דוגמה  ", email: "  PERSON@EXAMPLE.COM ", phone: "+972 50 123 4567",
   product: "database", emailConsent: true, smsConsent: false };
 const normalized = { ...submitted, name: "נועם דוגמה", email: "person@example.com", phone: "0501234567" };
 const payload = { contentHash: "a".repeat(64), audienceHash: "b".repeat(64),
-  pricingPolicy: "after_verified_credit" as const, plusPolicy: "excluded" as const, taskUid: "synthetic-lifecycle" };
+  pricingPolicy: "after_verified_credit" as const, plusPolicy: "excluded" as const, taskUid: "synthetic-lifecycle", audienceCutoff: now - 500,
+  conditionalUserAuthorizationAt: Date.parse("2026-12-28T12:48:07+02:00"),
+  restorationEvidence: { version: 1 as const, provider: "grow" as const, mode: "production" as const, kind: "provider_process_and_wallet_ready" as const, reference: "grow:restoration:local-proof", evidenceHash: createHash("sha256").update(proofJson).digest("hex"), checkoutOpenedAt: now - 5000, verifiedAt: now - 1000, checkoutBindingVerified: true as const, providerAcknowledged: true as const, walletUiOpened: true as const } };
 const confirmations = { payload, approvedPayloadHash: outageRecoveryPayloadHash(payload),
   confirmedGrow: true as const, confirmedContent: true as const, confirmedAudience: true as const,
   confirmedPricing: true as const, confirmedLaunchNow: true as const };
@@ -29,10 +34,10 @@ function storage() {
   const db: any = {};
   db.select = vi.fn(() => {
     let table: any;
-    const q: any = { from: vi.fn((value: any) => { table = value; return q; }), where: vi.fn(() => q),
+    const q: any = { from: vi.fn((value: any) => { table = value; return q; }), where: vi.fn((query: any) => { q.query = query; return q; }),
       limit: vi.fn(async () => table === purchaseRecoveryRecipients ? (recipient ? [{ ...recipient }] : [])
         : table === lifecycleMarketingSettings ? (setting ? [{ ...setting, taskUid: setting.lifecycleCronTaskUid }] : [])
-          : (audit ? [{ resultJson: audit.resultJson }] : [])) };
+          : new MySqlDialect().sqlToQuery(q.query).params.includes("grow:restoration:local-proof") ? [{status:"completed", resultJson: proofJson}] : (audit ? [{ resultJson: audit.resultJson, status:audit.status }] : [])) };
     return q;
   });
   db.insert = vi.fn((table: any) => ({ values: vi.fn((value: any) => {
@@ -140,10 +145,10 @@ describe("outage durable collection and immutable launch", () => {
     await expect(createOutageRecoveryService({ getDb: load, suspended: () => true }).approveLaunch(confirmations)).rejects.toThrow("outage_security_suspended");
     expect(load).not.toHaveBeenCalled();
   });
-  it("production defaults honor the actual source-controlled Grow hold", async () => {
-    const load = vi.fn();
-    await expect(createOutageRecoveryService({ getDb: load }).approveLaunch(confirmations)).rejects.toThrow("outage_security_suspended");
-    expect(load).not.toHaveBeenCalled();
+  it("reopened production default still fails closed when restoration storage is unavailable", async () => {
+    const load = vi.fn(async () => null);
+    await expect(createOutageRecoveryService({ getDb: load }).approveLaunch(confirmations)).rejects.toThrow("outage_storage_unavailable");
+    expect(load).toHaveBeenCalledOnce();
   });
   it("requires exact hashes and resolved pricing/Plus exclusion", async () => {
     const load = vi.fn();
@@ -162,7 +167,7 @@ describe("outage durable collection and immutable launch", () => {
       pricingPolicy: "after_verified_credit", plusPolicy: "excluded" });
     expect(s.writes.find(row => row.table === lifecycleMarketingSettings)?.value.name).toBe(OUTAGE_LAUNCH_SETTING);
     expect(s.writes.find(row => row.table === lifecycleRunClaims)?.value.runKey).toBe(OUTAGE_LAUNCH_APPROVAL_KEY);
-    await expect(service.approveLaunch(confirmations)).rejects.toThrow("duplicate");
+    await expect(service.approveLaunch(confirmations)).rejects.toThrow("outage_existing_launch_held");
     time = OUTAGE_RECOVERY_ENDS_AT;
     expect(await service.readPromotion()).toMatchObject({ active: false, startedAt: now, endsAt: time });
     await expect(service.approveLaunch(confirmations)).rejects.toThrow("outage_invalid_launch_window");

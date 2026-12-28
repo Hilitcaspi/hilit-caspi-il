@@ -24,6 +24,18 @@ export const outageChanged = (value: any): number => Number(value?.[0]?.affected
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/);
 
+export const OUTAGE_CONDITIONAL_AUTHORIZATION_AT = Date.parse("2026-12-28T12:48:07+02:00");
+export const outageRestorationEvidenceSchema = z.object({
+  version: z.literal(1), provider: z.literal("grow"), mode: z.literal("production"),
+  kind: z.literal("provider_process_and_wallet_ready"),
+  reference: z.string().min(1).max(240).regex(/^[A-Za-z0-9_:/.-]+$/),
+  evidenceHash: hashSchema,
+  checkoutOpenedAt: z.number().int().positive(), verifiedAt: z.number().int().positive(),
+  checkoutBindingVerified: z.literal(true), providerAcknowledged: z.literal(true), walletUiOpened: z.literal(true),
+}).strict().refine(value => value.checkoutOpenedAt >= OUTAGE_CONDITIONAL_AUTHORIZATION_AT
+  && value.verifiedAt >= value.checkoutOpenedAt && value.verifiedAt < OUTAGE_RECOVERY_ENDS_AT,
+  "outage_restoration_evidence_range");
+
 /** Plus is deliberately excluded until recurring billing can implement the policy.
  * Approving exclusion requires content/audience approval for that exact payload.
  * No endpoint, health check or environment variable can authorize this service. */
@@ -32,6 +44,9 @@ export const outageLaunchPayloadSchema = z.object({
   pricingPolicy: z.literal("after_verified_credit"),
   plusPolicy: z.literal("excluded"),
   taskUid: z.string().min(1).max(65).regex(/^[A-Za-z0-9_:-]+$/),
+  audienceCutoff: z.number().int().min(OUTAGE_CONDITIONAL_AUTHORIZATION_AT).max(OUTAGE_RECOVERY_ENDS_AT - 1),
+  conditionalUserAuthorizationAt: z.literal(OUTAGE_CONDITIONAL_AUTHORIZATION_AT),
+  restorationEvidence: outageRestorationEvidenceSchema,
 }).strict();
 export type OutageLaunchPayload = z.infer<typeof outageLaunchPayloadSchema>;
 export function outageRecoveryPayloadHash(payload: OutageLaunchPayload): string {
@@ -39,7 +54,9 @@ export function outageRecoveryPayloadHash(payload: OutageLaunchPayload): string 
   return hash(JSON.stringify({ campaign: OUTAGE_RECOVERY_CAMPAIGN, code: OUTAGE_RECOVERY_CODE,
     percent: OUTAGE_RECOVERY_PERCENT, endsAt: OUTAGE_RECOVERY_ENDS_AT,
     contentHash: value.contentHash, audienceHash: value.audienceHash,
-    pricingPolicy: value.pricingPolicy, plusPolicy: value.plusPolicy, taskUid: value.taskUid }));
+    pricingPolicy: value.pricingPolicy, plusPolicy: value.plusPolicy, taskUid: value.taskUid,
+    audienceCutoff: value.audienceCutoff, conditionalUserAuthorizationAt: value.conditionalUserAuthorizationAt,
+    restorationEvidence: value.restorationEvidence }));
 }
 const approvalSchema = z.object({
   version: z.literal(1), payload: outageLaunchPayloadSchema, payloadHash: hashSchema,
@@ -49,14 +66,36 @@ const approvalSchema = z.object({
 }).strict();
 export type OutageLaunchApproval = z.infer<typeof approvalSchema>;
 
+/** Parent records real, sanitized checkout/provider verification in the existing
+ * audit store. Hash the EXACT stored JSON bytes; flags or health alone cannot pass. */
+export async function verifyOutageRestorationEvidence(db: OutageDb, payload: OutageLaunchPayload): Promise<boolean> {
+  const evidence = payload.restorationEvidence;
+  const [record] = await db.select({ status: lifecycleRunClaims.status, resultJson: lifecycleRunClaims.resultJson })
+    .from(lifecycleRunClaims).where(eq(lifecycleRunClaims.runKey, evidence.reference)).limit(1);
+  if (record?.status !== "completed" || !record.resultJson || record.resultJson.length > 8192
+      || hash(record.resultJson) !== evidence.evidenceHash || evidence.reference === OUTAGE_LAUNCH_APPROVAL_KEY) return false;
+  try {
+    const proof = z.object({ version: z.literal(1), provider: z.literal("grow"), mode: z.literal("production"),
+      kind: z.literal("provider_process_and_wallet_ready"),
+      checkoutOpenedAt: z.number().int(), verifiedAt: z.number().int(),
+      checkoutBindingVerified: z.literal(true), providerAcknowledged: z.literal(true), walletUiOpened: z.literal(true),
+      checkoutProofHash: hashSchema, providerProofHash: hashSchema,
+    }).strict().parse(JSON.parse(record.resultJson));
+    return proof.checkoutOpenedAt === evidence.checkoutOpenedAt && proof.verifiedAt === evidence.verifiedAt;
+  } catch { return false; }
+}
+
 export async function readOutageLaunchApproval(db: OutageDb): Promise<OutageLaunchApproval | null> {
-  const [row] = await db.select({ resultJson: lifecycleRunClaims.resultJson })
+  const [row] = await db.select({ resultJson: lifecycleRunClaims.resultJson, status: lifecycleRunClaims.status })
     .from(lifecycleRunClaims).where(eq(lifecycleRunClaims.runKey, OUTAGE_LAUNCH_APPROVAL_KEY)).limit(1);
-  if (!row?.resultJson || row.resultJson.length > 4096) return null;
+  if (row?.status !== "completed" || !row.resultJson || row.resultJson.length > 8192) return null;
   try {
     const approval = approvalSchema.parse(JSON.parse(row.resultJson));
     assertOutagePromotionWindow(approval.startedAt, approval.endsAt);
+    if (approval.payload.restorationEvidence.verifiedAt > approval.startedAt
+        || approval.payload.audienceCutoff > approval.startedAt) return null;
     if (approval.payloadHash !== outageRecoveryPayloadHash(approval.payload)) return null;
+    if (!await verifyOutageRestorationEvidence(db, approval.payload)) return null;
     return approval;
   } catch { return null; }
 }
@@ -144,8 +183,19 @@ export function createOutageRecoveryService(deps: {
     if (input.approvedPayloadHash !== outageRecoveryPayloadHash(input.payload)) throw new Error("outage_payload_not_approved");
     const startedAt = clock(), endsAt = OUTAGE_RECOVERY_ENDS_AT;
     assertOutagePromotionWindow(startedAt, endsAt);
+    if (input.payload.restorationEvidence.verifiedAt > startedAt || input.payload.audienceCutoff > startedAt) {
+      throw new Error("outage_future_evidence_or_audience");
+    }
     const db = await connection();
     await db.transaction(async tx => {
+      if (!await verifyOutageRestorationEvidence(tx, input.payload)) throw new Error("outage_restoration_unproven");
+      // Inspect existing durable state; malformed/legacy/disabled records are
+      // holds too. Never delete, repair, renew or restart an existing launch.
+      const [existingSetting] = await tx.select().from(lifecycleMarketingSettings)
+        .where(eq(lifecycleMarketingSettings.name, OUTAGE_LAUNCH_SETTING)).limit(1);
+      const [existingApproval] = await tx.select().from(lifecycleRunClaims)
+        .where(eq(lifecycleRunClaims.runKey, OUTAGE_LAUNCH_APPROVAL_KEY)).limit(1);
+      if (existingSetting || existingApproval) throw new Error("outage_existing_launch_held");
       // The unique name plus plain INSERT protects parallel attempts and forbids
       // restarting/renewing even an expired or subsequently disabled campaign.
       await tx.insert(lifecycleMarketingSettings).values({ name: OUTAGE_LAUNCH_SETTING, isEnabled: true,
