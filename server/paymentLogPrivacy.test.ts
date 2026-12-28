@@ -27,6 +27,8 @@ describe("payment log privacy", () => {
     expect(indexSource).not.toContain("JSON.stringify(req.body)");
     expect(indexSource).toContain("fieldNames=");
     expect(proxySource).not.toContain("JSON.stringify(req.body).slice");
-    expect(proxySource).toContain("bodyKeys=");
+    expect(proxySource).not.toContain("req.body");
+    expect(proxySource).not.toMatch(/\bfetch\s*\(/);
+    expect(proxySource).toContain("res.status(503)");
   });
 });

@@ -11,6 +11,7 @@
  */
 
 import { GROW_API_CHECKOUT_SUSPENDED } from "../shared/growApiSecurity";
+import { resolveGrowCredentials, safeGrowOpaqueIdentifier, safeGrowTransactionIdentifiers, isCurrentGrowCredentialVersion } from "./growCredentials";
 
 const GROW_TRANSACTION_INFO_URL =
   "https://secure.meshulam.co.il/api/light/server/1.0/getTransactionInfo";
@@ -45,6 +46,10 @@ export interface GetTransactionInfoInput {
   expectedProcessToken?: string;
   /** When stored by checkout, also bind the numeric process identity. */
   expectedProcessId?: string;
+  /** Original server-stored credential context; never derive this from a callback. */
+  credentialVersion?: string;
+  /** Exact server-bound TEST1 Plus checkout uses Wallet, never recurring Plus. */
+  diagnosticTest?: boolean;
 }
 
 /**
@@ -68,11 +73,6 @@ export type GetTransactionInfoResult =
   | { state: "mismatch"; verified: VerifiedGrowTransaction }
   | { state: "unavailable" };
 
-type GrowCredentials = {
-  userId: string;
-  pageCode: string;
-};
-
 type GrowResponseData = {
   transactionId?: unknown; transactionToken?: unknown; processId?: unknown; processToken?: unknown;
   status?: unknown;
@@ -86,65 +86,8 @@ type GrowResponse = {
   data?: GrowResponseData;
 };
 
-const PRODUCT_CREDENTIAL_ENV: Record<
-  GrowInquiryProduct,
-  { userId: string; pageCode: string }
-> = {
-  database: { userId: "GROW_USER_ID", pageCode: "GROW_PAGE_CODE_DATABASE" },
-  guide: { userId: "GROW_USER_ID", pageCode: "GROW_PAGE_CODE_GUIDE" },
-  course: { userId: "GROW_USER_ID", pageCode: "GROW_PAGE_CODE_COURSE" },
-  coaching: { userId: "GROW_USER_ID", pageCode: "GROW_PAGE_CODE_COACHING" },
-  coaching_mas: {
-    userId: "GROW_USER_ID",
-    pageCode: "GROW_PAGE_CODE_COACHING_MAS",
-  },
-  session: { userId: "GROW_USER_ID", pageCode: "GROW_PAGE_CODE_SESSION" },
-  personal_matchmaking: {
-    userId: "GROW_USER_ID",
-    pageCode: "GROW_PAGE_CODE_PERSONAL_MATCHMAKING",
-  },
-  // These bundle checkout products use the application's database payment page.
-  bundle_tubav: { userId: "GROW_USER_ID", pageCode: "GROW_PAGE_CODE_DATABASE" },
-  bundle_new_year: {
-    userId: "GROW_USER_ID",
-    pageCode: "GROW_PAGE_CODE_DATABASE",
-  },
-  bundle_november: {
-    userId: "GROW_USER_ID",
-    pageCode: "GROW_PAGE_CODE_DATABASE",
-  },
-  match_boost: {
-    userId: "GROW_USER_ID",
-    pageCode: "GROW_PAGE_CODE_MATCH_BOOST",
-  },
-  live_october: {
-    userId: "GROW_USER_ID",
-    pageCode: "GROW_PAGE_CODE_LIVE_OCTOBER",
-  },
-  plus: { userId: "GROW_PLUS_USER_ID", pageCode: "GROW_PAGE_CODE_PLUS" },
-};
-
-function isGrowInquiryProduct(product: string): product is GrowInquiryProduct {
-  return Object.prototype.hasOwnProperty.call(PRODUCT_CREDENTIAL_ENV, product);
-}
-
-function readCredentials(product: string): GrowCredentials | null {
-  if (!isGrowInquiryProduct(product)) return null;
-  const envNames = PRODUCT_CREDENTIAL_ENV[product];
-  const userId = process.env[envNames.userId]?.trim();
-  const pageCode = process.env[envNames.pageCode]?.trim() || (["match_boost", "live_october", "personal_matchmaking"].includes(product) ? process.env.GROW_PAGE_CODE_DATABASE?.trim() : undefined);
-  return userId && pageCode && /^[A-Za-z0-9]+$/.test(userId) && /^[A-Za-z0-9]+$/.test(pageCode)
-    ? { userId, pageCode }
-    : null;
-}
-
 function isExpectedAmount(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0;
-}
-
-/** Grow documents transactionId as an integer and warns against special characters in API parameters. */
-function hasSafeRequestIdentifiers(transactionId: string, transactionToken: string): boolean {
-  return /^\d{3,30}$/.test(transactionId) && /^[A-Za-z0-9]{12,200}$/.test(transactionToken);
 }
 
 function isGrowSuccessStatus(value: unknown): boolean {
@@ -193,11 +136,12 @@ export async function verifyGrowTransaction(
   // Development and tests must never reach Grow's live environment.
   if (process.env.NODE_ENV !== "production") return unavailable();
   if (!isExpectedAmount(input.expectedAmountAgorot)) return unavailable();
-  if (!hasSafeRequestIdentifiers(input.transactionId, input.transactionToken)) return unavailable();
-  if (input.expectedProcessToken !== undefined && !/^[A-Za-z0-9_-]{1,255}$/.test(input.expectedProcessToken)) return unavailable();
+  if (!safeGrowTransactionIdentifiers(input.transactionId, input.transactionToken)) return unavailable();
+  if (input.expectedProcessToken !== undefined && !safeGrowOpaqueIdentifier(input.expectedProcessToken)) return unavailable();
   if (input.expectedProcessId !== undefined && !/^\d{1,30}$/.test(input.expectedProcessId)) return unavailable();
+  if (Object.prototype.hasOwnProperty.call(input,"credentialVersion") && !isCurrentGrowCredentialVersion(input.credentialVersion)) return unavailable();
 
-  const credentials = readCredentials(input.product);
+  const credentials = resolveGrowCredentials(input.product, { diagnosticTest: input.diagnosticTest });
   if (!credentials) return unavailable();
 
   const form = new URLSearchParams({

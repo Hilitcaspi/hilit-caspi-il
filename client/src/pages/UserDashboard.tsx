@@ -685,10 +685,10 @@ function MatchBoostCard({
                         personalToken={token}
                         boostMatchId={option.matchId}
                         onSuccess={() => {
-                          setResultMessage("התשלום התקבל והתאמת ה־Boost נשלחה לשני הצדדים. עכשיו חשוב לפתוח את המייל ולאשר או לדחות את ההתאמה.");
+                          setResultMessage("התשלום אושר. מצב ה־Boost מתעדכן כעת באזור האישי. אם ההצעה אינה זמינה לשליחה, יש לבדוק את הקרדיט לפני תשלום נוסף.");
                           setTimeout(() => utils.matchBoost.getMyStatus.invalidate({ email, token }), 1800);
                         }}
-                        onFailure={() => setResultMessage("התשלום לא הושלם ולא יישלח Boost.")}
+                        onFailure={() => setResultMessage("לא התקבל עדיין אישור להשלמת התשלום. יש לבדוק את מצב הניסיון לפני תשלום נוסף.")}
                       />
                     ) : null}
                     {!status.eligible && primaryBlocker && (

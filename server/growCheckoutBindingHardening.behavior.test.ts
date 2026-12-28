@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Approved-future contract tests only: the real source-controlled suspension
-// stays true. All provider transport, storage and delivery are isolated below.
+// Explicit approved-open policy; provider transport, storage and delivery are
+// isolated below and never use runtime merchant credentials.
 vi.mock("../shared/growApiSecurity", async original => ({
   ...await original<typeof import("../shared/growApiSecurity")>(),
   GROW_API_CHECKOUT_SUSPENDED: false,
@@ -24,6 +24,7 @@ vi.mock("./checkoutReservation", () => ({ markCheckoutReservationProviderConfirm
 import { completedPayments, growPaymentReceipts, personalMatchmakingOrders, checkoutReservations } from "../drizzle/schema";
 import { handleGrowWebhook } from "./growWebhook";
 import { recordGrowPaymentOnce, encryptGrowReferences, growReceiptKey, type AccountingInput } from "./growPaymentAccounting";
+import { GROW_CREDENTIAL_VERSION } from "./growCredentials";
 
 const now = Date.parse("2026-12-24T12:00:00Z");
 const input: AccountingInput = {
@@ -42,6 +43,12 @@ function notification(patch: Record<string, unknown> = {}) {
 function harness(options: { order?: boolean; reservation?: Record<string, unknown> } = {}) {
   const receipts: any[] = [], ledger: any[] = [], writes: Array<{ table: unknown; row: any }> = [];
   const order = { email: input.email, processToken: input.processToken, amountAgorot: input.amountAgorot };
+  // Current server reservation complements, rather than replaces, original
+  // personal-order authority. Unknown and explicit legacy results stay unbound.
+  const reservation = options.reservation ?? (options.order === false ? undefined : {
+    processToken: input.processToken,
+    checkoutBinding: { ...order, product: input.product, credentialVersion: GROW_CREDENTIAL_VERSION },
+  });
   const db: any = {
     select: vi.fn(() => {
       let table: unknown;
@@ -49,7 +56,7 @@ function harness(options: { order?: boolean; reservation?: Record<string, unknow
         from: (t: unknown) => { table = t; return chain; }, where: () => chain, orderBy: () => chain,
         limit: async () => table === growPaymentReceipts ? receipts : table === completedPayments ? ledger
           : table === personalMatchmakingOrders ? options.order === false ? [] : [order]
-          : table === checkoutReservations && options.reservation ? [{ resultJson: JSON.stringify(options.reservation) }] : [],
+          : table === checkoutReservations && reservation ? [{ resultJson: JSON.stringify(reservation) }] : [],
       };
       return chain;
     }),
@@ -69,7 +76,7 @@ function harness(options: { order?: boolean; reservation?: Record<string, unknow
   return { db, receipts, ledger, writes, order };
 }
 function provider(patch: Record<string, unknown> = {}) {
-  effects.fetch.mockResolvedValue(new Response(JSON.stringify({ status: 1, data: {
+  effects.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ status: 1, data: {
     status: "שולם", statusCode: 2, sum: "2550", paymentDate: input.paymentDate,
     transactionId: input.transactionId, transactionToken: input.transactionToken,
     processToken: input.processToken, processId: "12345", ...patch,
@@ -87,7 +94,7 @@ beforeEach(() => {
   vi.stubEnv("GROW_USER_ID", "syntheticmerchant"); vi.stubEnv("GROW_PAGE_CODE_PERSONAL_MATCHMAKING", "syntheticpage");
   vi.stubEnv("GROW_PAGE_CODE_DATABASE", "syntheticpage");
   vi.stubGlobal("fetch", effects.fetch);
-  effects.fetch.mockRejectedValue(new Error("Unexpected provider request"));
+  effects.fetch.mockReset().mockRejectedValue(new Error("Unexpected provider request"));
   vi.spyOn(Date, "now").mockReturnValue(now);
   for (const level of ["log", "warn", "error"] as const) vi.spyOn(console, level).mockImplementation(() => {});
 });

@@ -52,9 +52,9 @@ beforeEach(() => {
   effects.provider.mockResolvedValue({ authCode: "synthetic-binding-auth", processToken: "synthetic-binding-process" });
 });
 afterEach(() => { setCheckoutReservationStoreForTests(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
-async function checkout(product: "database" | "guide" | "session" | "plus", couponCode?: string) {
+async function checkout(product: "database" | "guide" | "session" | "plus", couponCode?: string, identity: { phone?: string } = {}) {
   const caller = appRouter.createCaller(context());
-  const input = { ...base, product, couponCode, ...(product === "plus" ? { plusRenewalAccepted: true as const, plusTermsAccepted: true as const, plusBoostAccepted: true as const } : {}) };
+  const input = { ...base, ...identity, product, couponCode, ...(product === "plus" ? { plusRenewalAccepted: true as const, plusTermsAccepted: true as const, plusBoostAccepted: true as const } : {}) };
   const { paymentIntent } = await caller.payment.issueCheckoutIntent(input);
   return { caller, input: { ...input, paymentIntent }, result: await caller.payment.createProcess({ ...input, paymentIntent }) };
 }
@@ -64,11 +64,18 @@ function assertOffline() { expect(fetch).not.toHaveBeenCalled(); expect(effects.
 describe("original checkoutBinding persisted inside the real reservation, never sent to client", () => {
   it.each([{ product: "database", amount: 29900 }, { product: "guide", amount: 14900 }, { product: "session", amount: 50000 }] as const)("stores the exact server price for $product and hides it on replay", async ({ product, amount }) => {
     const h = await checkout(product);
-    expect(stored().checkoutBinding).toEqual({ product, email: base.email, amountAgorot: amount, processToken: "synthetic-binding-process" });
+    expect(stored().checkoutBinding).toEqual({ product, email: base.email, amountAgorot: amount, processToken: "synthetic-binding-process",
+      fullName: base.fullName, phone: base.phone, credentialVersion: "grow-2026-12-28" });
     expect(h.result).not.toHaveProperty("checkoutBinding");
     await expect(h.caller.payment.createProcess(h.input)).resolves.toEqual(h.result);
     expect(effects.provider).toHaveBeenCalledOnce(); expect(persist).toHaveBeenCalledOnce();
     assertOffline();
+  });
+  it("omits an unknown optional phone from the immutable binding instead of storing an invalid empty value", async () => {
+    const h = await checkout("guide", undefined, { phone: undefined });
+    expect(stored().checkoutBinding).not.toHaveProperty("phone");
+    expect(stored().checkoutBinding).toMatchObject({ fullName: base.fullName, email: base.email });
+    expect(h.result).not.toHaveProperty("checkoutBinding"); assertOffline();
   });
   it("stores discounted server amount instead of catalogue or browser amount", async () => {
     coupon = { code: "SYNTHETIC50", isActive: true, fixedPrice: 74.5, discountPercent: null, discountAmount: null, expiresAt: null, maxUses: null, product: "guide" };

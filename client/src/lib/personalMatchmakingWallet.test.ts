@@ -35,7 +35,6 @@ function harness(opts: { quote?: ReturnType<typeof vi.fn>; product?: "personal_m
   const root = { style: { display: "", removeProperty: vi.fn() } };
   const windowMock = { location: { origin: "https://synthetic.example.test", search: "", assign: vi.fn() },
     sessionStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) },
-    growRuntime: {}, __growServicesLoaded: () => true,
     getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
     growPayment: { init: vi.fn(async (config: any) => { events = config.events; }), renderPaymentOptions: vi.fn(), updateEvents: vi.fn() } };
   vi.stubGlobal("window", windowMock);
@@ -51,8 +50,11 @@ function harness(opts: { quote?: ReturnType<typeof vi.fn>; product?: "personal_m
     react, "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "@/components/ui/checkbox": { Checkbox: "Checkbox" }, "@/components/ui/input": { Input: "Input" }, "@/components/ui/label": { Label: "Label" },
     "@/components/PersonalMatchmakingMemberAccess": { __esModule: true, default: "PersonalMatchmakingMemberAccess" },
+    "@/components/OutageInterestForm": { __esModule: true, default: "OutageInterestForm" },
+    "@shared/growApiSecurity": { GROW_API_CHECKOUT_SUSPENDED: false, GROW_API_SUSPENSION_MESSAGE: "synthetic hold" },
+    "@/lib/outageRecoveryCoupon": { resolveOutageRecoveryPrefill: ({ prefillCoupon }: { prefillCoupon?: string }) => prefillCoupon },
     "lucide-react": { Loader2: "Loader2" }, sonner: { toast },
-    "@/lib/trpc": { trpc: { useUtils: () => ({ client: { personalMatchmaking: { quote: { mutate: quote }, resumeCheckout: { query: resumeQuery } }, payment: { checkoutStatus: { query: vi.fn().mockResolvedValue({ status: "pending" }) } } } }),
+    "@/lib/trpc": { trpc: { useUtils: () => ({ client: { personalMatchmaking: { quote: { mutate: quote }, resumeCheckout: { query: resumeQuery } }, payment: { issueCheckoutIntent: { mutate: vi.fn().mockResolvedValue({ paymentIntent: "synthetic-hmac-capability" }) }, checkoutStatus: { query: vi.fn().mockResolvedValue({ status: "pending" }) } } } }),
       coupons: { validate: mutation(validateCoupon), saveLead: mutation(saveLead) }, payment: { createProcess: mutation(createProcess), reportFailure: mutation(), logStep: mutation() } } },
     "@/lib/ga": { gaBeginCheckout: vi.fn() }, "@/lib/metaPixel": { trackInitiateCheckout: vi.fn() },
     "@/lib/track": { track: vi.fn(), trackCheckoutStage: vi.fn() },
@@ -301,7 +303,8 @@ describe("real GrowWallet dedicated Click Personal quote", () => {
     const h = harness(); await quoteReady(h);
     const payment = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await payment;
     h.events().onSuccess({ status: 1, data: { confirmation_number: "123" }, proposalTarget: 6 });
-    expect(h.text(h.render().pay)).toContain("האישור נבדק מול השרת");
+    expect(h.text(h.render().pay)).toContain("מאמתים את אישור התשלום");
+    expect(h.render().all.some(n => n.props?.["data-testid"] === "personal-checkout-retry")).toBe(false);
   });
   it("keeps other-product coupon validation on its existing path", async () => {
     const h = harness({ product: "guide", coupon: "OTHER20" });
@@ -309,55 +312,43 @@ describe("real GrowWallet dedicated Click Personal quote", () => {
     expect(h.validateCoupon).toHaveBeenCalledWith(expect.objectContaining({ product: "guide", code: "OTHER20" }));
     expect(h.quote).not.toHaveBeenCalled();
   });
-  it("prepares an explicit new UUID after an old reservation rejection without submitting automatically", async () => {
+  it("does not discard an uncertain reservation rejection for a new UUID", async () => {
     const h = harness({ coupon: "CLICK10" }); await quoteReady(h);
     h.createProcess.mockRejectedValueOnce(Object.assign(new Error("נמצאה בקשת תשלום קודמת שעדיין ממתינה לאישור"), { data: { code: "CONFLICT" } }));
     const first = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await first;
-    const oldEvents = h.events();
     expect(h.render().pay.props.disabled).toBe(true);
     const retry = h.render().all.find(n => n.type === "button" && n.props.children === "ניסיון תשלום חדש");
-    expect(retry).toBeDefined();
-    const next = "22222222-2222-4222-8222-222222222222";
-    vi.stubGlobal("crypto", { randomUUID: () => next });
-    retry.props.onClick(); h.render();
+    expect(retry).toBeUndefined();
+    await h.render().pay.props.onClick();
     expect(h.createProcess).toHaveBeenCalledTimes(1);
-    expect(h.render().email.props.disabled).toBe(false);
-    oldEvents.onSuccess({ status: 1, data: { confirmation_number: "123" } });
-    expect(h.text(h.render().pay)).not.toContain("האישור נבדק מול השרת");
-    await quoteReady(h);
-    expect(h.render().pay.props.disabled).toBe(false);
-    const second = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await second;
-    expect(h.createProcess).toHaveBeenCalledTimes(2);
-    expect(h.createProcess.mock.calls[1][0]).toMatchObject({ checkoutAttemptId: next, couponCode: "CLICK10", quoteToken: "synthetic-quote" });
+    expect(h.render().email.props.disabled).toBe(true);
   });
-  it("allows a deliberate retry immediately after SDK timeout, without waiting for the old reconciliation", async () => {
+  it("does not allow a new process during or after bounded unknown-outcome reconciliation", async () => {
     const h = harness({ coupon: "DATABASE299" }); await quoteReady(h);
     const first = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await first;
     const oldEvents = h.events(); oldEvents.onTimeout({}); h.render();
     const retry = h.render().all.find(n => n.type === "button" && n.props.children === "ניסיון תשלום חדש");
-    expect(retry).toBeDefined();
-    vi.stubGlobal("crypto", { randomUUID: () => "22222222-2222-4222-8222-222222222222" });
-    retry.props.onClick(); h.render();
+    expect(retry).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(61000);
+    expect(h.render().pay.props.disabled).toBe(true);
+    await h.render().pay.props.onClick();
     expect(h.createProcess).toHaveBeenCalledTimes(1);
-    await quoteReady(h);
-    const second = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await second;
-    expect(h.createProcess).toHaveBeenCalledTimes(2);
     oldEvents.onError({ message: "late previous callback" });
-    expect(h.render().pay.props.children.props?.children ?? h.text(h.render().pay)).not.toContain("מצב התשלום דורש בדיקה");
+    expect(h.text(h.render().pay)).toContain("מצב התשלום דורש בדיקה");
     h.unmount();
   });
-  it("prepares a fresh quote and retires the original process after an ordinary wallet close", async () => {
+  it("retains the original process and quote after an ordinary wallet close", async () => {
     const h = harness(); await quoteReady(h);
     const first = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await first;
     expect(h.render().all.some(n => n.props?.["data-testid"] === "personal-checkout-retry")).toBe(false);
     h.events().onClose(); h.render();
     const retry = h.render().all.find(n => n.type === "button" && n.props.children === "ניסיון תשלום חדש");
-    vi.stubGlobal("crypto", { randomUUID: () => "22222222-2222-4222-8222-222222222222" });
-    retry.props.onClick(); h.render();
+    expect(retry).toBeUndefined();
+    const reopened = h.render().pay.props.onClick(); await vi.advanceTimersByTimeAsync(1200); await reopened;
     expect(h.createProcess).toHaveBeenCalledTimes(1);
     expect(h.render().all.some(n => n.props?.["data-testid"] === "personal-checkout-retry")).toBe(false);
-    await quoteReady(h);
-    expect(h.quote).toHaveBeenCalledTimes(2);
+    expect(h.quote).toHaveBeenCalledTimes(1);
+    expect(h.window.growPayment.renderPaymentOptions).toHaveBeenCalledTimes(2);
   });
   it("does not offer a fresh production attempt after a completed payment or for another product", async () => {
     const h = harness(); await quoteReady(h);

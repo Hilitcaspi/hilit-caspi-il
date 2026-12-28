@@ -18,6 +18,7 @@ import { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } from "../sha
 import { normalizeIsraeliPhone } from "../shared/profileValidation";
 import { PLUS_HOLIDAY_LAUNCH_COHORT } from "./plusLaunchOffer";
 import { requirePlusDatabaseCheckout } from "./plusDatabaseCheckout";
+import { resolveGrowCredentials, safeGrowCredential, safeGrowOpaqueIdentifier, isCurrentGrowCredentialVersion } from "./growCredentials";
 import { isClosedSeasonalProduct, TU_BAV_CLOSED_MESSAGE } from "../shared/closedSeasonalOffers";
 import {
   isNovemberBundleOfferActive,
@@ -111,12 +112,6 @@ const GROW_PLUS_APPROVE_URL = "https://secure.meshulam.co.il/api/light/server/1.
 // Honest server transport: never impersonate a browser or bypass provider WAF.
 const SERVER_HEADERS = { Accept: "application/json", "User-Agent": "HilitCaspi-Server/1.0" };
 const GROW_SERVER_ENDPOINTS = new Set([GROW_API_URL, GROW_APPROVE_URL, GROW_PLUS_API_URL, GROW_PLUS_APPROVE_URL]);
-function safeGrowCredential(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(value);
-}
-function safeGrowOpaqueIdentifier(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Za-z0-9_-]{1,255}$/.test(value);
-}
 function safeHostedPaymentUrl(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 2048) return false;
   try {
@@ -126,35 +121,6 @@ function safeHostedPaymentUrl(value: unknown): value is string {
       && !Array.from(url.searchParams.keys()).some(key => /^(?:userid|pagecode)$/i.test(key));
   } catch { return false; }
 }
-
-// Merchant identifiers are server-only protected values. Never fall back to
-// checked-in identifiers, including after a provider credential rotation.
-const GROW_USER_ID = process.env.GROW_USER_ID?.trim() || "";
-
-// Preserve the existing shared one-time page via its protected configuration.
-// Plus remains dedicated and must never fall back to this page.
-const PROD_PAGE_CODE = process.env.GROW_PAGE_CODE_DATABASE?.trim() || "";
-
-const PAGE_CODES: Record<string, string> = {
-  database: process.env.GROW_PAGE_CODE_DATABASE || PROD_PAGE_CODE,
-  guide:    process.env.GROW_PAGE_CODE_GUIDE    || PROD_PAGE_CODE,
-  course:   process.env.GROW_PAGE_CODE_COURSE   || PROD_PAGE_CODE,
-  coaching:     process.env.GROW_PAGE_CODE_COACHING     || PROD_PAGE_CODE,
-  coaching_mas: process.env.GROW_PAGE_CODE_COACHING_MAS || PROD_PAGE_CODE,
-  personal_matchmaking: process.env.GROW_PAGE_CODE_PERSONAL_MATCHMAKING || PROD_PAGE_CODE,
-  session:      process.env.GROW_PAGE_CODE_SESSION      || PROD_PAGE_CODE,
-  bundle_tubav: process.env.GROW_PAGE_CODE_DATABASE   || PROD_PAGE_CODE,
-  bundle_new_year: process.env.GROW_PAGE_CODE_DATABASE || PROD_PAGE_CODE,
-  [NOVEMBER_BUNDLE_PRODUCT]: process.env.GROW_PAGE_CODE_DATABASE || PROD_PAGE_CODE,
-  // Boost is a one-time micro-payment and may safely use the existing one-time
-  // wallet page. Product identity is preserved by its unique description and
-  // by the pending Boost request created before Grow is opened.
-  match_boost: process.env.GROW_PAGE_CODE_MATCH_BOOST || process.env.GROW_PAGE_CODE_DATABASE || PROD_PAGE_CODE,
-  live_october: process.env.GROW_PAGE_CODE_LIVE_OCTOBER || process.env.GROW_PAGE_CODE_DATABASE || PROD_PAGE_CODE,
-  // Plus uses the dedicated recurring-payment Production branch below. Never
-  // fall back to a regular production payment page for this product.
-  plus:         process.env.GROW_PAGE_CODE_PLUS || "",
-};
 
 const SITE_BASE = "https://hilitcaspi.com";
 
@@ -239,10 +205,7 @@ export function getPlusCheckoutConfig(): {
   if (!PLUS_CHECKOUT_PUBLICLY_AVAILABLE) {
     return { configured: false, mode: "unconfigured", checkoutAmount: null, displayAmount: 99 };
   }
-  const productionConfigured = Boolean(
-    safeGrowCredential(process.env.GROW_PLUS_USER_ID?.trim())
-    && safeGrowCredential(process.env.GROW_PAGE_CODE_PLUS?.trim()),
-  );
+  const productionConfigured = Boolean(resolveGrowCredentials("plus"));
   if (productionConfigured) {
     return { configured: true, mode: "production", checkoutAmount: 99, displayAmount: 99 };
   }
@@ -319,8 +282,9 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
   }
 
   if (plusCheckout?.mode === "production") {
-    const pageCode = process.env.GROW_PAGE_CODE_PLUS?.trim() || "";
-    const userId = process.env.GROW_PLUS_USER_ID?.trim() || "";
+    const credentials = resolveGrowCredentials("plus");
+    if (!credentials) throw new GrowCreateProcessError("Plus checkout is unavailable", "safe_rejected");
+    const { pageCode, userId } = credentials;
     // Callback destinations are server-authoritative, never caller-controlled.
     const callbackBase = SITE_BASE;
     const form = new FormData();
@@ -413,13 +377,12 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
   // The dedicated Plus page is recurring-only. An authorized diagnostic uses
   // the ordinary one-time page while retaining the original product identity
   // in its description, tracking row, and server-side webhook policy.
-  const providerProduct = input.diagnosticTest && input.product === "plus" ? "database" : input.product;
-  const pageCode = PAGE_CODES[providerProduct];
-  const growUserId = GROW_USER_ID;
-  if (!safeGrowCredential(pageCode) || !safeGrowCredential(growUserId)) {
+  const credentials = resolveGrowCredentials(input.product, { diagnosticTest: input.diagnosticTest });
+  if (!credentials) {
     logGrowCreateFailure(input.product, "configuration", "safe_rejected");
     throw new GrowCreateProcessError("The selected Grow payment product is not configured yet", "safe_rejected");
   }
+  const { pageCode, userId: growUserId } = credentials;
   const sum = input.sum ?? config.sum;
   if (!Number.isFinite(sum) || sum <= 0 || !Number.isSafeInteger(Math.round(sum * 100))) {
     throw new GrowCreateProcessError("Invalid internal payment amount", "safe_rejected");
@@ -569,19 +532,18 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
 export async function approveTransaction(
   transactionId: string,
   webhookData?: Record<string, any>,
-  product?: string
+  product?: string,
+  context: { credentialVersion?: string; diagnosticTest?: boolean } = {},
 ): Promise<boolean> {
   // Even a public duplicate webhook must not induce a provider API call during
   // Grow's security suspension. Existing verified accounting remains intact.
   if (GROW_API_CHECKOUT_SUSPENDED) return false;
+  if (Object.prototype.hasOwnProperty.call(context,"credentialVersion") && !isCurrentGrowCredentialVersion(context.credentialVersion)) return false;
   const data = webhookData ?? {};
-  const isPlus = product === "plus";
-  const growUserId = isPlus
-    ? process.env.GROW_PLUS_USER_ID?.trim() || ""
-    : GROW_USER_ID;
-  const pageCode = isPlus
-    ? process.env.GROW_PAGE_CODE_PLUS?.trim() || ""
-    : product ? (PAGE_CODES[product] || "") : PROD_PAGE_CODE;
+  const credentials = resolveGrowCredentials(product ?? "database", { diagnosticTest: context.diagnosticTest });
+  if (!credentials) return false;
+  const { userId: growUserId, pageCode } = credentials;
+  const isPlus = credentials.userAssociation === "GROW_PLUS_USER_ID";
   const approveUrl = isPlus ? GROW_PLUS_APPROVE_URL : GROW_APPROVE_URL;
 
   // Missing or unknown configuration is not a reason to send an invalid

@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { getDb } from "./db";
 import { BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED } from "../shared/boostCheckoutRecovery";
+import { checkoutHistoryResult } from "./growCheckoutBinding";
 
 /**
  * Durable, cross-instance checkout reservation.
@@ -616,6 +617,24 @@ function asRecord(row: MysqlRow): CheckoutReservationRecord {
 class MysqlCheckoutReservationStore implements CheckoutReservationStore {
   constructor(private readonly pool: MySqlPoolLike) {}
 
+  /** Reuse the existing durable table under an independent, unreachable checkout
+   * namespace. Persist before CAS; a lost archive acknowledgement cannot erase the
+   * old binding or cause a provider request. No schema/DDL or historical backfill.
+   * Binding, price, process and metadata are immutable; SDK auth is never archived.
+   */
+  private async preserveOriginal(record: CheckoutReservationRecord): Promise<void> {
+    const historyKey = hmac(["checkout-history-v1", record.reservationKey, record.ownerToken].join("\u0000"));
+    const resultJson = checkoutHistoryResult(record.resultJson);
+    await this.pool.execute(
+      "INSERT IGNORE INTO checkout_reservations (reservation_key, scope_kind, attempt_id, binding_hmac, owner_token, state, result_json, diagnostic_test, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [historyKey, "grow_history", record.attemptId, record.bindingHmac, record.ownerToken, record.state, resultJson, record.diagnosticTest ? 1 : 0, record.createdAt, record.updatedAt],
+    );
+    const saved = await this.get(historyKey);
+    if (!saved || saved.scopeKind !== "grow_history" || saved.ownerToken !== record.ownerToken || saved.resultJson !== resultJson) {
+      throw new CheckoutReservationInfrastructureError();
+    }
+  }
+
   async get(reservationKey: string): Promise<CheckoutReservationRecord | null> {
     const result = await this.pool.execute(
       "SELECT reservation_key, scope_kind, attempt_id, binding_hmac, owner_token, state, result_json, diagnostic_test, created_at, updated_at FROM checkout_reservations WHERE reservation_key = ? LIMIT 1",
@@ -648,23 +667,32 @@ class MysqlCheckoutReservationStore implements CheckoutReservationStore {
   }
 
   async claimFailed(record: CheckoutReservationRecord): Promise<boolean> {
+    const previous = await this.get(record.reservationKey);
+    if (!previous || previous.state !== "failed") return false;
+    await this.preserveOriginal(previous);
     const result = await this.pool.execute(
-      "UPDATE checkout_reservations SET attempt_id = ?, binding_hmac = ?, owner_token = ?, state = 'creating', result_json = NULL, diagnostic_test = ?, updated_at = ? WHERE reservation_key = ? AND state = 'failed'",
-      [record.attemptId, record.bindingHmac, record.ownerToken, record.diagnosticTest ? 1 : 0, record.updatedAt, record.reservationKey],
+      "UPDATE checkout_reservations SET attempt_id = ?, binding_hmac = ?, owner_token = ?, state = 'creating', result_json = NULL, diagnostic_test = ?, updated_at = ? WHERE reservation_key = ? AND state = 'failed' AND owner_token = ?",
+      [record.attemptId, record.bindingHmac, record.ownerToken, record.diagnosticTest ? 1 : 0, record.updatedAt, record.reservationKey, previous.ownerToken],
     );
     return affected(result);
   }
 
   async rotateOpen(record: CheckoutReservationRecord, previousAttemptId: string): Promise<boolean> {
+    const previous = await this.get(record.reservationKey);
+    if (!previous || !["open", "completed"].includes(previous.state) || previous.attemptId !== previousAttemptId) return false;
+    await this.preserveOriginal(previous);
     const result = await this.pool.execute(
-      "UPDATE checkout_reservations SET attempt_id = ?, binding_hmac = ?, owner_token = ?, state = 'creating', result_json = NULL, diagnostic_test = ?, updated_at = ? WHERE reservation_key = ? AND state IN ('open','completed') AND attempt_id = ?",
-      [record.attemptId, record.bindingHmac, record.ownerToken, record.diagnosticTest ? 1 : 0, record.updatedAt, record.reservationKey, previousAttemptId],
+      "UPDATE checkout_reservations SET attempt_id = ?, binding_hmac = ?, owner_token = ?, state = 'creating', result_json = NULL, diagnostic_test = ?, updated_at = ? WHERE reservation_key = ? AND state IN ('open','completed') AND attempt_id = ? AND owner_token = ?",
+      [record.attemptId, record.bindingHmac, record.ownerToken, record.diagnosticTest ? 1 : 0, record.updatedAt, record.reservationKey, previousAttemptId, previous.ownerToken],
     );
     return affected(result);
   }
 
   async takeOver(record: CheckoutReservationRecord, previousOwnerToken: string, previousState: CheckoutReservationState): Promise<boolean> {
     if (!["open", "creating", "uncertain"].includes(previousState)) return false;
+    const previous = await this.get(record.reservationKey);
+    if (!previous || previous.ownerToken !== previousOwnerToken || previous.state !== previousState || previous.diagnosticTest) return false;
+    await this.preserveOriginal(previous);
     const result = await this.pool.execute(
       "UPDATE checkout_reservations SET attempt_id = ?, binding_hmac = ?, owner_token = ?, state = 'creating', result_json = NULL, diagnostic_test = ?, updated_at = ? WHERE reservation_key = ? AND owner_token = ? AND state = ? AND diagnostic_test = 0",
       [record.attemptId, record.bindingHmac, record.ownerToken, record.diagnosticTest ? 1 : 0, record.updatedAt, record.reservationKey, previousOwnerToken, previousState],
@@ -694,6 +722,13 @@ class MysqlCheckoutReservationStore implements CheckoutReservationStore {
         [context.email, ...aliases, context.providerProcessToken],
       );
       exactProviderProcessConfirmed = rowsOf(exact).length > 0;
+      if (!exactProviderProcessConfirmed) {
+        const proof = await this.pool.execute(
+          "SELECT 1 FROM checkout_reservations WHERE state = 'completed' AND BINARY (CASE WHEN JSON_VALID(result_json) THEN JSON_UNQUOTE(JSON_EXTRACT(result_json, '$.processToken')) ELSE NULL END) = BINARY ? LIMIT 1",
+          [context.providerProcessToken],
+        );
+        exactProviderProcessConfirmed = rowsOf(proof).length > 0;
+      }
     }
     let consumedRetargetedBoost = false;
     if (context.product === "match_boost" && context.boostRequestId && context.boostMatchId && context.boostPersonalToken) {
@@ -731,7 +766,7 @@ export async function markCheckoutReservationProviderConfirmed(processToken: str
   const client = (db as unknown as { $client?: MySqlPoolLike } | null)?.$client;
   if (!client) throw new CheckoutReservationInfrastructureError();
   await client.execute(
-    "UPDATE checkout_reservations SET state = 'completed', updated_at = ? WHERE state IN ('open','uncertain') AND (CASE WHEN JSON_VALID(result_json) THEN JSON_UNQUOTE(JSON_EXTRACT(result_json, '$.processToken')) ELSE NULL END) = ?",
+    "UPDATE checkout_reservations SET state = 'completed', updated_at = ? WHERE (state IN ('open','uncertain') OR (scope_kind = 'grow_history' AND state IN ('creating','failed'))) AND BINARY (CASE WHEN JSON_VALID(result_json) THEN JSON_UNQUOTE(JSON_EXTRACT(result_json, '$.processToken')) ELSE NULL END) = BINARY ?",
     [Date.now(), processToken],
   );
 }

@@ -1,26 +1,20 @@
 export type GrowSdkHost = {
   growPayment?: {
+    init?: unknown;
     renderPaymentOptions?: unknown;
   };
-  growRuntime?: unknown;
-  __growServicesLoaded?: () => boolean;
 };
 
 /**
- * The local 1.3.5 loader exposes its public wrapper before services finish
- * loading. Use the same window-level predicate as the native renderer, not
- * just the existence of growRuntime or its wrapper.
+ * The official SDK exposes init and renderPaymentOptions publicly. Private
+ * globals from the retired local loader are neither required nor trusted.
+ * The caller must still complete its bounded init before creating a process.
  */
 export function isGrowPaymentRendererReady(host: GrowSdkHost): boolean {
   try {
-    return Boolean(
-      host.growRuntime
-        && typeof host.growPayment?.renderPaymentOptions === "function"
-        && typeof host.__growServicesLoaded === "function"
-        && host.__growServicesLoaded() === true,
-    );
+    return typeof host.growPayment?.init === "function"
+      && typeof host.growPayment?.renderPaymentOptions === "function";
   } catch {
-    // An absent/broken readiness signal must never authorize createProcess.
     return false;
   }
 }

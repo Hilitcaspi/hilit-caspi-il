@@ -11,6 +11,7 @@ import * as checkoutFunnel from "../shared/checkoutFunnel";
 import * as paymentFailureClassification from "../shared/paymentFailureClassification";
 import { BOOST_NEW_CHECKOUT_ATTEMPT_REQUIRED } from "../shared/boostCheckoutRecovery";
 import * as personalMatchmakingLaunch from "../shared/personalMatchmakingLaunch";
+import * as outageRecoveryCoupon from "../client/src/lib/outageRecoveryCoupon";
 
 const ATTEMPT_ID = "11111111-1111-4111-8111-111111111111";
 const EXPIRY = "התשלום נכשל: נגמר הזמן לתשלום. אנא רענן את הדף ונסה שנית";
@@ -24,7 +25,8 @@ type WalletProduct = "database" | "guide" | "course" | "coaching" | "coaching_ma
 function walletHarness(servicesLoaded = true, visible = true, withTrackingProof = false,
   opts: { showCoupon?: boolean; validateCoupon?: ReturnType<typeof vi.fn>;
     applePay?: ReturnType<typeof vi.fn>; product?: WalletProduct; prefillCoupon?: string;
-    prefillEmail?: string; keepDetailsVisible?: boolean; boostMatchId?: number } = {}) {
+    prefillEmail?: string; keepDetailsVisible?: boolean; boostMatchId?: number;
+    quote?: ReturnType<typeof vi.fn> } = {}) {
   const storage = new Map<string, string>();
   const sessionStorage = {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -68,7 +70,11 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
   let loaded = servicesLoaded;
   let walletVisible = visible;
   const renderPaymentOptions = vi.fn();
-  const init = vi.fn(async (config: any) => { events = config.events; });
+  // The public init promise, not private services globals, represents SDK boot.
+  const init = vi.fn(async (config: any) => {
+    events = config.events;
+    while (!loaded) await new Promise(resolve => setTimeout(resolve, 100));
+  });
   const applePay = opts.applePay ?? vi.fn().mockResolvedValue(undefined);
   const createProcess = vi.fn().mockResolvedValue({ authCode: "synthetic-auth", processToken: "synthetic-process",
     ...(withTrackingProof ? { purchaseTrackingToken: "a".repeat(64) } : {}) });
@@ -78,6 +84,12 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
   const reportFailure = vi.fn();
   const logStep = vi.fn();
   const success = vi.fn();
+  const quote = opts.quote ?? vi.fn(async (input: { couponCode?: string }) => ({
+    amountAgorot: input.couponCode === "DATABASE299" ? 225100 : 255000,
+    baseAgorot: 255000, databaseCreditAgorot: input.couponCode === "DATABASE299" ? 29900 : 0,
+    launchDiscountAgorot: 0, proposalTarget: 5, priorityMeeting: false, launchActive: false,
+    quoteToken: "synthetic-only-quote", expiresAt: Date.now() + 60_000,
+  }));
   const failure = vi.fn();
   const toast = { error: vi.fn().mockReturnValue("unknown-payment-toast"), success: vi.fn(), message: vi.fn(), dismiss: vi.fn() };
   const root = { style: { display: "", removeProperty: vi.fn(function (this: { display: string }, key: string) {
@@ -86,9 +98,7 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
   const windowMock = {
     location: { origin: "https://synthetic.example.test", search: "", assign: vi.fn() },
     sessionStorage,
-    growRuntime: {},
     growPayment: { init, renderPaymentOptions, updateEvents: vi.fn() },
-    __growServicesLoaded: () => loaded,
     getComputedStyle: () => ({ display: root.style.display || "block", visibility: walletVisible ? "visible" : "hidden", opacity: walletVisible ? "1" : "0" }),
   };
   vi.stubGlobal("window", windowMock); // real checkoutSafety uses only synthetic storage
@@ -98,12 +108,14 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
     react,
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "@/components/ui/checkbox": { Checkbox: "Checkbox" },
+    "@/components/OutageInterestForm": { default: "SyntheticOutageInterestForm" },
+    "@/lib/outageRecoveryCoupon": outageRecoveryCoupon,
     "lucide-react": { Loader2: "Loader2" },
     "@/components/ui/input": { Input: "Input" },
     "@/components/ui/label": { Label: "Label" },
     sonner: { toast },
     "@/lib/trpc": { trpc: {
-      useUtils: () => ({ client: { payment: { issueCheckoutIntent: { mutate: issueCheckoutIntent }, checkoutStatus: { query: checkoutStatus } } } }),
+      useUtils: () => ({ client: { personalMatchmaking: { quote: { mutate: quote } }, payment: { issueCheckoutIntent: { mutate: issueCheckoutIntent }, checkoutStatus: { query: checkoutStatus } } } }),
       coupons: { validate: mutation(opts.validateCoupon), saveLead: mutation(saveLead) },
       payment: { createProcess: mutation(createProcess), reportFailure: mutation(undefined, reportFailure), logStep: mutation(undefined, logStep) },
     } },
@@ -111,8 +123,7 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
     "@/lib/metaPixel": { trackInitiateCheckout: vi.fn() },
     "@/lib/track": { track: vi.fn(), trackCheckoutStage: vi.fn() },
     "@/lib/applePaySdk": { preloadApplePaySDKScript: applePay },
-    // Future-flow regression fixture only. Production policy remains true and is
-    // separately exercised by growWalletSecuritySuspension + isolated browser QA.
+    // Open-contract test policy only; independent of the production reopening.
     "@shared/growApiSecurity": { GROW_API_CHECKOUT_SUSPENDED: false, GROW_API_SUSPENSION_MESSAGE: "synthetic-security-hold" },
     "@shared/personalMatchmakingLaunch": personalMatchmakingLaunch,
     "@shared/checkoutFunnel": checkoutFunnel,
@@ -132,7 +143,7 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
     window: windowMock,
     document: { cookie: "", getElementById: () => root },
     console: { log: vi.fn(), warn: vi.fn() },
-    setInterval, clearInterval, setTimeout, Date,
+    setInterval, clearInterval, setTimeout, clearTimeout, Date, URL, URLSearchParams, Error,
     exports: {},
     module: { exports: {} },
     require: (name: string) => {
@@ -176,7 +187,7 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
   initial.age.props.onCheckedChange(true);
   return {
     render, createProcess, checkoutStatus, saveLead, renderPaymentOptions, init, applePay, reportFailure, logStep, toast, success, failure, root,
-    rememberPersonalMatchmakingCheckoutProof, proofHelpers,
+    rememberPersonalMatchmakingCheckoutProof, proofHelpers, quote,
     location: windowMock.location,
     storage, sessionStorage,
     unmount: () => { cleanups.forEach(cleanup => { if (typeof cleanup === "function") cleanup(); }); },
@@ -189,17 +200,29 @@ function walletHarness(servicesLoaded = true, visible = true, withTrackingProof 
     setServicesLoaded: (value: boolean) => { loaded = value; },
     setWalletVisible: (value: boolean) => { walletVisible = value; },
     attempt: () => refs.find(ref => ref.current?.attemptId)?.current,
-    pay: () => render().button.props.onClick() as Promise<void>,
+    pay: async () => {
+      // Personal checkout requires quote review then an explicit second click.
+      // Drive that real callback; never advance fake timers concurrently here.
+      if (opts.product === "personal_matchmaking" && !refs.some(ref => ref.current?.attemptId)
+          && !states.some(state => state?.quote && proofHelpers.readPersonalMatchmakingQuote(state.quote))) {
+        await render().button.props.onClick();
+      }
+      return render().button.props.onClick() as Promise<void>;
+    },
   };
 }
 
 beforeEach(() => {
   safety.resetCheckoutSafetyForTests();
   vi.useFakeTimers();
+  vi.setSystemTime(Date.UTC(2026, 11, 28, 12));
+  vi.stubEnv("DATABASE_URL", "");
+  vi.stubGlobal("fetch", vi.fn(() => { throw new Error("Network forbidden in synthetic wallet tests"); }));
 });
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   safety.resetCheckoutSafetyForTests();
 });
 
@@ -425,7 +448,7 @@ describe("Grow wallet payment timeout safety (isolated real component)", () => {
 
   it.each(["remove", "replace"])("snapshots edited name and %s coupon only after safe pre-provider rejection", async mode => {
     const validateCoupon = vi.fn(async ({ code }: { code: string }) => ({ valid: true, code, discountPercent: 10 }));
-    const h = walletHarness(true, true, false, { showCoupon: true, keepDetailsVisible: true, validateCoupon });
+    const h = walletHarness(true, true, true, { showCoupon: true, keepDetailsVisible: true, validateCoupon });
     h.render().coupon.props.onChange({ target: { value: "OLD10" } });
     await h.pay(); h.render();
     h.createProcess.mockRejectedValueOnce(new Error("PAYMENT_PHONE_INVALID"));
@@ -441,8 +464,12 @@ describe("Grow wallet payment timeout safety (isolated real component)", () => {
     expect(h.createProcess).toHaveBeenCalledTimes(2);
     expect(h.createProcess.mock.calls[1][0]).toMatchObject({ fullName: "Corrected Buyer", couponCode: mode === "replace" ? "NEW10" : undefined, checkoutAttemptId: ATTEMPT_ID });
     expect(h.attempt().couponCode).toBe(mode === "replace" ? "NEW10" : undefined);
+    h.checkoutStatus.mockResolvedValue({ status: "confirmed", product: "guide", amountAgorot: 14900, currency: "ILS", confirmedAt: Date.now() });
     h.events().onSuccess({ status: 1, data: { confirmation_number: "123456" } });
-    expect(h.success).toHaveBeenCalledWith(expect.anything(), mode === "replace" ? "NEW10" : undefined);
+    expect(h.success).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.success).toHaveBeenCalledWith(expect.objectContaining({ serverVerified: true, paymentConfirmed: true }), mode === "replace" ? "NEW10" : undefined);
+    expect(h.checkoutStatus).toHaveBeenCalledWith({ trackingToken: "a".repeat(64), processToken: "synthetic-process", expectedProduct: "guide" });
   });
 
   it.each(["fullName", "phone", "couponCode"])("allows refresh after structured tRPC %s input validation before mutation", async field => {
@@ -594,6 +621,14 @@ describe("Grow wallet payment timeout safety (isolated real component)", () => {
     expect(h.saveLead).not.toHaveBeenCalled();
     expect(h.renderPaymentOptions).toHaveBeenCalledOnce();
     expect(h.location.assign).not.toHaveBeenCalled();
+    h.events().onSuccess({ status: 1, data: { confirmation_number: "synthetic-test1-only" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.success).not.toHaveBeenCalled();
+    expect(h.checkoutStatus).not.toHaveBeenCalled();
+    expect(h.attempt().outcomeUnknown).toBe(true);
+    expect(safety.isCheckoutAttemptCompleted(ATTEMPT_ID, h.sessionStorage)).toBe(false);
+    await h.pay();
+    expect(h.createProcess).toHaveBeenCalledTimes(2); // Only the proven pre-provider correction.
   });
 
   it.each(["העסקה כבר בוצעה", "התשלום כבר בוצע", "Payment Not Completed", "PaymentNotCompleted", "already charged"])("treats %s as unknown, never paid or safe to replay", message => {
@@ -611,7 +646,7 @@ describe("Grow wallet payment timeout safety (isolated real component)", () => {
     expect(h.checkoutStatus).toHaveBeenCalledOnce();
     expect(h.checkoutStatus).toHaveBeenCalledWith({ trackingToken: "a".repeat(64), processToken: "synthetic-process", expectedProduct: "guide" });
     expect(h.success).toHaveBeenCalledOnce();
-    expect(h.success).toHaveBeenCalledWith({ status: 1, serverVerified: true, product: "guide", amountAgorot: 14900 }, undefined);
+    expect(h.success).toHaveBeenCalledWith({ status: 1, serverVerified: true, paymentConfirmed: true, product: "guide", amountAgorot: 14900, currency: "ILS", confirmedAt: expect.any(Number) }, undefined);
     expect(h.toast.dismiss).toHaveBeenCalledOnce();
     expect(h.toast.dismiss).toHaveBeenCalledWith("unknown-payment-toast");
     expect(safety.isCheckoutAttemptCompleted(ATTEMPT_ID, h.sessionStorage)).toBe(true);
@@ -762,7 +797,7 @@ describe("Grow wallet payment timeout safety (isolated real component)", () => {
     expect(readiness.isGrowPaymentOutcomeUnknown({ message: "מספר הטלפון אינו תקין" })).toBe(false);
   });
 
-  it("does not create early when wrapper/runtime exist but services are false, then proceeds on true", async () => {
+  it("does not create while public init is pending, then proceeds once it resolves", async () => {
     const h = walletHarness(false);
     const paying = h.pay();
     await vi.advanceTimersByTimeAsync(1000);
@@ -778,7 +813,7 @@ describe("Grow wallet payment timeout safety (isolated real component)", () => {
     expect(h.createProcess.mock.calls[0][0].checkoutAttemptId).toBe(ATTEMPT_ID);
   });
 
-  it("bounds permanently false services without creating a process or a createProcess-stage alert", async () => {
+  it("bounds a permanently pending public init without creation or a createProcess-stage alert", async () => {
     const h = walletHarness(false);
     const paying = h.pay();
     await vi.advanceTimersByTimeAsync(35_200);
@@ -863,20 +898,26 @@ describe("Grow wallet payment timeout safety (isolated real component)", () => {
     expect(h.render().button.props.disabled).toBe(true);
   });
 
-  it("preserves success callback/coupon snapshot and ignores all later failure/timeout/close events", async () => {
-    const h = walletHarness();
+  it("requires exact server proof for an SDK success hint and ignores later events after confirmation", async () => {
+    const h = walletHarness(true, true, true);
     const paying = h.pay();
     await vi.advanceTimersByTimeAsync(700);
     await paying;
     const response = { status: 1, data: { confirmation_number: "123456" } };
+    h.checkoutStatus.mockResolvedValue({ status: "confirmed", product: "guide", amountAgorot: 14900, currency: "ILS", confirmedAt: Date.now() });
     h.events().onSuccess(response);
     h.events().onSuccess(response);
+    expect(h.success).not.toHaveBeenCalled();
+    expect(safety.isCheckoutAttemptCompleted(ATTEMPT_ID, h.sessionStorage)).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
     h.events().onTimeout({ status: 0, message: EXPIRY });
     h.events().onFailure({ status: 0, message: EXPIRY });
     h.events().onError({ message: EXPIRY });
     h.events().onClose();
     expect(h.success).toHaveBeenCalledOnce();
-    expect(h.success).toHaveBeenCalledWith(response, undefined);
+    expect(h.success).toHaveBeenCalledWith(expect.objectContaining({ serverVerified: true, paymentConfirmed: true, product: "guide" }), undefined);
+    expect(h.checkoutStatus).toHaveBeenCalledOnce();
+    expect(h.checkoutStatus).toHaveBeenCalledWith({ trackingToken: "a".repeat(64), processToken: "synthetic-process", expectedProduct: "guide" });
     expect(h.failure).not.toHaveBeenCalled();
     expect(h.reportFailure).not.toHaveBeenCalled();
     expect(h.toast.error).not.toHaveBeenCalled();
@@ -1008,16 +1049,20 @@ describe("Grow wallet payment timeout safety (isolated real component)", () => {
     expect(h.success).not.toHaveBeenCalled();
   });
 
-  it("waits for a slow 18s read/fallback draw to become visible without overlapping redraw or false error", async () => {
+  it("waits for a slow public render promise without overlapping redraw or a private visibility gate", async () => {
     const h = walletHarness(true, false);
+    let finish!: () => void;
+    h.renderPaymentOptions.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
     const paying = h.pay();
     await vi.advanceTimersByTimeAsync(18_000);
     expect(h.renderPaymentOptions).toHaveBeenCalledOnce();
     expect(h.reportFailure).not.toHaveBeenCalled();
-    h.setWalletVisible(true);
+    expect(h.render().button.props.disabled).toBe(true);
+    finish();
     await vi.advanceTimersByTimeAsync(200); await paying;
     expect(h.renderPaymentOptions).toHaveBeenCalledOnce();
     expect(h.createProcess).toHaveBeenCalledOnce();
+    expect(JSON.stringify(h.render().tree)).toContain("התשלום פתוח");
     expect(h.toast.error).not.toHaveBeenCalled();
   });
 
@@ -1058,8 +1103,9 @@ describe("Grow wallet payment timeout safety (isolated real component)", () => {
 
 describe("personal-matchmaking late landing-offer prefill", () => {
   it("shows a late prefill before email without validation or network, and still requires server acceptance", async () => {
-    const validateCoupon = vi.fn().mockResolvedValue({ valid: false, error: "Synthetic server rejection" });
-    const opts = { product: "personal_matchmaking" as const, showCoupon: true, prefillEmail: "", prefillCoupon: "", validateCoupon };
+    const validateCoupon = vi.fn();
+    const quote = vi.fn().mockRejectedValue(new Error("Synthetic server rejection"));
+    const opts = { product: "personal_matchmaking" as const, showCoupon: true, prefillEmail: "", prefillCoupon: "", validateCoupon, quote };
     const h = walletHarness(true, true, false, opts);
     expect(h.render().coupon.props.value).toBe("");
     opts.prefillCoupon = "  personal100  ";
@@ -1074,11 +1120,12 @@ describe("personal-matchmaking late landing-offer prefill", () => {
     expect(h.render().removeCoupon).toBeUndefined(); // displayed is not applied
 
     h.render().email.props.onChange({ target: { value: "synthetic@example.test" } });
-    h.render(); await vi.advanceTimersByTimeAsync(0);
-    expect(validateCoupon).toHaveBeenCalledOnce();
-    expect(validateCoupon.mock.calls[0][0]).toMatchObject({ code: "PERSONAL100", product: "personal_matchmaking", email: "synthetic@example.test" });
+    h.render(); await vi.advanceTimersByTimeAsync(300);
+    expect(quote).toHaveBeenCalledOnce();
+    expect(quote.mock.calls[0][0]).toMatchObject({ couponCode: "PERSONAL100", email: "synthetic@example.test", launchRequested: false });
+    expect(validateCoupon).not.toHaveBeenCalled();
     expect(h.render().removeCoupon).toBeUndefined();
-    await h.pay();
+    await h.render().button.props.onClick();
     await vi.advanceTimersByTimeAsync(700);
     expect(h.createProcess).not.toHaveBeenCalled();
     expect(h.saveLead).not.toHaveBeenCalled();
@@ -1251,10 +1298,12 @@ describe("personal-matchmaking wallet proof handoff (real component and helper, 
     expect(h.storage.get(h.proofHelpers.PERSONAL_MATCHMAKING_PROOF_KEY)).toBe(storedProof);
   });
 
-  it("imports only the dependency-free handoff library, never the receipt page", () => {
+  it("imports the deterministic handoff library with only shared helpers, never the receipt page", () => {
     expect(walletSource).toContain('from "@/lib/personalMatchmakingCheckout"');
     expect(walletSource).not.toContain("@/pages/ThankYouPersonalMatchmaking");
-    expect(proofHelperSource).not.toMatch(/^import\s/m);
+    const imports = [...proofHelperSource.matchAll(/^import[\s\S]*?from\s+["']([^"']+)["'];/gm)].map(match => match[1]);
+    expect(imports).toEqual(["@shared/personalMatchmakingLaunch"]);
+    expect(proofHelperSource).not.toMatch(/@\/pages\/|@\/lib\/trpc|\bfetch\s*\(/);
   });
 });
 
@@ -1283,7 +1332,7 @@ describe("personal-matchmaking validated total summary (real component, offline)
     return text(node.props?.children);
   }
 
-  it("shows full 2550 ILS without a strike-through for an unvalidated DATABASE299 prefill, and no summary for other products", () => {
+  it("does not invent a price or discount for an unvalidated DATABASE299 prefill, and no summary for other products", () => {
     const validateCoupon = vi.fn();
     const h = walletHarness(true, true, false, {
       product: "personal_matchmaking", showCoupon: true,
@@ -1291,10 +1340,12 @@ describe("personal-matchmaking validated total summary (real component, offline)
     });
     const price = summary(h.render().tree);
     expect(price).toBeDefined();
-    expect(text(price)).toContain("2,550");
+    expect(text(price)).toContain("המחיר וההטבות יוצגו לאחר בדיקה בשרת");
+    expect(text(price)).not.toContain("2,550");
     expect(text(price)).not.toContain("2,251");
-    expect(descendants(price).some(node => node.type === "s")).toBe(false);
+    expect(descendants(price).some(node => node.type === "del")).toBe(false);
     expect(validateCoupon).not.toHaveBeenCalled();
+    expect(h.quote).not.toHaveBeenCalled();
     expect(h.createProcess).not.toHaveBeenCalled();
     expect(h.renderPaymentOptions).not.toHaveBeenCalled();
     for (const product of ["coaching", "coaching_mas", "guide"] as const) {
@@ -1303,21 +1354,28 @@ describe("personal-matchmaking validated total summary (real component, offline)
   });
 
   it("shows 2251 ILS and strikes only the genuine original 2550 after DATABASE299 passes server validation, without opening checkout", async () => {
-    let resolveCoupon!: (result: unknown) => void;
-    const validateCoupon = vi.fn((_input: unknown) => new Promise(resolve => { resolveCoupon = resolve; }));
+    let resolveQuote!: (result: unknown) => void;
+    const quote = vi.fn((_input: unknown) => new Promise(resolve => { resolveQuote = resolve; }));
+    const validateCoupon = vi.fn();
     const h = walletHarness(true, true, false, {
-      product: "personal_matchmaking", showCoupon: true, prefillCoupon: "DATABASE299", validateCoupon,
+      product: "personal_matchmaking", showCoupon: true, prefillCoupon: "DATABASE299", validateCoupon, quote,
     });
     const before = summary(h.render().tree);
-    expect(text(before)).toContain("2,550");
-    expect(descendants(before).some(node => node.type === "s")).toBe(false);
-    expect(validateCoupon).toHaveBeenCalledOnce();
-    expect(validateCoupon.mock.calls[0][0]).toMatchObject({ code: "DATABASE299", product: "personal_matchmaking" });
-    resolveCoupon({ valid: true, code: "DATABASE299", discountAmount: 299 });
+    expect(text(before)).toContain("המחיר וההטבות יוצגו לאחר בדיקה בשרת");
+    expect(descendants(before).some(node => node.type === "del")).toBe(false);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(quote).toHaveBeenCalledOnce();
+    expect(quote.mock.calls[0][0]).toMatchObject({ couponCode: "DATABASE299", email: "synthetic@example.test" });
+    expect(validateCoupon).not.toHaveBeenCalled();
+    resolveQuote({ amountAgorot: 225100, baseAgorot: 255000, databaseCreditAgorot: 29900,
+      launchDiscountAgorot: 0, proposalTarget: 5, priorityMeeting: false, launchActive: false,
+      quoteToken: "synthetic-server-quote", expiresAt: Date.now() + 60_000 });
     await vi.advanceTimersByTimeAsync(0);
     const price = summary(h.render().tree);
-    expect(text(descendants(price).find(node => node.type === "strong"))).toBe("2,251 ₪");
-    expect(text(descendants(price).find(node => node.type === "s"))).toBe("2,550 ₪");
+    const total = descendants(price).find(node => node.type === "div" &&
+      node.props?.children?.some?.((child: any) => child.type === "dt" && text(child) === "סה״כ לתשלום"));
+    expect(text(descendants(total).find(node => node.type === "dd"))).toBe("2,251.00 ₪");
+    expect(text(descendants(price).find(node => node.type === "del"))).toBe("2,550.00 ₪");
     expect(h.createProcess).not.toHaveBeenCalled();
     expect(h.renderPaymentOptions).not.toHaveBeenCalled();
     expect(h.saveLead).not.toHaveBeenCalled();

@@ -126,6 +126,7 @@ import { getDatabaseDemographics } from "./databaseDemographics";
 import { assertGrowCheckoutAvailable, issueGrowCheckoutIntent, requireGrowCheckoutIntent } from "./growCheckoutAuthorization";
 import { enforceGrowPaymentRateLimit, growPaymentProcedureRateLimit } from "./growPaymentRateLimit";
 import { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } from "../shared/growApiSecurity";
+import { GROW_CREDENTIAL_VERSION } from "./growCredentials";
 import { outageRecoveryRouter } from "./outageRecoveryRouter";
 import { isOutagePriceCode, requireOutagePriceWindow, validateOutageRecoveryPrice } from "./outageRecoveryPricing";
 
@@ -8567,6 +8568,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         let preparedLiveCheckoutReference: string | null = null;
         let preparedRecoveryCheckoutReference: string | null = null;
         let verifiedPaymentIdentity: { fullName: string; email: string; phone: string } | null = null;
+        let verifiedPaymentSingleId: number | undefined;
 
         if (input.product === "match_boost") {
           if (!db || !input.personalToken || input.boostTermsAccepted !== true) {
@@ -8604,6 +8606,7 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           }
           const { requirePlusDatabaseCheckout } = await import("./plusDatabaseCheckout");
           const existingSingle = await requirePlusDatabaseCheckout(normalizedEmail, input.personalToken);
+          verifiedPaymentSingleId = existingSingle?.id;
           const now = Date.now();
           const [existingIntent] = await db.select({ status: plusCheckoutIntents.status })
             .from(plusCheckoutIntents)
@@ -9037,6 +9040,14 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
               email: (verifiedPaymentIdentity?.email || normalizedCheckoutEmail).trim().toLowerCase(),
               amountAgorot: checkoutAmountAgorot,
               processToken: result.processToken,
+              fullName: (verifiedPaymentIdentity?.fullName || input.fullName).trim(),
+              ...((verifiedPaymentIdentity?.phone || input.phone)
+                ? { phone: verifiedPaymentIdentity?.phone || input.phone } : {}),
+              ...(preparedBoostRequestId ? { boostRequestId: preparedBoostRequestId } : {}),
+              ...(preparedBoostCheckoutReference ? { boostCheckoutReference: preparedBoostCheckoutReference } : {}),
+              ...(preparedPlusCheckoutReference ? { plusCheckoutReference: preparedPlusCheckoutReference } : {}),
+              ...(verifiedPaymentSingleId ? { verifiedSingleId: verifiedPaymentSingleId } : {}),
+              credentialVersion: GROW_CREDENTIAL_VERSION,
             },
           };
         } catch (error: any) {
@@ -9200,10 +9211,10 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
 
     logStep: publicProcedure.use(growPaymentProcedureRateLimit)
       .input(z.object({
-        product: z.string(),
-        step: z.string(),
-        detail: z.string().optional(),
-        email: z.string().optional(),
+        product: z.string().regex(/^[a-z0-9_]{1,50}$/),
+        step: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+        detail: z.string().max(1000).optional(),
+        email: z.string().max(320).optional(),
       }))
       .mutation(async ({ input }) => {
         const msg = `[PaymentStep] ${input.product} | ${input.step} | emailDomain=${getSafeEmailDomain(input.email)} | ${sanitizePaymentLogDetail(input.detail)}`;
@@ -9212,11 +9223,11 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         return { ok: true };
       }),
 
-    // Retrieve recent payment/proxy logs from in-memory buffer (secured by secret key)
-    getLogs: publicProcedure.use(growPaymentProcedureRateLimit)
-      .input(z.object({ last: z.number().min(1).max(200).default(50), key: z.string() }))
+    // Only authenticated staff can read diagnostic logs. No fragment of a
+    // signing/encryption secret is an authorization credential.
+    getLogs: teamProcedure.use(growPaymentProcedureRateLimit)
+      .input(z.object({ last: z.number().int().min(1).max(200).default(50) }))
       .query(async ({ input }) => {
-        if (input.key !== (process.env.JWT_SECRET || '').slice(0, 16)) throw new TRPCError({ code: 'FORBIDDEN', message: 'Invalid key' });
         return { logs: getPaymentLogBuffer(input.last) };
       }),
   }),

@@ -50,12 +50,17 @@ export class GrowPaymentRateLimiter {
     // Never evict an active key: random-peer churn must not reset an allowance.
     if (this.counters.size + missing > this.maxKeys) return false;
     const allowed = keys.every((key, i) => (this.counters.get(key)?.count || 0) + weight <= limits[i]);
-    // Count rejected requests too, saturating counters to keep arithmetic bounded.
-    keys.forEach((key, i) => {
-      const counter = this.counters.get(key) || { count: 0, expiresAt: now + GROW_PAYMENT_RATE_LIMIT_WINDOW_MS };
-      counter.count = Math.min(limits[i] + 1, counter.count + weight);
-      this.counters.set(key, counter);
-    });
+    // A rejected peer must not drain the shared allowance of other buyers.
+    // Retain a bounded, saturated peer counter for abuse accounting; only
+    // admitted work consumes the global provider quota.
+    const peerCounter = this.counters.get(keys[1]) || { count: 0, expiresAt: now + GROW_PAYMENT_RATE_LIMIT_WINDOW_MS };
+    peerCounter.count = Math.min(quota.peer + 1, peerCounter.count + weight);
+    this.counters.set(keys[1], peerCounter);
+    if (allowed) {
+      const globalCounter = this.counters.get(keys[0]) || { count: 0, expiresAt: now + GROW_PAYMENT_RATE_LIMIT_WINDOW_MS };
+      globalCounter.count += weight;
+      this.counters.set(keys[0], globalCounter);
+    }
     return allowed;
   }
 }

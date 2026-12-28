@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
  * Mount the actual GrowWallet with React 19's real hooks/effects and the actual
- * source-controlled true security policy. Only tRPC/analytics boundaries are
+ * interest form under an explicitly injected true TEST policy, independently
+ * of authorized production reopening. Only tRPC/analytics boundaries are
  * synthetic; SDK loaders, identity, resume validators and storage remain real.
  * No application server, database, provider or customer messaging is contacted.
  * Layout is verified separately in isolated Chromium; jsdom cannot prove pixels.
@@ -17,6 +18,15 @@ const boundary = vi.hoisted(() => ({
   network: vi.fn(() => { throw new Error("External networking forbidden in isolated wallet QA"); }),
   analytics: vi.fn(),
 }));
+vi.mock("../shared/growApiSecurity", async importOriginal => {
+  const actual = await importOriginal<typeof import("../shared/growApiSecurity")>();
+  return {
+    ...actual,
+    GROW_API_CHECKOUT_SUSPENDED: true,
+    // Override the function as well: its original closure captures production policy.
+    getGrowApiCheckoutAvailability: () => ({ available: false, reason: "provider_security_review", message: actual.GROW_API_SUSPENSION_MESSAGE }),
+  };
+});
 vi.mock("../client/src/lib/trpc", () => {
   const call = (path: string) => (input: unknown) => {
     boundary.calls.push({ path, input });
@@ -34,6 +44,7 @@ vi.mock("../client/src/lib/trpc", () => {
   }) });
   return { trpc: {
     coupons: { validate: mutation("coupons.validate"), saveLead: mutation("coupons.saveLead") },
+    outageRecovery: { saveInterest: mutation("outageRecovery.saveInterest") },
     payment: {
       createProcess: mutation("payment.createProcess"), reportFailure: mutation("payment.reportFailure"),
       logStep: mutation("payment.logStep"),
@@ -49,7 +60,7 @@ vi.mock("../client/src/lib/metaPixel", () => ({ trackInitiateCheckout: boundary.
 vi.mock("../client/src/lib/track", () => ({ track: boundary.analytics, trackCheckoutStage: boundary.analytics }));
 
 import GrowWallet from "../client/src/components/GrowWallet";
-import { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } from "../shared/growApiSecurity";
+import { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE, getGrowApiCheckoutAvailability } from "../shared/growApiSecurity";
 import { readPersonalMatchmakingResume, type PersonalMatchmakingResume } from "../client/src/lib/personalMatchmakingCheckout";
 import * as apple from "../client/src/lib/applePaySdk";
 import { toast } from "sonner";
@@ -84,6 +95,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(Date.UTC(2026, 11, 24, 12, 20));
   vi.stubGlobal("React", React); // Existing project Vitest config uses classic JSX.
+  vi.stubEnv("DATABASE_URL", "");
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", boundary.network);
   vi.spyOn(XMLHttpRequest.prototype, "open").mockImplementation(boundary.network as any);
@@ -105,7 +117,7 @@ beforeEach(() => {
   applePreload = vi.spyOn(apple, "preloadApplePaySDKScript"); // Call-through, not a loader mock.
   init = vi.fn(); render = vi.fn(); events = vi.fn();
   delete window.growPayment;
-  delete window.growRuntime;
+  Reflect.deleteProperty(window, "growRuntime");
   providerScripts = [];
   const record = (node: Node) => {
     if (node instanceof HTMLScriptElement && /grow|meshulam|apple.pay/i.test(node.src + node.outerHTML))
@@ -141,11 +153,12 @@ afterEach(async () => {
   expect(errors.mock.calls).toEqual([]);
   expect(warnings.mock.calls).toEqual([]);
   delete window.growPayment;
-  delete window.growRuntime;
+  Reflect.deleteProperty(window, "growRuntime");
   Reflect.deleteProperty(navigator, "sendBeacon");
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 async function mount(props: Props, strict = false) {
   const element = createElement(GrowWallet, props);
@@ -153,18 +166,22 @@ async function mount(props: Props, strict = false) {
   await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
 }
 function assertHeld() {
-  expect(GROW_API_CHECKOUT_SUSPENDED, "Actual production policy; no false override").toBe(true);
-  const section = host.querySelector("section.grow-wallet-container")!;
+  expect(GROW_API_CHECKOUT_SUSPENDED, "Explicit held TEST variant, not production policy").toBe(true);
+  expect(getGrowApiCheckoutAvailability()).toEqual({ available: false, reason: "provider_security_review", message: GROW_API_SUSPENSION_MESSAGE });
+  const section = host.querySelector('section[data-testid="outage-interest"]')!;
   expect(section).not.toBeNull();
   expect(section.getAttribute("dir")).toBe("rtl");
-  expect(section.querySelector("h3")?.textContent).toBe("התשלום אינו זמין כרגע");
-  expect(section.querySelector('[role="status"]')?.textContent).toBe(GROW_API_SUSPENSION_MESSAGE);
+  expect(section.querySelector("h3")?.textContent).toBe("רגע קטן לפני שממשיכים");
+  expect(section.textContent).toContain("זהו טופס עדכון בלבד, לא הזמנה או תשלום.");
   const button = section.querySelector("button")!;
+  // Interest submission needs explicit consent; it is never a pay button.
   expect(button.disabled).toBe(true);
-  expect(button.type).toBe("button");
-  expect(button.textContent).toBe("התשלום מושהה עד לחידוש השירות");
+  expect(button.type).toBe("submit");
+  expect(button.textContent).toBe("אשמח לעדכון ולהטבה");
   expect(section.querySelectorAll("button")).toHaveLength(1);
-  expect(section.querySelectorAll("input,select,textarea,[role=checkbox],iframe,form,a")).toHaveLength(0);
+  expect(section.querySelectorAll("input")).toHaveLength(5);
+  expect(section.querySelectorAll("iframe,a,[role=checkbox]")).toHaveLength(0);
+  expect(section.querySelectorAll("form")).toHaveLength(1);
   expect(document.querySelectorAll("script[data-grow-sdk],script[data-apple-pay-sdk],#Gr0W8-wallet-root")).toHaveLength(0);
   expect(host.textContent).not.toContain(identity.prefillEmail);
   expect(host.textContent).not.toContain(identity.prefillPhone);
@@ -208,7 +225,6 @@ describe("Grow security suspension: actual mounted component and effects", () =>
   });
   it.each(products)("ignores a pre-existing ready provider runtime for %s", async product => {
     window.growPayment = { init, renderPaymentOptions: render, updateEvents: events };
-    window.growRuntime = {};
     await mount({ product, ...identity, prefillCoupon: "TEST1" });
     assertHeld();
   });
@@ -221,9 +237,11 @@ describe("Grow security suspension: actual mounted component and effects", () =>
   });
   it.each(products)("server-renders only the held notice for %s (supplementary SSR)", product => {
     const html = renderToString(createElement(GrowWallet, { product, ...identity, prefillCoupon: "TEST1" }));
-    expect(html).toContain("התשלום אינו זמין כרגע");
+    expect(html).toContain('data-testid="outage-interest"');
+    expect(html).toContain("זהו טופס עדכון בלבד, לא הזמנה או תשלום.");
     expect(html).toContain("disabled=\"\"");
-    expect(html).not.toMatch(/<(input|textarea|select|iframe|script)\b/);
+    expect(html).not.toMatch(/<(iframe|script)\b/);
+    expect(html).not.toContain("gw-coupon-");
   });
   it("the real memoized pay callback also stops immediately if invoked without the disabled UI", async () => {
     const message = vi.spyOn(toast, "message").mockReturnValue("synthetic-toast");

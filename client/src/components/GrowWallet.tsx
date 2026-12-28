@@ -8,12 +8,9 @@ import { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } from "@share
  * ─────────────────────────────────────────────────────────────────────────────
  * Flow:
  * 1. On mount: preloads SDK script in background (fast, ~1s).
- * 2. On click: calls init() → waits for runtime → createPaymentProcess → renderPaymentOptions.
- *
- * This approach is reliable because:
- * - Script is already loaded when user clicks (no network delay)
- * - init() is called fresh each time (avoids stale state issues)
- * - No complex state machine that can get stuck
+ * 2. On click: bounded public init/readiness → createProcess → one SDK render.
+ * 3. SDK success only starts exact-process, read-only server reconciliation.
+ *    It never proves payment, fulfillment or permission to retry a new process.
  */
 
 import { useState, useCallback, useEffect, useRef, useId } from "react";
@@ -45,7 +42,6 @@ import { isPersonalMatchmakingClickDecemberActive, isPersonalMatchmakingLaunchAc
 import {
   isGrowPaymentOutcomeUnknown,
   isGrowPaymentRendererReady,
-  isGrowWalletVisible,
 } from "@/lib/growSdkReadiness";
 import { normalizeIsraeliPhone } from "@shared/profileValidation";
 import {
@@ -179,7 +175,7 @@ function preloadGrowSDKScript(): Promise<void> {
   if (GROW_API_CHECKOUT_SUSPENDED) return Promise.resolve();
   if (scriptLoadPromise) return scriptLoadPromise;
   scriptLoadPromise = new Promise((resolve, reject) => {
-    if (window.growPayment) {
+    if (isGrowPaymentRendererReady(window)) {
       resolve();
       return;
     }
@@ -189,11 +185,12 @@ function preloadGrowSDKScript(): Promise<void> {
       let tries = 0;
       const poll = setInterval(() => {
         tries++;
-        if (window.growPayment) {
+        if (isGrowPaymentRendererReady(window)) {
           clearInterval(poll);
           resolve();
         } else if (tries > 100) {
           clearInterval(poll);
+          scriptLoadPromise = null;
           reject(new Error("SDK script load timeout"));
         }
       }, 50);
@@ -208,7 +205,7 @@ function preloadGrowSDKScript(): Promise<void> {
       let tries = 0;
       const poll = setInterval(() => {
         tries++;
-        if (window.growPayment) {
+        if (isGrowPaymentRendererReady(window)) {
           clearInterval(poll);
           resolve();
         } else if (tries > 100) {
@@ -225,33 +222,32 @@ function preloadGrowSDKScript(): Promise<void> {
       reject(new Error("Failed to load Grow SDK script"));
     };
     const first = document.getElementsByTagName("script")[0];
-    first.parentNode?.insertBefore(script, first);
+    if (first?.parentNode) first.parentNode.insertBefore(script, first);
+    else document.head.appendChild(script);
   });
   return scriptLoadPromise;
 }
 
-// init() starts loading services before this wait. The loader wrapper and
-// growRuntime alone do not mean its native all-assets readiness gate has passed.
+// No private loader globals or undocumented DOM shell gate the official SDK.
 const GROW_RUNTIME_TIMEOUT_MS = 35_000;
+
+function boundedGrowOperation<T>(operation: PromiseLike<T> | T, timeoutMs: number, message: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    Promise.resolve(operation).then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
 
 function waitForGrowRuntime(
   timeoutMs = GROW_RUNTIME_TIMEOUT_MS
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const deadline = Date.now() + timeoutMs;
-    let servicesReadyAt: number | undefined;
     const poll = setInterval(() => {
       if (isGrowPaymentRendererReady(window)) {
-        servicesReadyAt ??= Date.now();
-        // 1.3.5 marks HTML loaded before its deferred 200ms DOM/listener setup.
-        if (Date.now() - servicesReadyAt >= 200) {
-          clearInterval(poll);
-          console.log("[GrowWallet] Payment renderer ready ✓");
-          resolve();
-          return;
-        }
-      } else {
-        servicesReadyAt = undefined;
+        clearInterval(poll);
+        resolve();
+        return;
       }
       if (Date.now() > deadline) {
         clearInterval(poll);
@@ -263,91 +259,53 @@ function waitForGrowRuntime(
   });
 }
 
-function waitForGrowWalletOpen(timeoutMs = 2500): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const deadline = Date.now() + timeoutMs;
-    const poll = setInterval(() => {
-      const root = document.getElementById("Gr0W8-wallet-root");
-      if (root && isGrowWalletVisible(window.getComputedStyle(root))) {
-        clearInterval(poll);
-        resolve();
-        return;
-      }
-      if (Date.now() > deadline) {
-        clearInterval(poll);
-        reject(new Error("Grow wallet did not become visible"));
-      }
-    }, 100);
-  });
-}
-
-async function renderGrowPaymentOptionsWithRetry(
+async function renderGrowPaymentOptions(
   authCode: string,
   logStep: (step: string, detail?: string) => void,
   isCurrentAttempt: () => boolean
 ): Promise<void> {
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    if (!isCurrentAttempt()) return;
-    await waitForGrowRuntime(GROW_RUNTIME_TIMEOUT_MS);
-    if (!isCurrentAttempt()) return;
-    const growPaymentSdk = window.growPayment;
-    if (
-      !growPaymentSdk ||
-      typeof growPaymentSdk.renderPaymentOptions !== "function"
-    ) {
-      throw new Error(
-        "מערכת התשלום לא נטענה במלואה. אפשר לרענן את העמוד ולנסות שוב."
-      );
-    }
-
-    const root = document.getElementById("Gr0W8-wallet-root");
-    if (root && verifiedHiddenWalletRoots.has(root)) {
-      root.style.removeProperty("display");
-      verifiedHiddenWalletRoots.delete(root);
-    }
-    growPaymentSdk.renderPaymentOptions(authCode);
-    logStep("5_renderPaymentOptions_attempt", `attempt=${attempt}`);
-    try {
-      // The same-origin proxy may first receive a fast Incapsula block and then
-      // complete through its Worker fallback. Give that single request enough
-      // time before issuing another draw for the same authCode.
-      await waitForGrowWalletOpen(9000);
-      return;
-    } catch {
-      // Timeout/error callbacks invalidate ownership. Never redraw an expired
-      // authorization (or another unknown outcome) from this in-flight loop.
-      if (!isCurrentAttempt()) return;
-      try {
-        // A read may use 8s direct + 12s safe fallback. Wait for this SAME
-        // draw (plus DOM settling) before redrawing an in-flight request.
-        await waitForGrowWalletOpen(13_000);
-        return;
-      } catch {
-        if (!isCurrentAttempt()) return;
-      }
-      if (attempt < 2) {
-        await new Promise(resolve => setTimeout(resolve, attempt * 350));
-      }
-    }
+  if (!isCurrentAttempt()) return;
+  await waitForGrowRuntime();
+  if (!isCurrentAttempt()) return;
+  const sdk = window.growPayment;
+  if (!sdk || !isGrowPaymentRendererReady(window)) {
+    throw new Error("מערכת התשלום לא נטענה במלואה. אפשר לרענן את העמוד ולנסות שוב.");
   }
-
-  throw new Error("מערכת התשלום לא נפתחה. אפשר לנסות שוב בעוד כמה רגעים.");
+  const root = document.getElementById("Gr0W8-wallet-root");
+  if (root && verifiedHiddenWalletRoots.has(root)) {
+    root.style.removeProperty("display");
+    verifiedHiddenWalletRoots.delete(root);
+  }
+  // Exactly one public draw. The official contract does not promise the retired
+  // loader's root ID, visibility timing, proxy or Worker fallback.
+  await boundedGrowOperation(sdk.renderPaymentOptions(authCode), GROW_RUNTIME_TIMEOUT_MS, "Grow payment render timeout");
+  logStep("5_renderPaymentOptions_attempt", "attempt=1");
 }
 
 // ─── Declare global types ─────────────────────────────────────────────────────
 declare global {
   interface Window {
     growPayment?: {
-      init: (config: any) => Promise<void>;
-      renderPaymentOptions: (authCode: string) => void;
-      updateEvents: (events: any) => void;
+      init: (config: any) => void | Promise<void>;
+      renderPaymentOptions: (authCode: string) => void | Promise<void>;
+      updateEvents?: (events: any) => void;
     };
-    growRuntime?: any;
-    __growServicesLoaded?: () => boolean;
   }
 }
 
 // ─── Props ────────────────────────────────────────────────────────────────────
+export interface GrowConfirmedPayment {
+  status: 1;
+  serverVerified: true;
+  paymentConfirmed: true;
+  product: string;
+  amountAgorot: number;
+  currency: "ILS";
+  confirmedAt: number;
+  /** Current checkoutStatus proves payment only, not dispatch or retained credit. */
+  boostFulfillment?: "unknown";
+}
+
 interface GrowWalletProps {
   product:
     | "database"
@@ -371,6 +329,8 @@ interface GrowWalletProps {
   customerGender?: "female" | "male";
   prefillCoupon?: string;
   onSuccess?: (response: any, appliedCouponCode?: string) => void;
+  /** Payment-only callback. In particular, Boost dispatch is not implied. */
+  onPaymentConfirmed?: (response: GrowConfirmedPayment, appliedCouponCode?: string) => void;
   onFailure?: (response: any) => void;
   termsPath?: string;
   personalToken?: string;
@@ -395,7 +355,7 @@ interface GrowWalletProps {
   };
 }
 
-type CheckoutCallbacks = Pick<GrowWalletProps, "onSuccess" | "onFailure">;
+type CheckoutCallbacks = Pick<GrowWalletProps, "onSuccess" | "onPaymentConfirmed" | "onFailure">;
 type CouponApplyOutcome = "applied" | "free_access" | "invalid" | "error";
 
 function isDefinitivePreProviderValidationRejection(error: any): boolean {
@@ -451,6 +411,7 @@ export default function GrowWallet({
   customerGender,
   prefillCoupon: suppliedPrefillCoupon,
   onSuccess,
+  onPaymentConfirmed,
   onFailure,
   termsPath,
   personalToken,
@@ -738,10 +699,10 @@ export default function GrowWallet({
   };
 
   // Keep latest callbacks in ref so they don't stale-close
-  const callbacksRef = useRef({ onSuccess, onFailure });
+  const callbacksRef = useRef({ onSuccess, onPaymentConfirmed, onFailure });
   useEffect(() => {
-    callbacksRef.current = { onSuccess, onFailure };
-  }, [onSuccess, onFailure]);
+    callbacksRef.current = { onSuccess, onPaymentConfirmed, onFailure };
+  }, [onSuccess, onPaymentConfirmed, onFailure]);
 
   // Preload SDK script on mount (background, no init yet)
   useEffect(() => {
@@ -965,9 +926,10 @@ export default function GrowWallet({
     setWalletOpen(false);
     setPaymentStatusAmbiguous(false);
 
-    const isCurrentAttempt = () =>
+    const isCurrentAttempt = () => mountedRef.current &&
       checkoutAttemptRef.current === attempt &&
       !attempt.terminal &&
+      !attempt.outcomeUnknown &&
       isCheckoutOwner(lease);
     const releaseRecoverableAttempt = (ambiguous = false) => {
       if (!isCurrentAttempt()) return;
@@ -1022,16 +984,17 @@ export default function GrowWallet({
       if (!stillThisAttempt()) return;
       attempt.reconciling = true;
       setCheckingPayment(true);
+      const deadline = Date.now() + 60_000;
       try {
-        for (let check = 0; check < 30 && stillThisAttempt(); check++) {
+        for (let check = 0; check < 30 && Date.now() < deadline && stillThisAttempt(); check++) {
           try {
-            const result = await utils.client.payment.checkoutStatus.query({
+            const result = await boundedGrowOperation(utils.client.payment.checkoutStatus.query({
               trackingToken: attempt.purchaseTrackingToken,
               processToken: attempt.processToken,
               expectedProduct: product,
-            });
+            }), Math.min(5000, deadline - Date.now()), "Checkout status timeout");
             if (!stillThisAttempt()) return;
-            if (result.status === "confirmed" && result.product === product &&
+            if (result?.status === "confirmed" && result.product === product &&
                 result.currency === "ILS" && Number.isSafeInteger(result.amountAgorot) &&
                 result.amountAgorot > 0 && Number.isSafeInteger(result.confirmedAt) &&
                 result.confirmedAt > 0 && result.confirmedAt <= Date.now()) {
@@ -1056,18 +1019,26 @@ export default function GrowWallet({
               setCheckingPayment(false);
               setPaymentCompleted(true);
               if (attempt.statusToastId !== undefined) toast.dismiss(attempt.statusToastId);
-              toast.success("התשלום אושר! הרכישה הושלמה בהצלחה.");
-              attempt.callbacks.onSuccess?.({ status: 1, serverVerified: true,
-                product: result.product, amountAgorot: result.amountAgorot }, attempt.couponCode);
+              const confirmed: GrowConfirmedPayment = { status: 1, serverVerified: true,
+                paymentConfirmed: true, product: result.product, amountAgorot: result.amountAgorot,
+                currency: result.currency, confirmedAt: result.confirmedAt,
+                ...(product === "match_boost" ? { boostFulfillment: "unknown" as const } : {}) };
+              toast.success(product === "match_boost"
+                ? "התשלום אושר. מצב שליחת ה־Boost או שמירת הקרדיט עדיין דורש בדיקה באזור האישי."
+                : "התשלום אושר! הרכישה הושלמה בהצלחה.");
+              attempt.callbacks.onPaymentConfirmed?.(confirmed, attempt.couponCode);
+              // Both callbacks confirm payment only. Consumers must not infer
+              // Boost delivery/retained credit from the payment-only status API.
+              attempt.callbacks.onSuccess?.(confirmed, attempt.couponCode);
               return;
             }
             // Invalid/review/unavailable are not proof of an unpaid purchase.
-            if (result.status !== "pending") return;
+            if (!result || result.status !== "pending") return;
           } catch {
             // A connection failure never clears the unknown outcome or auth.
           }
-          if (check < 29 && stillThisAttempt()) {
-            await new Promise(resolve => setTimeout(resolve, 2000));
+          if (check < 29 && Date.now() < deadline && stillThisAttempt()) {
+            await new Promise(resolve => setTimeout(resolve, Math.min(2000, deadline - Date.now())));
           }
         }
       } finally {
@@ -1113,52 +1084,43 @@ export default function GrowWallet({
         // Apple is optional; failure/hang must not block card checkout or alert.
         applePayReady = preloadApplePaySDKScript().catch(() => {});
         logStep("1_script_load_start");
-        await preloadGrowSDKScript();
+        await boundedGrowOperation(preloadGrowSDKScript(), 10_000, "Grow SDK script load timeout");
         if (!isCurrentAttempt()) return;
         if (!window.growPayment)
           throw new Error("Grow SDK not available after script load");
         logStep("1_script_load_done");
 
         logStep("2_init_start");
-        await window.growPayment.init({
+        await boundedGrowOperation(window.growPayment.init({
           environment: GROW_ENV,
           version: GROW_VERSION,
           events: {
             onSuccess: (r: any) => {
-              if (!isCurrentAttempt()) {
-                // Late SDK success is a reason to SELECT the exact proof again,
-                // not permission to mark paid or revive a released SDK lease.
-                if (mountedRef.current && checkoutAttemptRef.current === attempt &&
-                    attempt.outcomeUnknown && !attempt.terminal) void reconcilePayment();
-                return;
-              }
-              if (!r || (r.status !== 1 && r.status !== "1") ||
-                  !r.data || !/^[1-9]\d*$/.test(String(r.data.confirmation_number || ""))) {
+              if (!mountedRef.current || checkoutAttemptRef.current !== attempt || attempt.terminal) return;
+              // Public onSuccess is an untrusted browser hint, including a
+              // plausible confirmation number. It must never terminalize or
+              // feed a purchase measurement/fulfillment callback directly.
+              if (isCurrentAttempt()) {
+                stage("sdk_success");
                 releaseRecoverableAttempt(true);
-                attempt.statusToastId = toast.error("אישור התשלום אינו תקין. אין לשלם שוב לפני בדיקה.");
-                void reconcilePayment();
-                return;
+                attempt.statusToastId = toast.message(attempt.couponCode === "TEST1"
+                  ? "התקבל אירוע בדיקה מהארנק בלבד. החיוב לא אומת באתר; לא הופעל שירות ולא נשלחה התאמה. אין לשלם שוב לפני בדיקה."
+                  : "התקבל אישור מהארנק. מאמתים את התשלום מול האתר; אין לשלם שוב.");
+              } else {
+                attempt.outcomeUnknown = true;
+                // An old callback for this SAME immutable process may arrive
+                // during a legitimate reopen. Stop that draw and release only
+                // this attempt's lease, never another widget's owner.
+                if (isCheckoutOwner(attempt.lease)) {
+                  releaseCheckoutOwner(attempt.lease);
+                  attempt.lease = undefined;
+                  checkoutLockRef.current = false;
+                }
+                setWalletLoading(false);
+                setWalletOpen(false);
+                setPaymentStatusAmbiguous(true);
               }
-              stage("sdk_success");
-              // Terminal success wins over every later close/cancel/error
-              // callback. The SDK result is not presented as server verification.
-              attempt.terminal = true;
-              completeCheckoutOwner(lease);
-              attempt.lease = undefined;
-              checkoutLockRef.current = true;
-              setWalletLoading(false);
-              setWalletOpen(false);
-              setPaymentStatusAmbiguous(false);
-              setPaymentCompleted(true);
-              if (attempt.couponCode === "TEST1") {
-                toast.success(
-                  "בקשת תשלום הבדיקה הושלמה. לא הופעל מנוי ולא נשלחה התאמה; יש לוודא את החיוב ב־Grow."
-                );
-                return;
-              }
-              // The attempt intentionally uses its callback snapshot; a later
-              // render must not redirect or act for a different customer.
-              attempt.callbacks.onSuccess?.(r, attempt.couponCode);
+              void reconcilePayment();
             },
             onFailure: (r: any) => {
               if (!isCurrentAttempt()) return;
@@ -1222,7 +1184,7 @@ export default function GrowWallet({
               reportSdkFailure(e);
             },
           },
-        });
+        }), GROW_RUNTIME_TIMEOUT_MS, "Grow SDK init timeout");
 
         if (!isCurrentAttempt()) return;
         logStep("2_init_done");
@@ -1262,15 +1224,15 @@ export default function GrowWallet({
             currency: "ILS",
             content_name: checkoutDescription,
           });
+          track({
+            eventType: "button_click",
+            metadata: {
+              product,
+              action: "initiate_checkout",
+              value: trackedCheckoutPrice,
+            },
+          });
         }
-        track({
-          eventType: "button_click",
-          metadata: {
-            product,
-            action: "initiate_checkout",
-            value: trackedCheckoutPrice,
-          },
-        });
 
         // Calculate discounted price if coupon is applied. The authoritative
         // final price remains server-validated; this is retained for pricing flow parity.
@@ -1474,7 +1436,7 @@ export default function GrowWallet({
         // Only a recoverable close reaches the cached-attempt redraw branch.
         await applePayReady;
         if (!isCurrentAttempt()) return;
-        await renderGrowPaymentOptionsWithRetry(result.authCode, logStep, isCurrentAttempt);
+        await renderGrowPaymentOptions(result.authCode, logStep, isCurrentAttempt);
         if (!isCurrentAttempt()) return;
         setWalletLoading(false);
         setWalletOpen(true);
@@ -1490,7 +1452,7 @@ export default function GrowWallet({
       // object asynchronously during initialization on some first loads.
       await applePayReady;
       if (!isCurrentAttempt()) return;
-      await renderGrowPaymentOptionsWithRetry(attempt.authCode!, logStep, isCurrentAttempt);
+      await renderGrowPaymentOptions(attempt.authCode!, logStep, isCurrentAttempt);
       if (!isCurrentAttempt()) return;
       setWalletLoading(false);
       setWalletOpen(true);
@@ -1596,13 +1558,15 @@ export default function GrowWallet({
     void handlePay();
   }, [couponApplied, couponCode, handlePay]);
 
-  // Owner-approved 11.12.2026: an unsuccessful previous Click Personal
-  // attempt must not lock the buyer out. Preparing a new UUID is explicit and
-  // local only; the next payment click uses a fresh server-priced quote.
+  // A local reset cannot retire a possibly paid process. Preserve resume and
+  // attempt guards: unknown outcomes, including exhausted polling, stay blocked.
+  // Only a pre-provider attempt with no process/proof can be reset here.
   const personalRetryAvailable = product === "personal_matchmaking" && !personalMatchmakingResume &&
     !walletLoading && !walletOpen && !paymentCompleted && Boolean(checkoutAttemptRef.current) &&
     checkoutAttemptRef.current?.couponCode !== "TEST1" &&
-    (paymentStatusAmbiguous || Boolean(checkoutAttemptRef.current?.processCreated));
+    !paymentStatusAmbiguous && !checkoutAttemptRef.current?.outcomeUnknown &&
+    !checkoutAttemptRef.current?.processCreated && !checkoutAttemptRef.current?.authCode &&
+    !checkoutAttemptRef.current?.processToken && !checkoutAttemptRef.current?.purchaseTrackingToken;
   const preparePersonalCheckoutRetry = () => {
     const prior = checkoutAttemptRef.current;
     if (!personalRetryAvailable || !prior || prior.terminal || checkoutLockRef.current ||
@@ -1951,7 +1915,7 @@ export default function GrowWallet({
         className={`w-full flex items-center justify-center gap-2 bg-[#ffe27c] text-[#191265] font-bold text-lg py-4 rounded-2xl hover:bg-[#ffd84a] transition-all duration-300 hover:scale-[1.02] active:scale-[0.98] shadow-lg disabled:opacity-60 disabled:cursor-not-allowed disabled:scale-100 ${buttonClassName}`}
       >
         {paymentCompleted ? (
-          <span>{product === "personal_matchmaking" ? "בקשת התשלום הסתיימה. האישור נבדק מול השרת" : "התשלום הושלם"}</span>
+          <span>{product === "match_boost" ? "התשלום אושר — מצב ה־Boost נבדק בנפרד" : "התשלום אושר מול האתר"}</span>
         ) : walletLoading ? (
           <>
             <Loader2 className="w-5 h-5 animate-spin" />

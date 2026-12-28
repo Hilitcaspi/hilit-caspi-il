@@ -17,11 +17,12 @@ import { checkoutStatusInputSchema, getCheckoutPaymentStatus, type CheckoutStatu
 import { encryptGrowReferences, growReceiptKey } from "./growPaymentAccounting";
 import { appRouter } from "./routers";
 
-const NOW = Date.parse("2026-11-06T06:00:00Z");
+const BASE_NOW = Date.parse("2026-11-06T06:00:00Z");
+let NOW = BASE_NOW, testIndex = 0, peerIndex = 0;
 const input: CheckoutStatusInput = { trackingToken: "a".repeat(64), processToken: "Synthetic-Exact-Process", expectedProduct: "database" };
 const transactionId = "987654321";
 const dialect = new MySqlDialect();
-const context = { user: null, req: { protocol: "https", headers: {} }, res: {} } as TrpcContext;
+const context = () => ({ user: null, req: { protocol: "https", headers: {}, socket: { remoteAddress: `203.0.113.${++peerIndex}` } }, res: { setHeader: vi.fn() } }) as unknown as TrpcContext;
 type Lead = Pick<typeof paymentLeads.$inferSelect,
   "trackingToken" | "providerProcessToken" | "product" | "email" | "couponCode" |
   "attributionExpiresAt" | "confirmedAt" | "confirmedTransactionId" | "confirmedAmountAgorot" | "browserTrackedAt">;
@@ -100,6 +101,8 @@ beforeEach(() => {
   vi.stubEnv("DATABASE_URL", "");
   vi.stubEnv("LEGACY_DATABASE_URL", "");
   vi.stubGlobal("fetch", mocks.forbidden);
+  // Expire real global/peer counters between cases; do not mock the limiter.
+  NOW = BASE_NOW + ++testIndex * 60_001;
   vi.spyOn(Date, "now").mockReturnValue(NOW);
 });
 afterEach(() => {
@@ -109,7 +112,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const query = (value = input) => appRouter.createCaller(context).payment.checkoutStatus(value);
+const query = (value = input) => appRouter.createCaller(context()).payment.checkoutStatus(value);
 
 describe("payment.checkoutStatus read-only proof", () => {
   it("is a query and returns only the safe confirmed contract with three bounded exact reads", async () => {
@@ -186,8 +189,8 @@ describe("payment.checkoutStatus read-only proof", () => {
     expect(await query()).toEqual({ status: "review" });
   });
 
-  it.each([null, 0, NOW - 1, NOW])("excludes expired or absent attribution expiry: %s", async expiry => {
-    const data = fixture(); data.lead!.attributionExpiresAt = expiry;
+  it.each([null, 0, "before-now", "now"] as const)("excludes expired or absent attribution expiry: %s", async expiry => {
+    const data = fixture(); data.lead!.attributionExpiresAt = expiry === "before-now" ? NOW - 1 : expiry === "now" ? NOW : expiry;
     const h = installReadOnlyDb(data);
     expect(await query()).toEqual({ status: "invalid" });
     expect(h.reads).toHaveLength(1);

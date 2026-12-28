@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { completedPayments, growPaymentReceipts } from "../drizzle/schema";
 
+// Retain emergency-hold accounting coverage after the authorized reopening.
+// The implementation is real; only this test's policy branch is explicitly held.
+vi.mock("../shared/growApiSecurity", async original => ({
+  ...await original<typeof import("../shared/growApiSecurity")>(),
+  GROW_API_CHECKOUT_SUSPENDED: true,
+}));
+
 const effects = vi.hoisted(() => ({ getDb: vi.fn() }));
 vi.mock("./db", () => ({ getDb: effects.getDb }));
-// Accounting AND inquiry AND the suspension policy are real. Only storage and
+// Accounting and inquiry are real under the injected hold. Only storage and
 // external transport are isolated. This never touches the shared production DB.
 import { recordGrowPaymentOnce, growReceiptKey, decryptGrowReferences, type AccountingInput } from "./growPaymentAccounting";
 import { GROW_API_CHECKOUT_SUSPENDED } from "../shared/growApiSecurity";

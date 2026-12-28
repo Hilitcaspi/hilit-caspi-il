@@ -82,6 +82,22 @@ describe("bounded per-process payment quotas", () => {
     expect(store.consume(peer("192.0.2.2"), "createProcess", 1, clock)).toBe(true);
     noEffects();
   });
+  it("a saturated abusive peer cannot exhaust the global allowance of other buyers", () => {
+    const store = new GrowPaymentRateLimiter();
+    expect(store.consume(peer("192.0.2.1"), "createProcess", 8, clock)).toBe(true);
+    for (let i = 0; i < 1000; i++) expect(store.consume(peer("192.0.2.1"), "createProcess", 1, clock)).toBe(false);
+    for (let i = 2; i <= 15; i++) expect(store.consume(peer(`192.0.2.${i}`), "createProcess", 8, clock)).toBe(true);
+    expect(store.consume(peer("192.0.2.16"), "createProcess", 1, clock)).toBe(false);
+    noEffects();
+  });
+  it("rejected oversized work cannot drain an otherwise unused provider allowance", () => {
+    const store = new GrowPaymentRateLimiter();
+    expect(store.consume(peer("192.0.2.1"), "createProcess", 1000, clock)).toBe(false);
+    expect(store.consume(peer("192.0.2.2"), "createProcess", 8, clock)).toBe(true);
+    expect(store.consume(peer("192.0.2.1"), "createProcess", 1, clock)).toBe(false);
+    expect(store.size).toBe(3);
+    noEffects();
+  });
   it("normalizes IPv4-mapped peers and missing sockets share a safe quota", () => {
     const store = new GrowPaymentRateLimiter();
     expect(store.consume(peer("::ffff:192.0.2.1"), "createProcess", 8, clock)).toBe(true);

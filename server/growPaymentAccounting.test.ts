@@ -71,9 +71,12 @@ describe("Grow forward accounting",()=>{
   const h=harness();m.getDb.mockResolvedValue(h.db);
   expect(await recordGrowPaymentOnce({...input,transactionId:"sdk-opaque-token",transactionToken:""})).toBe("review");expect(h.ledger).toHaveLength(0);
  });
- it("a conflicting retry cannot rewrite the previous amount",async()=>{
+ it("a conflicting retry cannot downgrade a verified receipt or rewrite its ledger",async()=>{
   const h=harness();m.getDb.mockResolvedValue(h.db);await recordGrowPaymentOnce(input);
-  expect(await recordGrowPaymentOnce({...input,amountAgorot:9900})).toBe("review");expect(h.ledger[0].amountAgorot).toBe(29900);expect([...h.receipts.values()][0].category).toBe("conflicting_notification");
+  const before=structuredClone({receipt:[...h.receipts.values()][0],ledger:h.ledger});
+  expect(await recordGrowPaymentOnce({...input,amountAgorot:9900})).toBe("review");
+  expect({receipt:[...h.receipts.values()][0],ledger:h.ledger}).toEqual(before);
+  expect(before.receipt).toMatchObject({state:"verified",category:"provider_confirmed",amountAgorot:29900});
  });
  it("a pre-rollout exact ledger transaction is not modified",async()=>{
   const h=harness();h.ledger.push({...input,paidAt:1});m.getDb.mockResolvedValue(h.db);

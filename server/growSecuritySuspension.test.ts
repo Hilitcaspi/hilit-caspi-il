@@ -7,6 +7,16 @@ import {
   type CheckoutReservationStore,
 } from "./checkoutReservation";
 
+// Exercise the emergency-hold branch explicitly. Grow and the owner approved
+// the production reopening on 28 December; no client flag controls this policy.
+vi.mock("../shared/growApiSecurity", async original => ({
+  ...await original<typeof import("../shared/growApiSecurity")>(),
+  GROW_API_CHECKOUT_SUSPENDED: true,
+  getGrowApiCheckoutAvailability: () => ({ available: false,
+    reason: "provider_security_review",
+    message: "התשלום באתר אינו זמין כרגע עקב בדיקת אבטחה של ספק התשלום. אין לנסות לשלם שוב עד לחידוש השירות. אם כבר בוצע ניסיון תשלום, יש לבדוק את מצבו לפני תשלום נוסף." }),
+}));
+
 const effects = vi.hoisted(() => ({
   getDb: vi.fn(),
   resetDb: vi.fn(),
@@ -22,7 +32,7 @@ const effects = vi.hoisted(() => ({
 }));
 vi.mock("./db", () => ({ getDb: effects.getDb, resetDb: effects.resetDb }));
 // Only the router's provider boundary is mocked. Helper tests below import the
-// actual implementation explicitly; neither path replaces growApiSecurity.
+// actual implementation; both consume the explicit synthetic hold above.
 vi.mock("./growPayment", () => ({
   PRODUCT_CONFIGS: {
     database: { sum: 299 }, guide: { sum: 149 }, course: { sum: 249 }, session: { sum: 500 },
@@ -245,7 +255,7 @@ describe("actual Grow helper cannot bypass the real suspension policy", () => {
     // importActual bypasses ONLY the growPayment mock used by the router above.
     // Keep the real Plus membership guard: a misplaced suspension gate would
     // otherwise reach the mocked DB or return the wrong membership error.
-    // No resetModules/doMock can accidentally replace the real shared policy.
+    // The shared emergency hold is deliberately injected for this fixture.
     const actual = await vi.importActual<typeof import("./growPayment")>("./growPayment");
     const input: CreatePaymentInput = {
       ...customer, ...variant, personalToken,
