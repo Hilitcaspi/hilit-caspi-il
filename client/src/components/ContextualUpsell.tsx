@@ -66,7 +66,7 @@ export default function ContextualUpsell() {
   const isPersonalMatchmaking = offer.id === "personal_matchmaking";
 
   return (
-    <aside dir="rtl" aria-label={offer.title} className={`fixed bottom-3 left-3 right-3 z-[80] mx-auto max-w-3xl rounded-2xl border p-4 shadow-2xl md:bottom-5 md:p-5 ${isPersonalMatchmaking ? "border-[#ded4e7] bg-[#faf8fc]" : "border-[#d9c76c] bg-white"}`}>
+    <aside data-testid="contextual-upsell" dir="rtl" aria-label={offer.title} className={`fixed bottom-3 left-3 right-3 z-40 mx-auto max-w-3xl rounded-2xl border p-4 shadow-2xl md:bottom-5 md:p-5 ${isPersonalMatchmaking ? "border-[#ded4e7] bg-[#faf8fc]" : "border-[#d9c76c] bg-white"}`}>
       <button type="button" onClick={close} aria-label="סגירת ההצעה" className={`absolute left-3 top-3 rounded-full ${isPersonalMatchmaking ? "flex h-11 w-11 items-center justify-center text-[#62546b] hover:bg-[#eee7f4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#684b7b]" : "p-1 text-[#777] hover:bg-[#f2efe5]"}`}><X aria-hidden="true" className="h-4 w-4" /></button>
       <div className={`grid gap-4 md:grid-cols-[auto_1fr_auto] md:items-center ${isPersonalMatchmaking ? "pl-11" : "pl-7"}`}>
         <div className={`hidden h-12 w-12 items-center justify-center rounded-2xl md:flex ${isPersonalMatchmaking ? "bg-[#eee7f4] text-[#684b7b]" : "bg-[#191265] text-[#ffe27c]"}`}><Sparkles aria-hidden="true" className="h-6 w-6" /></div>

@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { and, asc, eq, getTableColumns, gt, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, getTableName, gt, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { completedPayments, feedbackFollowups, matchDeliveryEvents, matches, singles } from "../drizzle/schema";
 import { router, teamProcedure } from "./_core/trpc";
@@ -20,6 +21,9 @@ import {
   WAITING_QUEUE_CATEGORIES, emptyWaitingQueueSummary, selectWaitingQueueCategory,
 } from "../shared/waitingQueueCategories";
 
+// Vite 5 does not recognize node:sqlite yet; Node 22+ loads its native module.
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
 // Execute only the production procedure: never load routers.ts or real DB/providers.
 const source = ts.createSourceFile("routers.ts", readFileSync(new URL("./routers.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
 let queueProcedure: string | undefined;
@@ -34,7 +38,7 @@ const availability = vi.fn(getMatchAvailability);
 const history = vi.fn(buildRecipientMatchHistory);
 const dependencies = {
   router, teamProcedure, z, TRPCError, getDb, singles, matches, matchDeliveryEvents,
-  feedbackFollowups, completedPayments, and, asc, eq, gt, inArray, isNotNull, sql,
+  feedbackFollowups, completedPayments, and, asc, eq, gt, inArray, isNotNull, or, sql,
   regularMatchingAccessSql, blocksNewMatch, getMatchAvailability: availability,
   wasMatchProposalSent, buildLastAcceptedDeliveryBySingle, buildRecipientMatchHistory: history,
   getWaitingFrom, normalizeQueueEmail, UNMATCHED_QUEUE_HISTORY_DISCLAIMER,
@@ -122,33 +126,52 @@ function fixture(): Fixture {
   ] };
 }
 
-function harness(data: Fixture) {
-  const queries: Array<{ table: unknown; projection?: Row; predicate?: SQL }> = [];
+const syntheticDatabases: InstanceType<typeof DatabaseSync>[] = [];
+function harness(data: Fixture, failTable?: unknown) {
+  const queries: Array<{ table: unknown; projection?: Row; predicate?: SQL; ordering?: SQL[]; rowsRead?: number; bytesRead?: number }> = [];
   const writes = vi.fn(() => { throw new Error("Queue is read-only"); });
   const tables = new Map<unknown, Row[]>([[singles, data.profiles], [matches, data.matchRows], [matchDeliveryEvents, data.deliveries], [feedbackFollowups, data.feedback], [completedPayments, data.payments]]);
+  // Execute the REAL Drizzle-generated predicates, including their grouping,
+  // parameters and SQL null semantics. No table-specific predicate shortcuts or
+  // shared eligibility/filter functions decide what the synthetic DB returns.
+  // Only an in-memory fixture database is opened; no production DB is imported.
+  const engine = new DatabaseSync(":memory:");
+  syntheticDatabases.push(engine);
+  const binding = (value: any) => value == null ? null : typeof value === "boolean" ? Number(value) : value;
+  for (const [table, rows] of tables) {
+    const name = getTableName(table as typeof singles);
+    const columns = Object.entries(getTableColumns(table as typeof singles));
+    engine.exec(`CREATE TABLE \`${name}\` (\`__fixtureRow\` INTEGER PRIMARY KEY, ${columns.map(([, column]) => `\`${column.name}\``).join(", ")})`);
+    const insert = engine.prepare(`INSERT INTO \`${name}\` VALUES (${Array(columns.length + 1).fill("?").join(", ")})`);
+    rows.forEach((row, index) => insert.run(index, ...columns.map(([property]) => binding(row[property]))));
+  }
   const db = {
     update: writes, insert: writes, delete: writes,
     select: vi.fn((projection?: Row) => {
       const query: typeof queries[number] = { table: undefined, projection };
       const result = () => {
-        let rows = tables.get(query.table) ?? [];
+        if (query.table === failTable) throw new Error("Synthetic evidence read failure");
+        const tableRows = tables.get(query.table);
+        if (!tableRows) throw new Error("Unknown synthetic query table");
         const predicate = query.predicate ? dialect.sqlToQuery(query.predicate) : undefined;
-        if (query.table === singles && predicate?.sql.includes("`isActive`")) rows = rows.filter(p => hasRegularMatchingAccess(p) && p.questionnaireCompletedAt != null);
-        if (query.table === singles && predicate?.sql.includes("`singles`.`id` in")) rows = rows.filter(p => predicate.params.includes(p.id));
-        if (query.table === matchDeliveryEvents) rows = rows.filter(row => row.status === "accepted");
-        if (query.table === feedbackFollowups) rows = rows.filter(row => row.needsMatchmakingAttention && ["open", "in_progress", "waiting_customer"].includes(row.status) && row.singleId != null);
-        if (query.table === completedPayments) rows = rows.filter(row => row.product === "database" && row.amountSource === "grow" && row.amountAgorot > 100 && predicate?.params.includes(normalizeQueueEmail(row.email)));
+        const order = query.ordering?.map(expression => dialect.sqlToQuery(expression));
+        const statement = engine.prepare(`SELECT \`__fixtureRow\` FROM \`${getTableName(query.table as typeof singles)}\`${predicate ? ` WHERE ${predicate.sql}` : ""}${order?.length ? ` ORDER BY ${order.map(part => part.sql).join(", ")}` : ""}`);
+        const selected = statement.all(...(predicate?.params ?? []).map(binding), ...(order?.flatMap(part => part.params) ?? []).map(binding));
+        const rows = selected.map(row => tableRows[Number(row.__fixtureRow)]);
         const columns = getTableColumns(query.table as typeof singles);
-        return rows.map(row => projection ? Object.fromEntries(Object.entries(projection).map(([key, column]) => {
+        const projected = rows.map(row => projection ? Object.fromEntries(Object.entries(projection).map(([key, column]) => {
           const property = Object.entries(columns).find(([, value]) => value === column)?.[0];
           if (!property) throw new Error(`Unknown synthetic projection column ${key}`);
           return [key, row[property]];
         })) : { ...row });
+        query.rowsRead = projected.length;
+        query.bytesRead = Buffer.byteLength(JSON.stringify(projected));
+        return projected;
       };
       const chain: any = {
         from: (table: unknown) => { query.table = table; queries.push(query); return chain; },
         where: (predicate: SQL) => { query.predicate = predicate; return chain; },
-        orderBy: () => chain,
+        orderBy: (...ordering: SQL[]) => { query.ordering = ordering; return chain; },
         then: (resolve: (rows: Row[]) => unknown, reject: (error: unknown) => unknown) => Promise.resolve().then(result).then(resolve, reject),
       };
       return chain;
@@ -210,9 +233,9 @@ function legacyResult(data: Fixture, input: Row = {}) {
   return { items, total: queue.total, page, limit, historyDisclaimer: UNMATCHED_QUEUE_HISTORY_DISCLAIMER, summary: queue.summary };
 }
 
-afterEach(() => { vi.restoreAllMocks(); getDb.mockReset(); availability.mockClear(); history.mockClear(); });
+afterEach(() => { syntheticDatabases.splice(0).forEach(engine => engine.close()); vi.restoreAllMocks(); getDb.mockReset(); availability.mockClear(); history.mockClear(); });
 
-describe("waiting queue performance: real route, synthetic projection-aware DB", () => {
+describe("waiting queue performance: real route, strict synthetic Drizzle SQL", () => {
   it.each(WAITING_QUEUE_CATEGORIES)("is byte-for-byte result-equivalent for %s, both sort orders, search and every page", async category => {
     const data = fixture();
     const snapshot = structuredClone(data);
@@ -251,21 +274,118 @@ describe("waiting queue performance: real route, synthetic projection-aware DB",
     for (const field of required) expect(projection, `required match field ${field}`).toHaveProperty(field, getTableColumns(matches)[field as keyof typeof matches.$inferSelect]);
     expect(Object.keys(projection!)).toHaveLength(required.size);
     for (const field of ["scoreBreakdown", "ownerApprovalToken", "createdAt", "updatedAt", "followUpSentAt", "singleAConsent", "singleBConsent"]) expect(projection).not.toHaveProperty(field);
-    // No history WHERE/order change that could alter last-blocker metadata.
-    expect(queries.find(query => query.table === matches)?.predicate).toBeUndefined();
+    const query = queries.find(query => query.table === matches)!;
+    const predicate = dialect.sqlToQuery(query.predicate!);
+    expect(predicate.sql).toBe("(`matches`.`singleAId` in (" + Array(93).fill("?").join(", ") + ") or `matches`.`singleBId` in (" + Array(93).fill("?").join(", ") + "))");
+    expect(predicate.params).toEqual([...Array.from({ length: 93 }, (_, i) => i + 1), ...Array.from({ length: 93 }, (_, i) => i + 1)]);
+    expect(query.ordering).toBeUndefined(); // Retain the existing blocker iteration order.
   });
 
-  it("evaluates availability once per historical row and decorates history only for current recipients", async () => {
+  it("evaluates availability only for eligible-pool history and decorates only current recipients", async () => {
     const data = fixture();
     const { read } = harness(data);
     const result = await read({ category: "neverDelivered", page: 2, limit: 10 });
-    expect(availability).toHaveBeenCalledTimes(data.matchRows.length);
+    const eligibleIds = new Set(data.profiles.filter(p => hasRegularMatchingAccess(p) && p.questionnaireCompletedAt != null).map(p => p.id));
+    expect(availability).toHaveBeenCalledTimes(data.matchRows.filter(m => eligibleIds.has(m.singleAId) || eligibleIds.has(m.singleBId)).length);
     const recipients = new Set(result.items.map((p: any) => p.id));
     const expected = data.matchRows.filter(m => recipients.has(m.singleAId) || recipients.has(m.singleBId));
     expect(history.mock.calls[0][0].map(m => m.id)).toEqual(expected.map(m => m.id));
     expect(expected.length).toBeLessThan(data.matchRows.length);
     expect(await read({ category: "neverDelivered", page: 99, limit: 10 })).toEqual(legacyResult(data, { category: "neverDelivered", page: 99, limit: 10 }));
     expect(history.mock.calls[1][0]).toEqual([]);
+  });
+
+  it("cuts unrelated rows and transferred bytes without changing even off-page category counts", async () => {
+    const data = fixture();
+    for (let i = 0; i < 1_000; i++) {
+      data.matchRows.push(match(10_000 + i, 20_000 + i, 30_000 + i, { notes: "unrelated synthetic history ".repeat(200) }));
+      data.deliveries.push(receipt(10_000 + i, 20_000 + i, now - day));
+      data.feedback.push({ singleId: 20_000 + i, needsMatchmakingAttention: true, status: "open" });
+    }
+    const { read, queries } = harness(data);
+    const input = { category: "over14", limit: 10, page: 3 };
+    expect(await read(input)).toEqual(legacyResult(data, input));
+    const matchRead = queries.find(q => q.table === matches)!;
+    const deliveryRead = queries.find(q => q.table === matchDeliveryEvents)!;
+    const feedbackRead = queries.find(q => q.table === feedbackFollowups)!;
+    const projectedLegacy = data.matchRows.map(row => Object.fromEntries(Object.keys(matchRead.projection!).map(key => [key, row[key]])));
+    const legacyBytes = Buffer.byteLength(JSON.stringify(projectedLegacy));
+    const legacyAcceptedCount = data.deliveries.filter(row => row.status === "accepted").length;
+    expect(matchRead.rowsRead).toBe(23);
+    expect(availability).toHaveBeenCalledTimes(23);
+    expect(matchRead.bytesRead! / legacyBytes).toBeLessThan(0.01);
+    expect(deliveryRead.rowsRead! / legacyAcceptedCount).toBeLessThan(0.02);
+    expect(feedbackRead.rowsRead).toBeLessThan(20);
+    console.info("Synthetic care-queue SQL work (not production latency):", JSON.stringify({
+      matchesBefore: data.matchRows.length, matchesAfter: matchRead.rowsRead,
+      matchBytesBefore: legacyBytes, matchBytesAfter: matchRead.bytesRead,
+      acceptedDeliveriesBefore: legacyAcceptedCount, acceptedDeliveriesAfter: deliveryRead.rowsRead,
+    }));
+  });
+
+  it("retains either-side eligible history, including pending legacy evidence and inactive opponents", async () => {
+    const data = fixture();
+    data.matchRows.push(
+      match(901, 201, 40, { status: "matched", matchedAt: now - 30 * day }),
+      match(902, 202, 44, { status: "pending", ownerApprovedAt: null, singleBConsentAt: now - 24 * day, notes: "[BOOST_SENT] legacy" }),
+      match(903, 201, 202, { status: "matched" }),
+    );
+    data.deliveries.push(receipt(901, 40, now - 30 * day), receipt(901, 201, now), receipt(903, 201, now));
+    const { read } = harness(data);
+    for (const category of WAITING_QUEUE_CATEGORIES) {
+      const input = { category, limit: 100 };
+      expect(await read(input)).toEqual(legacyResult(data, input));
+    }
+    const all = await read({ category: "over14", limit: 100 });
+    expect(all.items.find((p: any) => p.id === 44).matchHistory).toContainEqual(expect.objectContaining({ matchId: 902, sentAt: now - 24 * day, sourceLabel: "התאמת Boost" }));
+    const blocked = await read({ category: "blocked", limit: 100 });
+    expect(blocked.items.find((p: any) => p.id === 40)).toMatchObject({ lastMatchAt: now - 30 * day, hasBlockingProposal: true, blockingMatchStatus: "matched", matchHistory: [expect.objectContaining({ matchId: 901, opponentName: "Synthetic Target" })] });
+  });
+
+  it("keeps orphan deliveries and accepted-without-date blockers strictly recipient-specific", async () => {
+    const data: Fixture = { profiles: [person(1), person(2)], matchRows: [match(1, 1, 2)],
+      deliveries: [receipt(1, 1, null), receipt(1, 2, now, "failed"), receipt(99_999, 2, now - 14 * day)], feedback: [], payments: [] };
+    const { read, queries } = harness(data);
+    const input = { category: "over14", limit: 10 };
+    const result = await read(input);
+    expect(result).toEqual(legacyResult(data, input));
+    expect(result.summary).toMatchObject({ over14: 0, neverDelivered: 1, blocked: 2 });
+    const deliveryQuery = dialect.sqlToQuery(queries.find(q => q.table === matchDeliveryEvents)!.predicate!);
+    expect(deliveryQuery.sql).toBe("(`match_delivery_events`.`status` = ? and `match_delivery_events`.`singleId` in (?, ?))");
+    expect(deliveryQuery.params).toEqual(["accepted", 1, 2]);
+    expect(deliveryQuery.sql).not.toContain("matchId"); // Orphan receipts still control waiting dates.
+    const blocked = await read({ category: "blocked", limit: 10 });
+    expect(blocked.items.find((p: any) => p.id === 1)).toMatchObject({ lastMatchAt: null, matchHistory: [] });
+    expect(blocked.items.find((p: any) => p.id === 2).lastMatchAt).toBe(now - 14 * day);
+  });
+
+  it("keeps the strict 14-day boundary in the actual route after SQL scoping", async () => {
+    const data: Fixture = { profiles: [person(1), person(2), person(3)], matchRows: [],
+      deliveries: [receipt(901, 1, now - 14 * day - 1), receipt(902, 2, now - 14 * day), receipt(903, 3, now - 14 * day + 1)], feedback: [], payments: [] };
+    const { read } = harness(data);
+    for (const category of ["over14", "difficulty"]) {
+      const input = { category, limit: 10 };
+      expect(await read(input)).toEqual(legacyResult(data, input));
+      expect((await read(input)).items.map((p: any) => p.id)).toEqual([1]);
+    }
+  });
+
+  it("reads no history/delivery/feedback tables when the eligible base is empty", async () => {
+    const data = fixture();
+    data.profiles = data.profiles.filter(p => p.id > 200);
+    const { read, queries, writes } = harness(data);
+    const input = { category: "over14", page: 3, limit: 10 };
+    expect(await read(input)).toEqual(legacyResult(data, input));
+    expect(queries).toHaveLength(1);
+    expect(queries[0].table).toBe(singles);
+    expect(availability).not.toHaveBeenCalled();
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it.each([matches, matchDeliveryEvents, feedbackFollowups])("fails closed if an eligible-base evidence read fails (%s)", async table => {
+    const { read, writes } = harness(fixture(), table);
+    await expect(read()).rejects.toThrow("Synthetic evidence read failure");
+    expect(writes).not.toHaveBeenCalled();
   });
 
   it("preserves partial delivery, legacy personal evidence, retry dates, source labels and last-blocker status", async () => {

@@ -3,7 +3,7 @@ import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { and, asc, eq, gt, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { completedPayments, feedbackFollowups, matchDeliveryEvents, matches, singles } from "../drizzle/schema";
 import { router, teamProcedure } from "./_core/trpc";
@@ -60,7 +60,7 @@ const getDb = vi.fn();
 const dependencies = {
   router, teamProcedure, z, TRPCError, getDb, singles, matches,
   matchDeliveryEvents, feedbackFollowups, completedPayments,
-  and, asc, eq, gt, inArray, isNotNull, sql, regularMatchingAccessSql,
+  and, asc, eq, gt, inArray, isNotNull, or, sql, regularMatchingAccessSql,
   blocksNewMatch, getMatchAvailability, wasMatchProposalSent,
   buildLastAcceptedDeliveryBySingle, buildRecipientMatchHistory, getWaitingFrom,
   normalizeQueueEmail, UNMATCHED_QUEUE_HISTORY_DISCLAIMER,

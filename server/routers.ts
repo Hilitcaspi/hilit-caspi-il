@@ -5581,10 +5581,16 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         ))
         .orderBy(asc(singles.createdAt)); // oldest first = waiting longest
 
+      // Scope evidence to the complete eligible base, never the selected
+      // category/search/page. A match matters when EITHER participant is in
+      // that base; keep all its lifecycle/history fields, including legacy rows.
+      // Delivery is recipient-specific, so retain every accepted event for those
+      // recipients (even if the original match no longer exists).
+      const eligibleSingleIds = allSingles.map(single => single.id);
       const [allMatchRows, acceptedDeliveries, feedbackAttentionRows] = await Promise.all([
         // Keep every field read by delivery, availability and recipient history;
         // omit scoreBreakdown and unrelated lifecycle/admin tracking columns.
-        db.select({
+        eligibleSingleIds.length > 0 ? db.select({
           id: matches.id,
           singleAId: matches.singleAId,
           singleBId: matches.singleBId,
@@ -5613,17 +5619,24 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           matchDetailStatus: matches.matchDetailStatus,
           notes: matches.notes,
           autoExplanation: matches.autoExplanation,
-        }).from(matches),
-        db.select({
+        }).from(matches).where(or(
+          inArray(matches.singleAId, eligibleSingleIds),
+          inArray(matches.singleBId, eligibleSingleIds),
+        )) : Promise.resolve([]),
+        eligibleSingleIds.length > 0 ? db.select({
           matchId: matchDeliveryEvents.matchId,
           singleId: matchDeliveryEvents.singleId,
           acceptedAt: matchDeliveryEvents.acceptedAt,
-        }).from(matchDeliveryEvents).where(eq(matchDeliveryEvents.status, "accepted")),
-        db.select({ singleId: feedbackFollowups.singleId }).from(feedbackFollowups).where(and(
+        }).from(matchDeliveryEvents).where(and(
+          eq(matchDeliveryEvents.status, "accepted"),
+          inArray(matchDeliveryEvents.singleId, eligibleSingleIds),
+        )) : Promise.resolve([]),
+        eligibleSingleIds.length > 0 ? db.select({ singleId: feedbackFollowups.singleId }).from(feedbackFollowups).where(and(
           eq(feedbackFollowups.needsMatchmakingAttention, true),
           inArray(feedbackFollowups.status, ["open", "in_progress", "waiting_customer"]),
           isNotNull(feedbackFollowups.singleId),
-        )),
+          inArray(feedbackFollowups.singleId, eligibleSingleIds),
+        )) : Promise.resolve([]),
       ]);
       const queueNow = Date.now();
       const acceptedByMatchAndSingle = new Set(acceptedDeliveries.map(row => `${row.matchId}:${row.singleId}`));

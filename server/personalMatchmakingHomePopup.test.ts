@@ -152,6 +152,16 @@ describe("personal matchmaking homepage popup (offline actual component)", () =>
     expect(all.map(node => node.props.className ?? "").join(" ")).not.toMatch(/#d9c76c|#8b7420|#ffe27c/);
   });
 
+  it("keeps the centered banner below the modal overlay instead of covering its controls", () => {
+    const tree = popupHarness().show()!;
+    expect(tree.props["data-testid"]).toBe("contextual-upsell");
+    expect(tree.props.className).toContain("left-3 right-3 z-40 mx-auto max-w-3xl");
+    expect(tree.props.className).not.toContain("z-[80]");
+    const modal = readFileSync(new URL("../client/src/components/ui/dialog.tsx", import.meta.url), "utf8");
+    expect(modal).toContain("fixed inset-0 z-50");
+    expect(modal).toContain("fixed top-[50%] left-[50%] z-50");
+  });
+
   it("uses distinct UTM and click reporting for the service and optional database CTA", () => {
     const h = popupHarness();
     const anchors = nodes(h.show()).filter(node => node.type === "a");

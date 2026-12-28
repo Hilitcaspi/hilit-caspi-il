@@ -99,6 +99,20 @@ describe("care queue exact-key cache, actual options and real React Query", () =
   });
 });
 
+const waitingLoading = find(node => ts.isVariableDeclaration(node) && node.name.getText(source) === "unmatchedQueueIsLoading")[0] as ts.VariableDeclaration;
+if (!waitingLoading?.initializer) throw new Error("Actual waiting loading gate missing");
+describe("actual waiting loading gate does not wait for unrelated CRM reads", () => {
+  it.each(["over14", "difficulty", "blocked", "feedback", "neverDelivered", "missingPhoto", "vipWeekly"])("renders a ready %s queue while full profiles/index/response summaries are still loading", unmatchedView => {
+    const scope = { unmatchedView, unmatchedLoading: false, unmatchedFetching: true,
+      singlesLoading: true, singlesHasData: false, matchIndexLoading: true, matchIndexHasData: false, responsesLoading: true };
+    expect(evaluate<boolean>(waitingLoading.initializer!, scope)).toBe(false);
+  });
+  it("still waits for the queue itself on first load or a changed key", () => {
+    expect(evaluate<boolean>(waitingLoading.initializer!, { unmatchedView: "over14", unmatchedLoading: true,
+      singlesLoading: false, matchIndexLoading: false, responsesLoading: false })).toBe(true);
+  });
+});
+
 const restoreCall = find(node => ts.isCallExpression(node) && node.expression.getText(source) === "useEffect"
   && !!node.arguments[0] && node.arguments[0].getText(source).includes("waitingReturnPending.current = false")
   && node.arguments[0].getText(source).includes("scrollIntoView"))[0] as ts.CallExpression;
