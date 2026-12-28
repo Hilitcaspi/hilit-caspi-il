@@ -16,7 +16,7 @@ describe("waiting queue and advanced-search navigation contracts", () => {
     expect(handler).not.toMatch(/rankForFilter|checkCompatForFilter|createAndSendMatch|\.mutate\(/);
   });
 
-  it("keeps regular waiting search separate, while Click alone retains its embedded workspace", () => {
+  it("keeps regular waiting search separate and Click's embedded workspace unchanged", () => {
     expect(crmSource).toContain('activeTab === "filter_search" && renderAdvancedSearch(false)');
     expect(crmSource).toContain('unmatchedView === "personalMatchmaking"');
     expect(crmSource).toContain('clickAdvancedOwnerId === s.id && <section');
@@ -24,13 +24,13 @@ describe("waiting queue and advanced-search navigation contracts", () => {
     expect(crmSource).toContain("waitingSearchOriginId");
   });
 
-  it("returns to the same waiting queue context and scrolls back to the originating row", () => {
+  it("returns to the same waiting queue context without collapsing the originating profile", () => {
     const start = crmSource.indexOf("const returnToWaitingQueue");
-    const end = crmSource.indexOf("// Queries", start);
-    const navigation = crmSource.slice(start, end > start ? end : start + 2200);
+    const end = crmSource.indexOf("const { data: inactiveSingles", start);
+    const navigation = crmSource.slice(start, end);
 
     expect(navigation).toContain('setActiveTab("unmatched")');
-    expect(navigation).toContain("setWaitingExpandedId(null)");
+    expect(navigation).not.toContain("setWaitingExpandedId(null)");
     expect(crmSource).toContain("data-waiting-member");
     expect(crmSource).toContain("waitingSearchOriginId");
     expect(crmSource).toContain("scrollIntoView");

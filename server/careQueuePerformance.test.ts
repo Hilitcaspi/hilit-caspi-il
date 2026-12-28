@@ -113,7 +113,7 @@ describe("actual waiting loading gate does not wait for unrelated CRM reads", ()
   });
 });
 
-const restoreCall = find(node => ts.isCallExpression(node) && node.expression.getText(source) === "useEffect"
+const restoreCall = find(node => ts.isCallExpression(node) && node.expression.getText(source) === "useLayoutEffect"
   && !!node.arguments[0] && node.arguments[0].getText(source).includes("waitingReturnPending.current = false")
   && node.arguments[0].getText(source).includes("scrollIntoView"))[0] as ts.CallExpression;
 if (!restoreCall) throw new Error("Actual waiting return effect missing");
@@ -121,7 +121,7 @@ function restoreScope(changes: Record<string, unknown> = {}) {
   const row = { scrollIntoView: vi.fn() };
   return { activeTab: "unmatched", unmatchedHasData: true, unmatchedLoading: false, unmatchedError: false,
     unmatchedFetching: true, unmatchedSearchIsDebouncing: false,
-    waitingReturnPending: { current: true }, waitingReturnPosition: { current: { memberId: 700002, scrollY: 500 } },
+    waitingReturnPending: { current: true }, waitingReturnPosition: { current: { memberId: 700002, scrollY: 500, rowOffsetY: null } },
     requestAnimationFrame: vi.fn((callback: () => void) => { callback(); return 1; }), cancelAnimationFrame: vi.fn(),
     document: { querySelector: vi.fn(() => row) }, window: { scrollTo: vi.fn() }, row, ...changes };
 }
@@ -143,5 +143,7 @@ describe("actual CRM waiting return callback", () => {
   ])("does not restore on an unready/error/different context: %j", changes => {
     const scope = restoreScope(changes); evaluate<() => unknown>(restoreCall.arguments[0], scope)();
     expect(scope.requestAnimationFrame).not.toHaveBeenCalled();
+    expect(scope.row.scrollIntoView).not.toHaveBeenCalled();
+    expect(scope.window.scrollTo).not.toHaveBeenCalled();
   });
 });

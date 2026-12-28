@@ -84,7 +84,7 @@ describe("actual Click navigation callbacks and button wiring", () => {
   });
   it("generic waiting search still uses its established standalone flow", () => {
     const { scope, state, owner } = stateScope({ unmatchedView: "over14" }); execute("openAdvancedForUnmatched", scope)(owner);
-    expect(state.setActiveTab).toBe("filter_search"); expect(scope.waitingReturnPosition.current).toEqual({ memberId: 7, scrollY: 150 });
+    expect(state.setActiveTab).toBe("filter_search"); expect(scope.waitingReturnPosition.current).toEqual({ memberId: 7, scrollY: 150, rowOffsetY: null });
   });
   it.each([0, 8, 7.1, "7junk"])("rejects invalid or non-Click search owner %s before changing filters", id => {
     const { scope, owner } = stateScope(); execute("openAdvancedForUnmatched", scope)({ ...owner, id });

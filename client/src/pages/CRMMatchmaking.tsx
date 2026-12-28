@@ -22,7 +22,7 @@ import { clickMapEditorHref, clickMemberHref, clickNavigationId, readClickNaviga
  * CRM Matchmaking   admin page for managing the singles database and matches
  * URL: /crm/matchmaking
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import MatchProfileCard, { MatchProfileFacts, MatchPreferenceFacts, ProfilePhoto, preferenceRange, type MatchProfile } from "@/components/MatchProfileCard";
 import ProfileStaffMarkers, { profileStaffSurface } from "@/components/ProfileStaffMarkers";
 import { PairCriteriaLegend } from "@/components/PairCriterionIndicator";
@@ -503,8 +503,16 @@ export default function CRMMatchmaking() {
   const clickRestorePending = useRef(initialClickNavigation?.ownerId ?? null);
   const waitingFirstRender = useRef(true);
   const [waitingSearchOriginId, setWaitingSearchOriginId] = useState<number | null>(null);
-  const waitingReturnPosition = useRef<{ memberId: number; scrollY: number } | null>(null);
+  const waitingReturnPosition = useRef<{ memberId: number; scrollY: number; rowOffsetY: number | null } | null>(null);
   const waitingReturnPending = useRef(false);
+  const waitingQueueIsRetained = waitingSearchOriginId !== null
+    && (activeTab === "filter_search" || activeTab === "compatibility");
+  useEffect(() => {
+    if (activeTab === "unmatched" || activeTab === "filter_search" || activeTab === "compatibility") return;
+    setWaitingSearchOriginId(null);
+    waitingReturnPosition.current = null;
+    waitingReturnPending.current = false;
+  }, [activeTab]);
   useEffect(() => {
     const timeout = window.setTimeout(() => setDebouncedUnmatchedNameSearch(unmatchedNameSearch), 250);
     return () => window.clearTimeout(timeout);
@@ -647,19 +655,19 @@ export default function CRMMatchmaking() {
     waitingReturnPosition.current = null;
     waitingReturnPending.current = false;
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     // A same-key cached queue is already rendered during background refresh.
-    // Do not restore against a new key, a pending name edit or a failed query.
+    // Restore before paint, preserving the point inside an expanded profile.
+    // Do not wait for background refresh or restore a changed/failed query.
     if (activeTab !== "unmatched" || !unmatchedHasData || unmatchedLoading || unmatchedError || unmatchedSearchIsDebouncing || !waitingReturnPending.current) return;
-    const frame = requestAnimationFrame(() => {
-      waitingReturnPending.current = false;
-      const position = waitingReturnPosition.current;
-      if (!position) return;
-      const row = document.querySelector(`[data-waiting-member="${position.memberId}"]`);
-      if (row) row.scrollIntoView({ block: "start", behavior: "instant" });
-      else window.scrollTo({ top: position.scrollY, behavior: "instant" });
-    });
-    return () => cancelAnimationFrame(frame);
+    waitingReturnPending.current = false;
+    const position = waitingReturnPosition.current;
+    if (!position) return;
+    const row = document.querySelector(`[data-waiting-member="${position.memberId}"]`);
+    if (row && position.rowOffsetY !== null) {
+      window.scrollTo({ top: Math.max(0, window.scrollY + row.getBoundingClientRect().top - position.rowOffsetY), behavior: "instant" });
+    } else if (row) row.scrollIntoView({ block: "start", behavior: "instant" });
+    else window.scrollTo({ top: position.scrollY, behavior: "instant" });
   }, [activeTab, unmatchedHasData, unmatchedLoading, unmatchedError, unmatchedSearchIsDebouncing, singlesWithoutMatches]);
   // Initial local filters only; saved preferences and scoring remain untouched.
   const applyPreferredSearchFilters = (single: Parameters<typeof getAdvancedMatchFilterDefaults>[0]) => {
@@ -701,7 +709,8 @@ export default function CRMMatchmaking() {
       window.setTimeout(() => document.getElementById(`click-search-${single.id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }), 50);
       return;
     }
-    waitingReturnPosition.current = { memberId: single.id, scrollY: window.scrollY };
+    const originRow = document.querySelector(`[data-waiting-member="${single.id}"]`);
+    waitingReturnPosition.current = { memberId: single.id, scrollY: window.scrollY, rowOffsetY: originRow?.getBoundingClientRect().top ?? null };
     setWaitingSearchOriginId(single.id);
     setActiveTab("filter_search");
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -721,7 +730,6 @@ export default function CRMMatchmaking() {
   };
   const returnToWaitingQueue = () => {
     waitingReturnPending.current = true;
-    setWaitingExpandedId(null);
     closeWaitingSearch();
     setActiveTab("unmatched");
   };
@@ -1545,6 +1553,13 @@ export default function CRMMatchmaking() {
         (s.city || "").toLowerCase().includes(q);
     });
 
+  const renderWaitingQueueReturn = () => waitingSearchOriginId !== null ? (
+    <div className="fixed bottom-4 left-4 right-4 z-30 mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2 rounded-xl border border-[#191265]/15 bg-[#fffdf7] p-3 shadow-lg" dir="rtl" aria-label="חזרה לתור הטיפול">
+      <p className="text-xs text-[#191265]">המקום שלך ברשימת הממתינים והפרופיל הפתוח נשמרו.</p>
+      <button type="button" onClick={returnToWaitingQueue} className="rounded-lg bg-[#191265] px-4 py-2 text-sm font-bold text-white">חזרה לממתינים להתאמה</button>
+    </div>
+  ) : null;
+
   const renderAdvancedSearch = (embedded = false) => {
           // Keep the workspace and editable filters mounted while either query
           // loads/fails. Never turn an unverified availability index or a failed
@@ -1583,12 +1598,7 @@ export default function CRMMatchmaking() {
 
           return (
             <div className={`space-y-4 ${waitingSearchOriginId != null ? "pb-28" : ""}`} data-advanced-workspace={embedded ? "waiting" : "standalone"}>
-              {waitingSearchOriginId != null && (
-                <div className="fixed bottom-4 left-4 right-4 z-30 mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-2 rounded-xl border border-[#191265]/15 bg-[#fffdf7] p-3 shadow-lg" dir="rtl" aria-label="חזרה לתור הטיפול">
-                  <p className="text-xs text-[#191265]">החיפוש פתוח בנפרד. המקום שלך ברשימת הממתינים נשמר.</p>
-                  <button type="button" onClick={returnToWaitingQueue} className="rounded-lg bg-[#191265] px-4 py-2 text-sm font-bold text-white">חזרה לממתינים להתאמה</button>
-                </div>
-              )}
+              {!embedded && renderWaitingQueueReturn()}
               {/* Filter panel */}
               <div className="bg-white rounded-2xl shadow-sm p-3" dir="rtl" data-advanced-search-compact>
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="font-black text-[#191265] text-lg">{embedded ? "חיפוש מתקדם עבור הפרופיל הזה" : "🔎 חיפוש מתקדם לפי פרמטרים"}</h3><button type="button" onClick={() => embedded && clickAdvancedOwnerId !== null ? openClickPair(clickAdvancedOwnerId) : setActiveTab("compatibility")} className="min-h-11 rounded-lg border border-[#191265]/20 px-3 py-2 text-xs font-bold text-[#191265]">{embedded ? "בחירת אדם לבדיקת זוג" : "בדיקת התאמה בין שני אנשים"}</button></div>
@@ -2185,7 +2195,7 @@ export default function CRMMatchmaking() {
           ].map(tab => (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => tab.id === "unmatched" && waitingSearchOriginId !== null ? returnToWaitingQueue() : setActiveTab(tab.id)}
               className={`flex flex-none items-center justify-center gap-1 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold transition-all ${
                 activeTab === tab.id
                   ? "bg-[#191265] text-white shadow"
@@ -3610,8 +3620,8 @@ export default function CRMMatchmaking() {
         )}
 
         {/* Unmatched Tab */}
-        {activeTab === "unmatched" && (
-          <div className="space-y-3">
+        {(activeTab === "unmatched" || waitingQueueIsRetained) && (
+          <div className="space-y-3" hidden={activeTab !== "unmatched"} data-waiting-queue-retained={waitingQueueIsRetained}>
             <div className="rounded-xl bg-white p-3 shadow-sm">
               <label htmlFor="unmatched-name-search" className="mb-1 block text-xs font-bold text-[#191265]">חיפוש לפי שם</label>
               <div className="flex items-center gap-2">
@@ -3899,6 +3909,7 @@ export default function CRMMatchmaking() {
         {/* Compatibility Check Tab */}
         {activeTab === "compatibility" && (
           <>
+          {renderWaitingQueueReturn()}
           {(compatPersonA || compatPersonB) && (
             <div className="mb-4 flex justify-end">
               <button type="button" disabled={singlesLoading} className="rounded-xl bg-[#191265] px-4 py-2 text-sm font-bold text-white disabled:opacity-40" onClick={() => {
