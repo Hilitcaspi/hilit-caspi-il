@@ -46,6 +46,7 @@ function scope(changes: Record<string, any> = {}) {
     ClickPotentialQuickSave: leaf, Badge: leaf, X: leaf, Send: leaf, PairCriteriaLegend: leaf, InternalAdminNotes: leaf,
     refetchSingles: vi.fn(), refetchMatches: vi.fn(), checkAllVisible: vi.fn(), checkOneVisible: vi.fn(), openClickPair: vi.fn(),
     openClickCandidateProfile: vi.fn(), returnToWaitingQueue: vi.fn(), closeWaitingSearch: vi.fn(), selectFilterTarget: vi.fn(),
+    renderGoldPairActions: vi.fn(() => null),
   };
   // Preserve test edits on a subsequent render just as CRM state does.
   for (const match of Array.from(source.text.matchAll(/\b(set[A-Z]\w*)\b/g))) {

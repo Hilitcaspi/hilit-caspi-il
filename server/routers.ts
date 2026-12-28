@@ -5581,7 +5581,38 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         .orderBy(asc(singles.createdAt)); // oldest first = waiting longest
 
       const [allMatchRows, acceptedDeliveries, feedbackAttentionRows] = await Promise.all([
-        db.select().from(matches),
+        // Keep every field read by delivery, availability and recipient history;
+        // omit scoreBreakdown and unrelated lifecycle/admin tracking columns.
+        db.select({
+          id: matches.id,
+          singleAId: matches.singleAId,
+          singleBId: matches.singleBId,
+          status: matches.status,
+          score: matches.score,
+          proposedAt: matches.proposedAt,
+          approvalExpiresAt: matches.approvalExpiresAt,
+          ownerApprovedAt: matches.ownerApprovedAt,
+          approvalTokenA: matches.approvalTokenA,
+          approvalTokenB: matches.approvalTokenB,
+          singleAToken: matches.singleAToken,
+          singleBToken: matches.singleBToken,
+          emailAOpenedAt: matches.emailAOpenedAt,
+          emailBOpenedAt: matches.emailBOpenedAt,
+          tokenAUsedAt: matches.tokenAUsedAt,
+          tokenBUsedAt: matches.tokenBUsedAt,
+          singleAConsentAt: matches.singleAConsentAt,
+          singleBConsentAt: matches.singleBConsentAt,
+          approvedByA: matches.approvedByA,
+          approvedByB: matches.approvedByB,
+          emailRetriedAt: matches.emailRetriedAt,
+          waSentAt: matches.waSentAt,
+          matchedAt: matches.matchedAt,
+          contactRevealedAt: matches.contactRevealedAt,
+          returnedToPoolAt: matches.returnedToPoolAt,
+          matchDetailStatus: matches.matchDetailStatus,
+          notes: matches.notes,
+          autoExplanation: matches.autoExplanation,
+        }).from(matches),
         db.select({
           matchId: matchDeliveryEvents.matchId,
           singleId: matchDeliveryEvents.singleId,
@@ -5593,36 +5624,27 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
           isNotNull(feedbackFollowups.singleId),
         )),
       ]);
-      const historyMatchRows = allMatchRows.map(match => ({
-        ...match,
-        proposalSource: String(match.autoExplanation || "").startsWith("[BOOST]") || String(match.notes || "").startsWith("[BOOST_SENT]") ? "boost" as const : "regular" as const,
-      }));
-      const sentMatchRows = allMatchRows.filter(wasMatchProposalSent).map(match => ({
-        ...match,
-        proposalSource: String(match.autoExplanation || "").startsWith("[BOOST]") || String(match.notes || "").startsWith("[BOOST_SENT]") ? "boost" as const : "regular" as const,
-      }));
       const queueNow = Date.now();
-      const blockingProposalIds = new Set<number>();
-      const blockingMatchStatusBySingle = new Map<number, "proposed" | "matched">();
-      for (const match of allMatchRows) {
-        if (!blocksNewMatch(match, queueNow)) continue;
-        blockingProposalIds.add(match.singleAId);
-        blockingProposalIds.add(match.singleBId);
-        const activeStatus = getMatchAvailability(match, queueNow).reason === "active_connection" ? "matched" : "proposed";
-        blockingMatchStatusBySingle.set(match.singleAId, activeStatus);
-        blockingMatchStatusBySingle.set(match.singleBId, activeStatus);
-      }
       const acceptedByMatchAndSingle = new Set(acceptedDeliveries.map(row => `${row.matchId}:${row.singleId}`));
       const feedbackAttentionIds = new Set(feedbackAttentionRows.map(row => Number(row.singleId)).filter(Boolean));
-
       // Track the latest provider-accepted delivery for each recipient.
       const lastMatchDateBySingle = buildLastAcceptedDeliveryBySingle(acceptedDeliveries);
+      const blockingProposalIds = new Set<number>();
+      const blockingMatchStatusBySingle = new Map<number, "proposed" | "matched">();
       const activeDeliveredConnectionIds = new Set<number>();
-      for (const m of sentMatchRows) {
-        for (const id of [m.singleAId, m.singleBId]) {
-          if (!acceptedByMatchAndSingle.has(`${m.id}:${id}`)) continue;
-          const stillInActiveConnection = blocksNewMatch(m, queueNow);
-          if (stillInActiveConnection) activeDeliveredConnectionIds.add(id);
+      for (const match of allMatchRows) {
+        // blocksNewMatch delegates to this same policy. Evaluate it once per row,
+        // retaining input order for the existing last-blocker status metadata.
+        const availability = getMatchAvailability(match, queueNow);
+        if (!availability.blocksNewMatch) continue;
+        blockingProposalIds.add(match.singleAId);
+        blockingProposalIds.add(match.singleBId);
+        const activeStatus = availability.reason === "active_connection" ? "matched" : "proposed";
+        blockingMatchStatusBySingle.set(match.singleAId, activeStatus);
+        blockingMatchStatusBySingle.set(match.singleBId, activeStatus);
+        if (wasMatchProposalSent(match)) {
+          if (acceptedByMatchAndSingle.has(`${match.id}:${match.singleAId}`)) activeDeliveredConnectionIds.add(match.singleAId);
+          if (acceptedByMatchAndSingle.has(`${match.id}:${match.singleBId}`)) activeDeliveredConnectionIds.add(match.singleBId);
         }
       }
 
@@ -5644,9 +5666,17 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
       const pagedSingles = queue.items;
       const pagedSingleIds = new Set(pagedSingles.map(single => single.id));
       const historicalOpponentIds = new Set<number>();
+      const historyMatchRows: Array<typeof allMatchRows[number] & { proposalSource: "boost" | "regular" }> = [];
       for (const match of allMatchRows) {
+        // Only the requested page needs history decoration/opponent enrichment.
+        // Do not filter by sent status: personal legacy evidence also belongs here.
+        if (!pagedSingleIds.has(match.singleAId) && !pagedSingleIds.has(match.singleBId)) continue;
         if (pagedSingleIds.has(match.singleAId) && match.singleBId > 0) historicalOpponentIds.add(match.singleBId);
         if (pagedSingleIds.has(match.singleBId) && match.singleAId > 0) historicalOpponentIds.add(match.singleAId);
+        historyMatchRows.push({
+          ...match,
+          proposalSource: String(match.autoExplanation || "").startsWith("[BOOST]") || String(match.notes || "").startsWith("[BOOST_SENT]") ? "boost" : "regular",
+        });
       }
       const pagedEmails = Array.from(new Set(pagedSingles
         .map(single => normalizeQueueEmail(single.email))

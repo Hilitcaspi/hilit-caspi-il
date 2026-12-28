@@ -16,8 +16,10 @@ describe("waiting queue and advanced-search navigation contracts", () => {
     expect(handler).not.toMatch(/rankForFilter|checkCompatForFilter|createAndSendMatch|\.mutate\(/);
   });
 
-  it("keeps the unmatched queue free of embedded advanced search and uses an origin id instead of waitingSearchId", () => {
-    expect(crmSource).not.toContain("renderAdvancedSearch(true)");
+  it("keeps regular waiting search separate, while Click alone retains its embedded workspace", () => {
+    expect(crmSource).toContain('activeTab === "filter_search" && renderAdvancedSearch(false)');
+    expect(crmSource).toContain('unmatchedView === "personalMatchmaking"');
+    expect(crmSource).toContain('clickAdvancedOwnerId === s.id && <section');
     expect(crmSource).not.toContain("waitingSearchId");
     expect(crmSource).toContain("waitingSearchOriginId");
   });

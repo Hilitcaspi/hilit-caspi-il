@@ -7,8 +7,8 @@ const followupSource = readFileSync(resolve(process.cwd(), "client/src/component
 
 describe("care-queue name search UI contracts", () => {
   it("debounces the waiting-queue name query, resets its page immediately, and sends it before server pagination", () => {
-    expect(matchmakingSource).toContain('const [unmatchedNameSearch, setUnmatchedNameSearch] = useState("");');
-    expect(matchmakingSource).toContain('const [debouncedUnmatchedNameSearch, setDebouncedUnmatchedNameSearch] = useState("");');
+    expect(matchmakingSource).toContain('const [unmatchedNameSearch, setUnmatchedNameSearch] = useState(initialClickNavigation?.search ?? "");');
+    expect(matchmakingSource).toContain('const [debouncedUnmatchedNameSearch, setDebouncedUnmatchedNameSearch] = useState(initialClickNavigation?.search ?? "");');
     expect(matchmakingSource).toContain('window.setTimeout(() => setDebouncedUnmatchedNameSearch(unmatchedNameSearch), 250)');
     expect(matchmakingSource).toContain("return () => window.clearTimeout(timeout);");
 
@@ -28,8 +28,8 @@ describe("care-queue name search UI contracts", () => {
 
   it("uses the same field in both treatment views and never displays a stale list while typing", () => {
     expect(matchmakingSource).toContain('htmlFor="unmatched-name-search"');
-    expect(matchmakingSource).toContain("const unmatchedQueueIsRefreshing = unmatchedFetching && unmatchedView === \"matches\";");
-    expect(matchmakingSource).toContain("{unmatchedSearchIsDebouncing || unmatchedQueueIsRefreshing ?");
+    expect(matchmakingSource).toContain("const unmatchedQueueIsLoading = unmatchedLoading && unmatchedView !== \"nonresponse\" && unmatchedView !== \"personalMatchmaking\";");
+    expect(matchmakingSource).toContain("{unmatchedSearchIsDebouncing || unmatchedQueueIsLoading ?");
     expect(matchmakingSource).toContain("searchQuery={debouncedUnmatchedNameSearch}");
     expect(matchmakingSource).toContain("לא נמצאו ממתינים בשם הזה");
   });

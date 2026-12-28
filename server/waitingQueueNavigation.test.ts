@@ -34,7 +34,7 @@ const querySource = section(crmSource, "getSinglesWithoutMatches.useQuery", "con
 const searchChangeSource = section(crmSource, "const changeUnmatchedNameSearch =", "useEffect(() => {");
 const sortChangeSource = section(crmSource, "const changeUnmatchedSortOrder =", "useEffect(() => {");
 const pageChangeSource = section(crmSource, "const changeUnmatchedPage =", "const changeUnmatchedSortOrder =");
-const boundsGuardSource = section(crmSource, "    if (unmatchedLoading || unmatchedFetching || unmatchedError) return;", "const changeUnmatchedNameSearch =");
+const boundsGuardSource = section(crmSource, "    if (!unmatchedHasData || activeTab !== \"unmatched\" || unmatchedLoading || unmatchedFetching || unmatchedError) return;", "const changeUnmatchedNameSearch =");
 
 // Execute the real shared category/filter/sort/page policy used by the router.
 // No DB, network, customer data, or duplicate implementation is needed.
@@ -308,7 +308,7 @@ describe("waiting queue navigation: client/server source contracts", () => {
   });
 
   it("explicitly sends the selected direction, current page, page size and debounced search to the server", () => {
-    expect(crmSource).toContain('useState<WaitingQueueSortOrder>("longest")');
+    expect(crmSource).toContain('useState<WaitingQueueSortOrder>(initialClickNavigation?.sort ?? "longest")');
     expect(querySource).toContain("sortOrder: unmatchedSortOrder");
     expect(querySource).toContain("page: unmatchedPage");
     expect(querySource).toContain("limit: 40");
@@ -340,10 +340,10 @@ describe("waiting queue navigation: client/server source contracts", () => {
   });
 
   it("guards the fallback page correction until loading/fetching/error finishes and clamps to at least page one", () => {
-    expect(boundsGuardSource).toContain("if (unmatchedLoading || unmatchedFetching || unmatchedError) return;");
+    expect(boundsGuardSource).toContain("!unmatchedHasData || activeTab !== \"unmatched\" || unmatchedLoading || unmatchedFetching || unmatchedError");
     expect(boundsGuardSource).toContain("Math.max(1, Math.ceil(unmatchedResult.total / unmatchedResult.limit))");
     expect(boundsGuardSource).toContain("if (unmatchedPage > lastPage) setUnmatchedPage(lastPage)");
-    expect(boundsGuardSource).toContain("[unmatchedPage, unmatchedResult.total, unmatchedResult.limit, unmatchedLoading, unmatchedFetching, unmatchedError]");
+    expect(boundsGuardSource).toContain("[activeTab, unmatchedPage, unmatchedResult.total, unmatchedResult.limit, unmatchedLoading, unmatchedFetching, unmatchedError, unmatchedHasData]");
   });
 
   it("wires both top and bottom controls to one page handler and disables them while fetching", () => {

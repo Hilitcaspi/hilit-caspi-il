@@ -1,0 +1,312 @@
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { TRPCError } from "@trpc/server";
+import { z } from "zod";
+import { and, asc, eq, getTableColumns, gt, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
+import { MySqlDialect } from "drizzle-orm/mysql-core";
+import { completedPayments, feedbackFollowups, matchDeliveryEvents, matches, singles } from "../drizzle/schema";
+import { router, teamProcedure } from "./_core/trpc";
+import type { TrpcContext } from "./_core/context";
+import { hasRegularMatchingAccess, regularMatchingAccessSql } from "./regularMatchingEligibility";
+import { blocksNewMatch } from "./unmatchedQueue";
+import { getMatchAvailability } from "../shared/matchAvailability";
+import { wasMatchProposalSent } from "../shared/matchDelivery";
+import {
+  buildLastAcceptedDeliveryBySingle, buildRecipientMatchHistory, getWaitingFrom,
+  normalizeQueueEmail, UNMATCHED_QUEUE_HISTORY_DISCLAIMER,
+} from "../shared/unmatchedQueuePresentation";
+import {
+  WAITING_QUEUE_CATEGORIES, emptyWaitingQueueSummary, selectWaitingQueueCategory,
+} from "../shared/waitingQueueCategories";
+
+// Execute only the production procedure: never load routers.ts or real DB/providers.
+const source = ts.createSourceFile("routers.ts", readFileSync(new URL("./routers.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+let queueProcedure: string | undefined;
+function visit(node: ts.Node) {
+  if (ts.isPropertyAssignment(node) && node.name.getText(source) === "getSinglesWithoutMatches") queueProcedure = node.initializer.getText(source);
+  ts.forEachChild(node, visit);
+}
+visit(source);
+if (!queueProcedure) throw new Error("Production queue procedure missing");
+const getDb = vi.fn();
+const availability = vi.fn(getMatchAvailability);
+const history = vi.fn(buildRecipientMatchHistory);
+const dependencies = {
+  router, teamProcedure, z, TRPCError, getDb, singles, matches, matchDeliveryEvents,
+  feedbackFollowups, completedPayments, and, asc, eq, gt, inArray, isNotNull, sql,
+  regularMatchingAccessSql, blocksNewMatch, getMatchAvailability: availability,
+  wasMatchProposalSent, buildLastAcceptedDeliveryBySingle, buildRecipientMatchHistory: history,
+  getWaitingFrom, normalizeQueueEmail, UNMATCHED_QUEUE_HISTORY_DISCLAIMER,
+  WAITING_QUEUE_CATEGORIES, emptyWaitingQueueSummary, selectWaitingQueueCategory,
+};
+const compiled = ts.transpileModule(`const testRouter = router({getSinglesWithoutMatches: ${queueProcedure}});`, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText;
+const testRouter = new Function(...Object.keys(dependencies), `${compiled}\nreturn testRouter;`)(...Object.values(dependencies));
+const context = (role: "admin" | "team" | "user" | null = "admin") => ({
+  user: role === "admin" || role === "user" ? { id: 1, role } : null,
+  teamMember: role === "team" ? { id: 2, role: "admin" } : null,
+  req: { headers: {} }, res: {},
+}) as TrpcContext;
+const day = 86_400_000;
+const now = 1_800_000_000_000;
+const dialect = new MySqlDialect();
+type Row = Record<string, any>;
+type Fixture = { profiles: Row[]; matchRows: Row[]; deliveries: Row[]; feedback: Row[]; payments: Row[] };
+const person = (id: number, extra: Row = {}): Row => ({
+  id, firstName: "Synthetic", lastName: "Target", email: `person${id}@example.test`,
+  photoUrl: "synthetic-photo", createdAt: now - 40 * day, questionnaireCompletedAt: now - 40 * day,
+  isActive: true, isPaid: true, isSeed: false, consentMatchmaking: true, consentDataSharing: true,
+  isMatchingDifficult: true, matchingDifficultyNote: `Private synthetic note ${id}`,
+  isPersonalMatchmaking: false, isVipWeekly: false, isCoachingClient: false, isNotBasic: false, ...extra,
+});
+const match = (id: number, a: number, b: number, extra: Row = {}): Row => ({
+  id, singleAId: a, singleBId: b, status: "proposed", score: 80,
+  proposedAt: now - day, approvalExpiresAt: now + day,
+  ownerApprovedAt: now - day, approvedByA: false, approvedByB: false,
+  // Deliberately large, unused field: projection must actually omit it.
+  scoreBreakdown: "synthetic".repeat(2_000), ...extra,
+});
+const receipt = (matchId: number, singleId: number, acceptedAt: number | null, status = "accepted"): Row => ({ matchId, singleId, acceptedAt, status });
+function fixture(): Fixture {
+  const profiles = Array.from({ length: 93 }, (_, i) => person(i + 1, {
+    lastName: i % 4 === 0 ? "Other" : "Target", questionnaireCompletedAt: now - (90 - i % 70) * day,
+    isPersonalMatchmaking: i % 2 === 0, isVipWeekly: i % 3 === 0,
+    isCoachingClient: i % 7 === 0, isNotBasic: i % 9 === 0,
+    photoUrl: i % 5 === 0 ? " " : "synthetic-photo",
+  }));
+  profiles.push(person(201, { isActive: false }), person(202, { isPaid: false }), person(203, { isSeed: true }),
+    person(204, { questionnaireCompletedAt: null }), person(205, { consentDataSharing: false }));
+  const matchRows = [
+    match(1, 1, 2), match(2, 3, 4, { status: "matched", approvedByA: true, approvedByB: true }),
+    match(3, 3, 5), // Last blocker wins, exactly as before.
+    match(4, 6, 7, { returnedToPoolAt: now }),
+    match(5, 8, 9, { matchDetailStatus: "ended", status: "matched" }),
+    match(6, 10, 11, { approvalExpiresAt: now }),
+    match(7, 12, 13, { tokenAUsedAt: now - day }),
+    match(8, 14, 15, { ownerApprovedAt: null, proposedAt: null, approvalExpiresAt: null, singleAConsentAt: now - 5 * day }),
+    match(9, 16, 17, { autoExplanation: "[BOOST] synthetic", approvalExpiresAt: now - 1 }),
+    match(10, 18, 19, { notes: "[BOOST_SENT] synthetic", approvalExpiresAt: now - 1 }),
+    match(11, 20, 21, { ownerApprovedAt: null, approvalExpiresAt: null, proposedAt: null, singleAToken: "synthetic-token" }),
+    match(12, 22, 23, { ownerApprovedAt: null, matchedAt: now - 30 * day }),
+    match(13, 24, 25, { ownerApprovedAt: null, contactRevealedAt: now - day }),
+    match(14, 26, 27, { ownerApprovedAt: null, emailRetriedAt: now - day }),
+    match(15, 28, 29, { ownerApprovedAt: null, waSentAt: now - day }),
+    match(16, 30, 31, { ownerApprovedAt: null, notes: "נשלחה בעבר" }),
+    match(17, 32, 999, { emailAOpenedAt: now - 25 * day, tokenBUsedAt: now - day, approvalExpiresAt: now - 1 }),
+    match(18, 33, 998, { singleBConsentAt: now - 3 * day, approvalExpiresAt: now - 1 }),
+    match(19, 34, 35, { approvalExpiresAt: now - 1, emailAOpenedAt: now - 22 * day, emailBOpenedAt: now - 23 * day,
+      tokenAUsedAt: now - 24 * day, tokenBUsedAt: now - 25 * day, singleAConsentAt: now - 26 * day, singleBConsentAt: now - 27 * day }),
+    match(20, 36, 37, { ownerApprovedAt: null, approvalTokenB: "synthetic-b" }),
+    match(21, 38, 39, { ownerApprovedAt: null, singleBToken: "synthetic-b" }),
+    match(22, 40, 41, { ownerApprovedAt: null, approvedByB: true }),
+    match(23, 42, 43, { ownerApprovedAt: null, approvalTokenA: "synthetic-a" }),
+  ];
+  for (let i = 0; i < 200; i++) matchRows.push(match(1_000 + i, 2_000 + i, 3_000 + i));
+  const deliveries = [
+    receipt(1, 1, now - day), receipt(1, 2, now, "failed"), receipt(2, 3, now - 30 * day),
+    receipt(4, 6, now - 14 * day), receipt(4, 7, now - 14 * day - 1), receipt(5, 8, now - 14 * day + 1),
+    receipt(6, 10, now - 30 * day), receipt(6, 10, now - 20 * day), receipt(6, 10, now - 20 * day),
+    receipt(9, 16, now - 30 * day), receipt(10, 18, now - 30 * day), receipt(11, 20, null),
+    receipt(12, 22, now - 30 * day), receipt(17, 32, now - 20 * day),
+    receipt(18, 33, now, "pending"), receipt(19, 34, 0), receipt(19, 35, now - 26 * day),
+    receipt(7_777, 90, now - 5 * day), // Latest waiting evidence need not have a surviving match.
+  ];
+  const feedback = profiles.filter(p => p.id % 6 === 0).map(p => ({ singleId: p.id, needsMatchmakingAttention: true, status: "open" }));
+  feedback.push({ singleId: 7, needsMatchmakingAttention: false, status: "open" }, { singleId: 9, needsMatchmakingAttention: true, status: "closed" });
+  return { profiles, matchRows, deliveries, feedback, payments: [
+    { email: " PERSON10@EXAMPLE.TEST ", paidAt: now - 90 * day, product: "database", amountSource: "grow", amountAgorot: 200 },
+    { email: "person10@example.test", paidAt: now - 80 * day, product: "database", amountSource: "grow", amountAgorot: 200 },
+    { email: "person10@example.test", paidAt: now - 100 * day, product: "database", amountSource: "external", amountAgorot: 200 },
+  ] };
+}
+
+function harness(data: Fixture) {
+  const queries: Array<{ table: unknown; projection?: Row; predicate?: SQL }> = [];
+  const writes = vi.fn(() => { throw new Error("Queue is read-only"); });
+  const tables = new Map<unknown, Row[]>([[singles, data.profiles], [matches, data.matchRows], [matchDeliveryEvents, data.deliveries], [feedbackFollowups, data.feedback], [completedPayments, data.payments]]);
+  const db = {
+    update: writes, insert: writes, delete: writes,
+    select: vi.fn((projection?: Row) => {
+      const query: typeof queries[number] = { table: undefined, projection };
+      const result = () => {
+        let rows = tables.get(query.table) ?? [];
+        const predicate = query.predicate ? dialect.sqlToQuery(query.predicate) : undefined;
+        if (query.table === singles && predicate?.sql.includes("`isActive`")) rows = rows.filter(p => hasRegularMatchingAccess(p) && p.questionnaireCompletedAt != null);
+        if (query.table === singles && predicate?.sql.includes("`singles`.`id` in")) rows = rows.filter(p => predicate.params.includes(p.id));
+        if (query.table === matchDeliveryEvents) rows = rows.filter(row => row.status === "accepted");
+        if (query.table === feedbackFollowups) rows = rows.filter(row => row.needsMatchmakingAttention && ["open", "in_progress", "waiting_customer"].includes(row.status) && row.singleId != null);
+        if (query.table === completedPayments) rows = rows.filter(row => row.product === "database" && row.amountSource === "grow" && row.amountAgorot > 100 && predicate?.params.includes(normalizeQueueEmail(row.email)));
+        const columns = getTableColumns(query.table as typeof singles);
+        return rows.map(row => projection ? Object.fromEntries(Object.entries(projection).map(([key, column]) => {
+          const property = Object.entries(columns).find(([, value]) => value === column)?.[0];
+          if (!property) throw new Error(`Unknown synthetic projection column ${key}`);
+          return [key, row[property]];
+        })) : { ...row });
+      };
+      const chain: any = {
+        from: (table: unknown) => { query.table = table; queries.push(query); return chain; },
+        where: (predicate: SQL) => { query.predicate = predicate; return chain; },
+        orderBy: () => chain,
+        then: (resolve: (rows: Row[]) => unknown, reject: (error: unknown) => unknown) => Promise.resolve().then(result).then(resolve, reject),
+      };
+      return chain;
+    }),
+  };
+  getDb.mockResolvedValue(db);
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  return { queries, writes, read: (input?: Row, role: Parameters<typeof context>[0] = "admin") => testRouter.createCaller(context(role)).getSinglesWithoutMatches(input) };
+}
+
+// Frozen pre-optimization data processing, preserving full-row scans/decorations.
+// It uses the unchanged shared policies, but not the new route's fused loop.
+function legacyResult(data: Fixture, input: Row = {}) {
+  const allSingles = data.profiles.filter(p => hasRegularMatchingAccess(p) && p.questionnaireCompletedAt != null);
+  const accepted = data.deliveries.filter(row => row.status === "accepted");
+  const feedbackIds = new Set(data.feedback.filter(row => row.needsMatchmakingAttention && ["open", "in_progress", "waiting_customer"].includes(row.status) && row.singleId != null).map(row => Number(row.singleId)).filter(Boolean));
+  const decorate = (m: Row): Row & { proposalSource: "boost" | "regular" } => ({ ...m, proposalSource: String(m.autoExplanation || "").startsWith("[BOOST]") || String(m.notes || "").startsWith("[BOOST_SENT]") ? "boost" : "regular" });
+  const allHistory = data.matchRows.map(decorate);
+  const sent = data.matchRows.filter(wasMatchProposalSent).map(decorate);
+  const blockingIds = new Set<number>();
+  const blockerStatus = new Map<number, string>();
+  for (const m of data.matchRows) {
+    if (!blocksNewMatch(m as any, now)) continue;
+    blockingIds.add(m.singleAId); blockingIds.add(m.singleBId);
+    const status = getMatchAvailability(m as any, now).reason === "active_connection" ? "matched" : "proposed";
+    blockerStatus.set(m.singleAId, status); blockerStatus.set(m.singleBId, status);
+  }
+  const acceptedPairs = new Set(accepted.map(row => `${row.matchId}:${row.singleId}`));
+  const last = buildLastAcceptedDeliveryBySingle(accepted as any);
+  const activeDeliveredConnectionIds = new Set<number>();
+  for (const m of sent) for (const id of [m.singleAId, m.singleBId]) {
+    if (acceptedPairs.has(`${m.id}:${id}`) && blocksNewMatch(m as any, now)) activeDeliveredConnectionIds.add(id);
+  }
+  const page = input.page ?? 1;
+  const limit = input.limit ?? 40;
+  const queue = selectWaitingQueueCategory(allSingles as any, { lastAcceptedDeliveryBySingle: last, activeDeliveredConnectionIds, feedbackAttentionIds: feedbackIds, blockingIds }, { ...input, now, page, limit });
+  const recipients = new Set<number>(queue.items.map((p: any) => p.id));
+  const opponents = new Map(data.profiles.map(p => [Number(p.id), { id: Number(p.id), firstName: p.firstName, lastName: p.lastName, photoUrl: p.photoUrl }]));
+  const histories = buildRecipientMatchHistory(allHistory as any, accepted as any, opponents, recipients);
+  const purchased = new Map<string, number>();
+  for (const payment of data.payments) {
+    if (payment.product !== "database" || payment.amountSource !== "grow" || payment.amountAgorot <= 100) continue;
+    const email = normalizeQueueEmail(payment.email);
+    const paidAt = Number(payment.paidAt || 0);
+    if (email && paidAt && (!purchased.get(email) || paidAt < purchased.get(email)!)) purchased.set(email, paidAt);
+  }
+  const fields = ["id", "firstName", "lastName", "gender", "age", "city", "dnaType", "photoUrl", "subscriptionStartedAt", "seekingGender", "questionnaireCompletedAt", "isCoachingClient", "isNotBasic", "isMatchingDifficult", "matchingDifficultyNote", "isPersonalMatchmaking", "personalMatchmakingStartedAt", "isVipWeekly", "vipWeeklyStartedAt", "createdAt"];
+  const items = queue.items.map((s: any) => {
+    const waitingFrom = getWaitingFrom(s, last, now);
+    return {
+      ...Object.fromEntries(fields.map(key => [key, s[key]])), subscriptionEnd: s.subscriptionRenewsAt,
+      waitingFrom, waitingDays: Math.max(0, Math.floor((now - waitingFrom) / day)),
+      lastMatchAt: last.get(s.id) ?? null, feedbackNeedsMatchmaking: feedbackIds.has(s.id),
+      hasBlockingProposal: blockingIds.has(s.id), blockingMatchStatus: blockerStatus.get(s.id) ?? null,
+      databasePurchasedAt: purchased.get(normalizeQueueEmail(s.email) || "") ?? null,
+      matchHistory: histories.get(s.id) ?? [], suggestions: [],
+    };
+  });
+  return { items, total: queue.total, page, limit, historyDisclaimer: UNMATCHED_QUEUE_HISTORY_DISCLAIMER, summary: queue.summary };
+}
+
+afterEach(() => { vi.restoreAllMocks(); getDb.mockReset(); availability.mockClear(); history.mockClear(); });
+
+describe("waiting queue performance: real route, synthetic projection-aware DB", () => {
+  it.each(WAITING_QUEUE_CATEGORIES)("is byte-for-byte result-equivalent for %s, both sort orders, search and every page", async category => {
+    const data = fixture();
+    const snapshot = structuredClone(data);
+    const { read, writes } = harness(data);
+    for (const search of [undefined, "  TARGET  ", "not present"]) for (const sortOrder of ["longest", "shortest"]) for (const page of [1, 2, 3, 10]) {
+      const input = { category, search, sortOrder, page, limit: 10 };
+      expect(await read(input)).toEqual(legacyResult(data, input));
+    }
+    expect(data).toEqual(snapshot);
+    expect(writes).not.toHaveBeenCalled();
+  });
+
+  it("projects every declared delivery/availability/history field and omits unrelated large/admin fields", async () => {
+    const { read, queries } = harness(fixture());
+    await read();
+    const projection = queries.find(query => query.table === matches)?.projection;
+    expect(projection).toBeDefined();
+    const required = new Set<string>();
+    for (const [file, aliases] of [
+      ["../shared/matchDelivery.ts", ["MatchDeliveryEvidence"]],
+      ["../shared/matchLifecycle.ts", ["MatchLifecycleLike"]],
+      ["../shared/matchAvailability.ts", ["MatchAvailabilityMatch"]],
+      ["../shared/unmatchedQueuePresentation.ts", ["QueueHistoryMatch"]],
+    ] as const) {
+      const source = ts.createSourceFile(file, readFileSync(new URL(file, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+      for (const statement of source.statements) if (ts.isTypeAliasDeclaration(statement) && (aliases as readonly string[]).includes(statement.name.text)) {
+        const collect = (node: ts.Node) => {
+          if (ts.isPropertySignature(node)) required.add(node.name.getText(source));
+          ts.forEachChild(node, collect);
+        };
+        collect(statement.type);
+      }
+    }
+    required.delete("proposalSource"); // Derived from the two source-marker fields.
+    required.add("notes"); required.add("autoExplanation");
+    for (const field of required) expect(projection, `required match field ${field}`).toHaveProperty(field, getTableColumns(matches)[field as keyof typeof matches.$inferSelect]);
+    expect(Object.keys(projection!)).toHaveLength(required.size);
+    for (const field of ["scoreBreakdown", "ownerApprovalToken", "createdAt", "updatedAt", "followUpSentAt", "singleAConsent", "singleBConsent"]) expect(projection).not.toHaveProperty(field);
+    // No history WHERE/order change that could alter last-blocker metadata.
+    expect(queries.find(query => query.table === matches)?.predicate).toBeUndefined();
+  });
+
+  it("evaluates availability once per historical row and decorates history only for current recipients", async () => {
+    const data = fixture();
+    const { read } = harness(data);
+    const result = await read({ category: "neverDelivered", page: 2, limit: 10 });
+    expect(availability).toHaveBeenCalledTimes(data.matchRows.length);
+    const recipients = new Set(result.items.map((p: any) => p.id));
+    const expected = data.matchRows.filter(m => recipients.has(m.singleAId) || recipients.has(m.singleBId));
+    expect(history.mock.calls[0][0].map(m => m.id)).toEqual(expected.map(m => m.id));
+    expect(expected.length).toBeLessThan(data.matchRows.length);
+    expect(await read({ category: "neverDelivered", page: 99, limit: 10 })).toEqual(legacyResult(data, { category: "neverDelivered", page: 99, limit: 10 }));
+    expect(history.mock.calls[1][0]).toEqual([]);
+  });
+
+  it("preserves partial delivery, legacy personal evidence, retry dates, source labels and last-blocker status", async () => {
+    const data = fixture();
+    const { read } = harness(data);
+    const result = await read({ category: "personalMatchmaking", limit: 100 });
+    expect(result).toEqual(legacyResult(data, { category: "personalMatchmaking", limit: 100 }));
+    const item = (id: number) => result.items.find((p: any) => p.id === id);
+    expect(item(3).blockingMatchStatus).toBe("proposed");
+    expect(item(15).matchHistory).toEqual([]); // Opposite-side consent cannot imply receipt.
+    expect(item(17).matchHistory).toEqual([]); // Opposite-side Boost receipt cannot imply receipt.
+    expect(item(19).matchHistory).toEqual([]);
+    const blocked = await read({ category: "blocked", limit: 100 });
+    expect(blocked.items.find((p: any) => p.id === 2).lastMatchAt).toBeNull();
+    const overdue = await read({ category: "over14", limit: 100 });
+    const ten = overdue.items.find((p: any) => p.id === 10);
+    expect(ten.lastMatchAt).toBe(now - 20 * day);
+    expect(ten.matchHistory[0].sentAt).toBe(now - 30 * day);
+    expect(ten.databasePurchasedAt).toBe(now - 90 * day);
+    expect(overdue.items.find((p: any) => p.id === 14).matchHistory[0].sentAt).toBe(now - 5 * day);
+    expect(overdue.items.find((p: any) => p.id === 16).matchHistory[0].sourceLabel).toBe("התאמת Boost");
+    expect(overdue.items.find((p: any) => p.id === 18).matchHistory[0].sourceLabel).toBe("התאמת Boost");
+    expect(overdue.items.find((p: any) => p.id === 32).matchHistory[0].opponentName).toBe("פרופיל לא זמין");
+  });
+
+  it.each(["admin", "team"] as const)("keeps %s read access", async role => {
+    const data = fixture();
+    const { read } = harness(data);
+    expect(await read(undefined, role)).toEqual(legacyResult(data));
+  });
+  it.each(["user", null] as const)("rejects %s before DB access", async role => {
+    const { read } = harness(fixture());
+    await expect(read(undefined, role)).rejects.toMatchObject({ code: role === null ? "UNAUTHORIZED" : "FORBIDDEN" });
+    expect(getDb).not.toHaveBeenCalled();
+  });
+  it("preserves the empty DB response and paging", async () => {
+    getDb.mockResolvedValue(null);
+    expect(await testRouter.createCaller(context()).getSinglesWithoutMatches({ page: 3, limit: 10 })).toEqual({ items: [], total: 0, page: 3, limit: 10, summary: emptyWaitingQueueSummary() });
+  });
+  it("does not convert failed history reads into an empty or usable queue", async () => {
+    getDb.mockResolvedValue({ select: () => ({ from: () => { throw new Error("Synthetic read failure"); } }) });
+    await expect(testRouter.createCaller(context()).getSinglesWithoutMatches()).rejects.toThrow("Synthetic read failure");
+  });
+});

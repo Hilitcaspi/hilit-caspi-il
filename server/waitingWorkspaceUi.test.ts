@@ -13,13 +13,14 @@ describe("waiting workspace UI safety and performance contracts", () => {
     expect(ui).toContain("waitingExpandedId === s.id");
     expect(queue).toContain("isExpanded &&");
     expect(queue).toContain("<WaitingMemberProfile");
-    expect(queue).toContain("typedSingles.find(profile => profile.id === s.id)");
+    expect(queue).toContain("profileById.get(s.id)");
     expect(queue).toContain("s.matchHistory || []");
     expect(queue).not.toContain("s.suggestions.map");
   });
   it("opens the existing advanced tab with the waiting person preselected", () => {
     expect(ui).toContain("const renderAdvancedSearch = (embedded = false)");
-    expect(queue).not.toContain("renderAdvancedSearch(true)");
+    expect(queue).toContain('clickAdvancedOwnerId === s.id && <section');
+    expect(opener).toContain('unmatchedView === "personalMatchmaking"');
     expect(ui).toContain('activeTab === "filter_search" && renderAdvancedSearch(false)');
     expect(opener).toContain('setActiveTab("filter_search")');
     expect(opener).toContain("applyPreferredSearchFilters(single)");
@@ -57,7 +58,9 @@ describe("waiting workspace UI safety and performance contracts", () => {
     expect(ui).toContain("[filterCompatTarget, activeTab]");
     expect(ui).toContain("const closeWaitingSearch =");
     expect(ui).toContain("filterTargetRef.current = null");
-    expect(ui).toContain("onSuccess: () => { closeWaitingSearch(); refetchSingles(); refetchMatches(); refetchUnmatched();");
+    expect(ui).toContain("const refreshAfterProfileClosure = async () => {");
+    expect(ui).toContain("refreshScoringData(),");
+    expect(ui).toContain("refetchInactive(),");
     const clearButton = ui.slice(ui.lastIndexOf("<button onClick", ui.indexOf("נקה הכל</button>")), ui.indexOf("נקה הכל</button>"));
     expect(clearButton).toContain("batchGeneration.current += 1");
     expect(clearButton).toContain("setFilterVisibleLimit(10)");

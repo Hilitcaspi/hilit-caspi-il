@@ -272,6 +272,7 @@ function resetHarness(embedded: boolean) {
   const scope: Record<string, unknown> = {
     embedded, getAdvancedMatchFilterDefaults, batchGeneration: { current: 7 }, filterTargetRef: { current: 42 },
     waitingReturnPosition: { current: null }, window: { scrollY: 123, scrollTo: vi.fn() },
+    activeTab: "unmatched", unmatchedView: "over14",
   };
   const setters: Record<string, ReturnType<typeof vi.fn>> = {};
   const visit = (node: ts.Node) => {

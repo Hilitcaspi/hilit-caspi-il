@@ -69,12 +69,12 @@ function refreshHarness(activeTab = "matches") {
   };
   const refetchMatches = vi.fn(refreshCallback("refetchMatches", dependencies));
   const scoringDependencies = {
-    activeTab, invalidateScoringPreviews: vi.fn(), refetchSingles: resolved(),
+    activeTab, isCompatibilityWorkspaceActive: activeTab === "compatibility", invalidateScoringPreviews: vi.fn(), refetchSingles: resolved(),
     refetchMatches, refetchUnmatched: resolved(), refetchAllSinglesForCompat: resolved(),
   };
   const refreshScoringData = vi.fn(refreshCallback("refreshScoringData", scoringDependencies));
   return { cache, invalidateWaiting, invalidateDetails, refetchMatchIndex, refetchResponses,
-    refetchMatches, refreshScoringData, ...scoringDependencies };
+    refreshScoringData, ...scoringDependencies };
 }
 async function settle(callback: (...args: any[]) => unknown, ...args: any[]) {
   await callback(...args);
@@ -120,15 +120,16 @@ describe("care queue refresh contract (actual AST-extracted callbacks, offline)"
     expect(harness.cache.every(entry => entry.stale)).toBe(true);
   });
 
-  it.each(["difficulty", "over14", "personalMatchmaking", "vipWeekly", "nonresponse"])("uses immediately stale focus-refresh options for waiting view %s", unmatchedView => {
+  it.each(["difficulty", "over14", "personalMatchmaking", "vipWeekly", "nonresponse"])("uses a short same-key cache and always checks on focus for waiting view %s", unmatchedView => {
     const query = waitingQuery();
     const dependencies = { user: { role: "admin" }, activeTab: "unmatched", unmatchedPage: 2,
       debouncedUnmatchedNameSearch: "Target", unmatchedSortOrder: "shortest", unmatchedView };
     const input = evaluate<Record<string, unknown>>(query.arguments[0], dependencies);
     const options = evaluate<Record<string, unknown>>(query.arguments[1], dependencies);
-    expect(options).toMatchObject({ enabled: true, staleTime: 0, refetchOnWindowFocus: true });
+    expect(options).toMatchObject({ enabled: true, staleTime: 30_000, refetchOnWindowFocus: "always" });
     expect(input).toMatchObject({ page: 2, limit: 40, search: "Target", sortOrder: "shortest", category: unmatchedView === "nonresponse" ? "over14" : unmatchedView });
     expect(options.refetchInterval).toBeUndefined();
+    expect(options.placeholderData).toBeUndefined();
   });
 
   it.each([
@@ -138,8 +139,8 @@ describe("care queue refresh contract (actual AST-extracted callbacks, offline)"
   ])("does not enable waiting queries outside the authorized waiting tab (%j)", dependencies => {
     const options = evaluate<Record<string, unknown>>(waitingQuery().arguments[1], dependencies);
     expect(options.enabled).toBe(false);
-    expect(options.staleTime).toBe(0);
-    expect(options.refetchOnWindowFocus).toBe(true);
+    expect(options.staleTime).toBe(30_000);
+    expect(options.refetchOnWindowFocus).toBe("always");
   });
 });
 
