@@ -27,6 +27,12 @@ export function safeGrowCredential(value: unknown): value is string {
 export function safeGrowOpaqueIdentifier(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_-]{1,255}$/.test(value);
 }
+/** Wallet create replies may contain a hash%base64 auth code, not a process token. */
+export function safeGrowAuthCode(value: unknown): value is string {
+  // Require absolute end of input; `$` alone also permits a final line terminator.
+  return typeof value === "string" && value.length <= 512
+    && /^[A-Za-z0-9_-]{1,200}(?:%[A-Za-z0-9+/_-]{1,128}={0,2})?(?![\s\S])/.test(value);
+}
 export function safeGrowTransactionIdentifiers(transactionId: unknown, transactionToken: unknown): boolean {
   return typeof transactionId === "string" && /^\d{3,30}$/.test(transactionId)
     && typeof transactionToken === "string" && /^[A-Za-z0-9_-]{12,200}$/.test(transactionToken);

@@ -18,7 +18,7 @@ import { GROW_API_CHECKOUT_SUSPENDED, GROW_API_SUSPENSION_MESSAGE } from "../sha
 import { normalizeIsraeliPhone } from "../shared/profileValidation";
 import { PLUS_HOLIDAY_LAUNCH_COHORT } from "./plusLaunchOffer";
 import { requirePlusDatabaseCheckout } from "./plusDatabaseCheckout";
-import { resolveGrowCredentials, safeGrowCredential, safeGrowOpaqueIdentifier, isCurrentGrowCredentialVersion } from "./growCredentials";
+import { resolveGrowCredentials, safeGrowCredential, safeGrowOpaqueIdentifier, safeGrowAuthCode, isCurrentGrowCredentialVersion } from "./growCredentials";
 import { isClosedSeasonalProduct, TU_BAV_CLOSED_MESSAGE } from "../shared/closedSeasonalOffers";
 import {
   isNovemberBundleOfferActive,
@@ -480,7 +480,7 @@ export async function createPaymentProcess(input: CreatePaymentInput): Promise<C
     // process. Never retry it or represent it as a definite rejection.
   }
   const accepted = json?.status === 1 || json?.status === true || json?.status === "1";
-  const hasProviderIdentity = safeGrowOpaqueIdentifier(json?.data?.authCode)
+  const hasProviderIdentity = safeGrowAuthCode(json?.data?.authCode)
     && json?.data?.authCode !== growUserId && json?.data?.authCode !== pageCode
     && (json?.data?.processToken === undefined || safeGrowOpaqueIdentifier(json?.data?.processToken)
       && json?.data?.processToken !== growUserId && json?.data?.processToken !== pageCode);
