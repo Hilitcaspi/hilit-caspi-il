@@ -1,8 +1,9 @@
 import { sql } from "drizzle-orm";
 import type { getDb } from "./db";
+import { initialReviewInterestKey } from "./initialReviewInterest";
 
 type Db = Pick<NonNullable<Awaited<ReturnType<typeof getDb>>>, "execute">;
-type InterestPair = { matchId: number; singleId: number };
+type InterestPair = { matchId: number; singleId: number; candidateRef?: string };
 const PREFIX = "regular-review-interest:";
 
 function interestKey(matchId: number, singleId: number): string {
@@ -30,7 +31,13 @@ function resultRows(result: unknown): Array<{ message_key: string; created_at: u
 
 /** Read only the requested match/participant pairs, never tokens or profile data. */
 export async function readRegularReviewInterests(db: Db, pairs: InterestPair[]): Promise<Map<string, number>> {
-  const requested = new Map(pairs.map(({ matchId, singleId }) => [interestKey(matchId, singleId), `${matchId}:${singleId}`]));
+  const requested = new Map<string, Set<string>>();
+  for (const { matchId, singleId, candidateRef } of pairs) {
+    const pair = `${matchId}:${singleId}`;
+    for (const key of [interestKey(matchId, singleId), ...(candidateRef ? [initialReviewInterestKey(singleId, candidateRef)] : [])]) {
+      const targets = requested.get(key) ?? new Set<string>(); targets.add(pair); requested.set(key, targets);
+    }
+  }
   if (!requested.size) return new Map();
   const keys = sql.join(Array.from(requested.keys(), key => sql`${key}`), sql`, `);
   const result = await db.execute(sql`
@@ -39,8 +46,11 @@ export async function readRegularReviewInterests(db: Db, pairs: InterestPair[]):
   `);
   const interests = new Map<string, number>();
   for (const row of resultRows(result)) {
-    const pair = requested.get(row.message_key);
-    if (pair !== undefined) interests.set(pair, timestamp(row.created_at));
+    const targets = requested.get(row.message_key);
+    if (targets !== undefined) for (const pair of Array.from(targets)) {
+      const savedAt = timestamp(row.created_at);
+      interests.set(pair, Math.min(interests.get(pair) ?? savedAt, savedAt));
+    }
   }
   return interests;
 }

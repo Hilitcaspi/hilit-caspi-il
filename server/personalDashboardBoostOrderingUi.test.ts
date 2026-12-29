@@ -13,6 +13,7 @@ const mock = vi.hoisted(() => ({
   scroll: vi.fn(),
 }));
 vi.mock("../client/src/components/ProfileEditForm", () => ({ default: () => null }));
+vi.mock("../client/src/components/ProfilePausePanel", () => ({ default: () => null }));
 vi.mock("../client/src/components/DatabaseExpectations", () => ({ default: () => null }));
 vi.mock("../client/src/components/LiveVoucherCard", () => ({ default: () => null }));
 vi.mock("../client/src/components/PlusCycleProgressCard", () => ({ PlusCycleProgressCard: () => null }));
@@ -64,8 +65,8 @@ const sent = (matchId: number, extra: any = {}) => ({
   other: { firstName: `היסטוריה ${matchId}`, age: 40, city: "בדיקה" }, ...extra,
 });
 const review = (matchId: number) => ({
-  matchId, kind: "initial", potentialLabel: "פוטנציאל לפי השאלונים",
-  createdAt: NOW, interested: false, interestAt: null,
+  candidateRef: `rr1_${String(matchId).padStart(43, "a")}`, kind: "initial", potentialLabel: "פוטנציאל לפי השאלונים",
+  interested: false, interestAt: null,
 });
 let host: HTMLDivElement;
 let root: Root;

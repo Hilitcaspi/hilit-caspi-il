@@ -17,6 +17,12 @@ vi.mock("react", async importOriginal => {
   const actual = await importOriginal<typeof import("react")>();
   return {
     ...actual,
+    useRef: (initial: any) => {
+      if (!mock.hooks) return actual.useRef(initial);
+      const index = mock.hooks.cursor++;
+      if (!(index in mock.hooks.values)) mock.hooks.values[index] = { current: initial };
+      return mock.hooks.values[index];
+    },
     useState: (initial: any) => {
       if (!mock.hooks) return actual.useState(initial);
       const hooks = mock.hooks;
@@ -28,6 +34,7 @@ vi.mock("react", async importOriginal => {
     },
   };
 });
+vi.mock("../client/src/components/ProfilePausePanel", () => ({ default: () => null }));
 vi.mock("../client/src/components/ProfileEditForm", () => ({ default: () => null }));
 vi.mock("../client/src/components/DatabaseExpectations", () => ({ default: () => null }));
 vi.mock("../client/src/components/LiveVoucherCard", () => ({ default: () => null }));
@@ -60,7 +67,8 @@ import UserDashboard from "../client/src/pages/UserDashboard";
 
 const NOW = Date.UTC(2026, 11, 11, 11);
 const credentials = { email: "synthetic@example.test", token: "synthetic-dashboard-token" };
-const candidate = (matchId = 21, extra: any = {}): InitialReviewCandidate => ({ matchId, kind: "initial", potentialLabel: "פוטנציאל לפי השאלונים", createdAt: NOW, interested: false, interestAt: null, ...extra });
+const candidateRef = (id: number) => `rr1_${String(id).padStart(43, "x")}`;
+const candidate = (id = 21, extra: any = {}): InitialReviewCandidate => ({ candidateRef: candidateRef(id), kind: "initial", potentialLabel: "פוטנציאל לפי השאלונים", interested: false, interestAt: null, ...extra });
 const props = (candidates = [candidate()], reason: InitialReviewState["reason"] = "available") => ({ ...credentials, candidates, reviewState: { reason } });
 const html = (candidates = [candidate()], reason: InitialReviewState["reason"] = "available") => renderToStaticMarkup(React.createElement(InitialReviewCandidates, props(candidates, reason)));
 const sent = (extra: any = {}) => ({ matchId: 1, status: "expired", proposalSent: true, score: 84, proposedAt: NOW - 72 * 3600000, approvalExpiresAt: NOW - 3600000, returnedToPoolAt: null, matchDetailStatus: null, myResponse: "yes", myConsent: true, theirConsent: false, contactRevealed: false, other: { firstName: "הצעה שנשלחה", age: 40, city: "בדיקה" }, ...extra });
@@ -113,11 +121,11 @@ describe("initial review candidates: actual static React markup", () => {
     expect(markup).toContain('data-initial-review-candidates="true"');
     expect(markup).toContain('data-review-state="available"');
     expect(markup).toContain("אפשרויות ראשוניות להיכרות");
-    for (const text of ["אפשרות ראשונית · טרם אושרה לשליחה", "המערכת זיהתה פוטנציאל לפי הפרופילים והשאלונים.", "הילית מחליטה אילו הצעות לשלוח לאחר בחינת ההתאמה והזמינות.", "לא כל אפשרות תישלח, ואין מועד שליחה קבוע.", "האפשרויות עשויות להשתנות לפני שליחה", "אשמח שהילית תשקול את האפשרות הזו", "סימון עניין בלבד, ללא תשלום. אינו מבטיח שליחה או קדימות."]) expect(markup).toContain(text);
+    for (const text of ["אפשרות ראשונית · טרם אושרה לשליחה", "יש כאן אפשרויות ראשוניות שהמערכת מצאה לפי הפרופילים והשאלונים העדכניים", "הילית עוברת על האפשרויות ובודקת את ההתאמה והזמינות. רק אם תאשר שהאפשרות מתאימה, היא תשלח לך הצעה.", "לא כל אפשרות תישלח, ואין מועד שליחה קבוע.", "האפשרויות עשויות להשתנות לפני שליחה", "אשמח שהילית תשקול את האפשרות הזו", "סימון עניין בלבד, ללא תשלום. אינו מבטיח שליחה או קדימות."]) expect(markup).toContain(text);
     for (const privateText of ["PRIVATE NAME", "0509999999", "876", "80%", "tel:", "mailto:", "img", "הצד השני", "קדימות מובטחת"]) expect(markup).not.toContain(privateText);
     expect(mock.mutate).not.toHaveBeenCalled();
   });
-  it.each(["available", "none", "profile_incomplete", "active_proposal", "active_connection"] as const)("renders server empty state %s without deadline or invented other-person state", reason => {
+  it.each(["available", "none", "profile_incomplete", "profile_paused", "unavailable", "active_proposal", "active_connection"] as const)("renders server empty state %s without deadline or invented other-person state", reason => {
     const markup = html([], reason);
     expect(markup).toContain(`data-review-state="${reason}"`);
     expect(markup).toContain('data-testid="initial-review-empty"');
@@ -135,20 +143,20 @@ describe("initial review candidates: actual static React markup", () => {
 });
 
 describe("initial review interest: real component callbacks", () => {
-  it("sends only credentials and matchId after a deliberate click, never optimistic success", () => {
+  it("sends only credentials and candidateRef after a deliberate click, never optimistic success", () => {
     const render = harness();
     let tree = render();
     expect(mock.mutate).not.toHaveBeenCalled();
     expect(mock.options.retry).toBe(false);
     click(tree);
     expect(mock.mutate).toHaveBeenCalledTimes(1);
-    expect(mock.mutate).toHaveBeenCalledWith({ ...credentials, matchId: 21 });
+    expect(mock.mutate).toHaveBeenCalledWith({ ...credentials, candidateRef: candidateRef(21) });
     tree = render();
     expect(byTestId(tree, "review-interest-success")).toBeUndefined();
     expect(byTestId(tree, "mark-review-interest").props.disabled).toBe(false);
   });
   it("disables all new submissions while pending without marking either option interested", () => {
-    mock.pending = true; mock.variables = { ...credentials, matchId: 21 };
+    mock.pending = true; mock.variables = { ...credentials, candidateRef: candidateRef(21) };
     const render = harness(props([candidate(21), candidate(22)]));
     const tree = render();
     expect(byTestId(tree, "mark-review-interest").props.disabled).toBe(true);
@@ -159,7 +167,7 @@ describe("initial review interest: real component callbacks", () => {
   });
   it("shows success only after the successful mutation callback and invalidates the current dashboard inputs", async () => {
     const render = harness(); click(render());
-    await mock.options.onSuccess({ success: true, interested: true, matchId: 21, interestAt: NOW }, { ...credentials, matchId: 21 });
+    await mock.options.onSuccess({ success: true, interested: true, interestAt: NOW }, { ...credentials, candidateRef: candidateRef(21) });
     const tree = render();
     expect(byTestId(tree, "review-interest-success").props.children).toBe("העניין נשמר. השליחה נשארת באישור הילית.");
     expect(byTestId(tree, "mark-review-interest").props.disabled).toBe(true);
@@ -170,7 +178,7 @@ describe("initial review interest: real component callbacks", () => {
   });
   it("keeps a normal error free of success and permits retry only through its explicit button", () => {
     const render = harness(); click(render());
-    mock.options.onError({ message: "PRIVATE OTHER STATE", data: { code: "INTERNAL_SERVER_ERROR" } }, { ...credentials, matchId: 21 });
+    mock.options.onError({ message: "PRIVATE OTHER STATE", data: { code: "INTERNAL_SERVER_ERROR" } }, { ...credentials, candidateRef: candidateRef(21) });
     const tree = render();
     expect(byTestId(tree, "review-interest-success")).toBeUndefined();
     expect(byTestId(tree, "mark-review-interest")).toBeUndefined();
@@ -185,11 +193,11 @@ describe("initial review interest: real component callbacks", () => {
   });
   it.each(["CONFLICT", "NOT_FOUND", "PRECONDITION_FAILED"])("refreshes stale %s without auto-retry or success, then displays fresh candidates", code => {
     const render = harness(); click(render());
-    mock.options.onError({ message: "PRIVATE OTHER STATE", data: { code } }, { ...credentials, matchId: 21 });
+    mock.options.onError({ message: "PRIVATE OTHER STATE", data: { code } }, { ...credentials, candidateRef: candidateRef(21) });
     const tree = render(props([candidate(22)]));
     expect(byTestId(tree, "review-interest-stale").props.children).toContain("האפשרות התעדכנה ונרענן את הנתונים");
     expect(byTestId(tree, "review-interest-success")).toBeUndefined();
-    expect(byTestId(tree, "initial-review-candidate").props["data-review-candidate"]).toBe(22);
+    expect(byTestId(tree, "initial-review-candidate").props["data-review-candidate"]).toBe(candidateRef(22));
     expect(mock.invalidate).toHaveBeenCalledTimes(1);
     expect(mock.invalidate).toHaveBeenCalledWith(credentials);
     expect(mock.mutate).toHaveBeenCalledTimes(1);
@@ -244,14 +252,14 @@ describe("review UI TypeScript AST contracts", () => {
     const submissions = nodes.filter(ts.isCallExpression).filter(node => node.expression.getText(root).endsWith(".mutate"));
     expect(submissions).toHaveLength(1);
     const payload = submissions[0].arguments[0] as ts.ObjectLiteralExpression;
-    expect(payload.properties.map(property => property.name?.getText(root))).toEqual(["email", "token", "matchId"]);
+    expect(payload.properties.map(property => property.name?.getText(root))).toEqual(["email", "token", "candidateRef"]);
     expect(reviewSource).not.toMatch(/approveMatch|createAndSend|GrowWallet|markConsent|sendEmail|sendSms|joinPool|redeemCredit|redeemPlus|notifications/);
   });
   it("maps the direct backend candidates without fallback scoring, ranking, hidden totals or profile properties", () => {
     const { nodes, root } = astNodes(reviewSource);
     const candidateAccess = nodes.filter(ts.isPropertyAccessExpression).filter(node => node.expression.getText(root) === "candidate").map(node => node.name.text);
-    expect([...new Set(candidateAccess)].sort()).toEqual(["interested", "matchId", "potentialLabel"]);
-    expect(reviewSource).toContain("candidates.map(candidate =>");
+    expect([...new Set(candidateAccess)].sort()).toEqual(["candidateRef", "interested", "potentialLabel"]);
+    expect(reviewSource).toContain("candidates.map((candidate, index) =>");
     expect(dashboardSource).toContain("candidates={reviewCandidates} reviewState={reviewState}");
     expect(dashboardSource).not.toMatch(/allPendingMatches|preferredPendingMatches|pendingMatches|myMatches\.length|>= 65/);
     expect(reviewSource).not.toMatch(/\.score|\.sort\(|\.slice\(|totalCandidates|hiddenCount/);

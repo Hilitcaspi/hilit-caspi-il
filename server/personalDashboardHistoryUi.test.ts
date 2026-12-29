@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ dashboard: null as any, mutate: vi.fn() }));
 vi.mock("../client/src/components/ProfileEditForm", () => ({ default: () => null }));
+vi.mock("../client/src/components/ProfilePausePanel", () => ({ default: () => null }));
 vi.mock("../client/src/components/DatabaseExpectations", () => ({ default: () => null }));
 vi.mock("../client/src/components/LiveVoucherCard", () => ({ default: () => null }));
 vi.mock("../client/src/components/PlusCycleProgressCard", () => ({ PlusCycleProgressCard: () => null }));

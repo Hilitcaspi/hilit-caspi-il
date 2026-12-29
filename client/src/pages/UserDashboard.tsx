@@ -15,6 +15,7 @@ import EssentialEmailOptIn from "@/components/EssentialEmailOptIn";
 import GrowWallet from "@/components/GrowWallet";
 import AnonymousBoostSilhouette from "@/components/AnonymousBoostSilhouette";
 import InitialReviewCandidates from "@/components/InitialReviewCandidates";
+import ProfilePausePanel from "@/components/ProfilePausePanel";
 import { trpc } from "@/lib/trpc";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -972,9 +973,9 @@ function ProfileSection({ profile }: { profile: any }) {
           {profile.occupation && <p className="text-[#555] text-sm">{profile.occupation}</p>}
           <div className="flex gap-2 mt-2 flex-wrap">
             {profile.isActive ? (
-              <span className="text-xs px-2 py-1 rounded-full bg-[#e8f5e9] text-[#2e7d32] font-bold">✓ פעיל/ה במאגר</span>
+              <span className="text-xs px-2 py-1 rounded-full bg-[#e8f5e9] text-[#2e7d32] font-bold">הפרופיל פעיל במאגר</span>
             ) : (
-              <span className="text-xs px-2 py-1 rounded-full bg-[#fff8e1] text-[#f57f17] font-bold">⏳ ממתין/ה להשלמת שאלון</span>
+              <span className="text-xs px-2 py-1 rounded-full bg-[#fff8e1] text-[#f57f17] font-bold">הפרופיל אינו פעיל כרגע</span>
             )}
             {profile.dnaType && (
               <span className="text-xs px-2 py-1 rounded-full bg-[#f0eadc] text-[#191265]">
@@ -1109,32 +1110,33 @@ function UpdateProfileSection({ profile, token, autoOpen = false }: { profile: a
     if (autoOpen) setShowForm(true);
   }, [autoOpen]);
 
-  if (submitted || pendingQuery.data) {
-    return (
-      <div className="bg-[#e8f5e9] rounded-2xl p-5 text-right border border-[#a5d6a7]">
-        <h3 className="text-[#2e7d32] font-black mb-1">&#x2713; בקשת עדכון נשלחה</h3>
-        <p className="text-[#555] text-sm">הילית תבדוק ותאשר את השינויים בקרוב. בדרך כלל תוך 24 שעות.</p>
-      </div>
-    );
-  }
-
   return (
     <>
+      {(submitted || pendingQuery.data) && (
+        <div data-testid="profile-update-pending" className="mb-4 rounded-2xl border border-[#a5d6a7] bg-[#e8f5e9] p-5 text-right">
+          <h3 className="font-black text-[#2e7d32]">בקשת העדכון נשמרה וממתינה לבדיקה</h3>
+          <p className="mt-1 text-sm leading-6 text-[#555]">הילית תעבור על הפרטים לפני שיופיעו בפרופיל. אפשר לפתוח את הבקשה ולעדכן אותה כאן, בלי לשלוח בקשות כפולות.</p>
+        </div>
+      )}
       <div className="bg-[#191265] rounded-2xl p-5 text-right">
         <h3 className="text-[#ffe27c] font-black mb-2">רוצה לעדכן את הפרופיל?</h3>
-        <p className="text-white/70 text-sm mb-3">שלח/י בקשת עדכון, הילית תאשר לפני שהשינויים יופיעו.</p>
+        <p className="text-white/70 text-sm mb-3">כאן אפשר לעדכן פרטים ולשלוח אותם לבדיקה. השינויים יופיעו אחרי אישור של הילית.</p>
+        {pendingQuery.error && <p role="alert" className="mb-3 text-sm text-[#ffe27c]">לא הצלחנו לבדוק אם יש בקשה ממתינה. הפרופיל נשמר; אפשר לנסות לטעון שוב.</p>}
+        {pendingQuery.error && <button type="button" onClick={() => void pendingQuery.refetch()} className="mb-3 min-h-11 rounded-xl border border-[#ffe27c] px-4 py-2 text-sm text-[#ffe27c]">טעינה מחדש של הבקשה</button>}
         <button
+          type="button" data-testid="open-profile-editor" disabled={pendingQuery.isLoading || !!pendingQuery.error}
           onClick={() => setShowForm(true)}
-          className="inline-flex items-center gap-2 bg-[#ffe27c] text-[#191265] font-bold px-4 py-2.5 rounded-xl text-sm hover:bg-white transition-colors">
-          ✏️ עדכן/י פרופיל
+          className="inline-flex min-h-11 items-center gap-2 bg-[#ffe27c] text-[#191265] font-bold px-4 py-2.5 rounded-xl text-sm hover:bg-white transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
+          {pendingQuery.isLoading ? "בודקים את בקשת העדכון" : pendingQuery.data ? "עריכת בקשת העדכון" : "עדכון פרטים"}
         </button>
       </div>
-      {showForm && (
+      {showForm && !pendingQuery.isLoading && !pendingQuery.error && (
         <ProfileEditForm
           profile={profile}
           token={token}
+          pendingRequest={pendingQuery.data}
           onClose={() => setShowForm(false)}
-          onSubmitted={() => { setShowForm(false); setSubmitted(true); }}
+          onSubmitted={() => { setShowForm(false); setSubmitted(true); void pendingQuery.refetch(); }}
         />
       )}
     </>
@@ -1246,7 +1248,7 @@ export default function UserDashboard() {
           <div>
             <h1 className="text-white font-black text-xl">שלום, {profile.firstName}</h1>
             <p className="text-white/60 text-sm">
-              {profile.isActive ? "הפרופיל שלך פעיל במאגר" : "ממתין/ה להשלמת הרישום"}
+              {profile.isActive ? "הפרופיל שלך פעיל במאגר" : "הפרופיל שלך אינו פעיל כרגע"}
             </p>
             <p className="mt-1 text-sm leading-6 text-white/80">הפרופיל, ההצעות והאפשרויות שלך — כאן.</p>
             {profile.plusApproved && (
@@ -1287,6 +1289,7 @@ export default function UserDashboard() {
       </div>
 
       <EssentialEmailOptIn email={email} token={token} />
+      <ProfilePausePanel email={email} token={token} />
 
       {/* Tabs */}
       <div className="max-w-2xl mx-auto px-4 mt-6">
@@ -1318,6 +1321,11 @@ export default function UserDashboard() {
           {activeTab === "profile" && (
             <motion.div key="profile" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
               className="space-y-4">
+              <InitialReviewCandidates email={email} token={token} candidates={reviewCandidates} reviewState={reviewState} />
+              <button type="button" onClick={() => setActiveTab("matches")} data-testid="open-matches-from-profile"
+                className="flex min-h-11 w-full items-center justify-center rounded-xl border border-[#ded8ef] bg-white px-4 py-3 text-sm font-bold text-[#191265] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#191265] focus-visible:ring-offset-2">
+                להצעות שנשלחו ולאפשרויות Boost
+              </button>
               <DatabaseExpectations compact showStats={false} />
               <PlusPilotCard email={email} token={token} />
               <PersonalMatchmakingMemberOffer email={profile.email || email} token={token} />

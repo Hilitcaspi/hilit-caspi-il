@@ -1,414 +1,204 @@
-import { readFileSync } from "node:fs";
-import ts from "typescript";
-import { initTRPC, TRPCError } from "@trpc/server";
-import { z } from "zod";
-import { and, desc, eq, or, sql, type SQL } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
+import type { SQL } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { singles, matches, dnaQuizResults, plusPilotMembers, matchmakingAnswers, type Match, type Single } from "../drizzle/schema";
+import { singles, matches, matchmakingAnswers, matchDeliveryEvents, type Match, type Single } from "../drizzle/schema";
 import type { MatchAnswer } from "../shared/matchmakingTypes";
-import { wasMatchProposalSent } from "../shared/matchDelivery";
 import { BOOST_CANDIDATE_NOTE_MARKER } from "../shared/boostScorePolicy";
-import { visibleMatchSql, type AvailabilityMatchRow } from "./matchAvailabilityQueries";
-import { loadPersonalDashboardMatches } from "./personalDashboardMatches";
 import { computeFullScore } from "./compatibility";
 import { IL_SERVICE_CHOICES_STARTED_AT } from "./regularMatchingEligibility";
-import {
-  REGULAR_REVIEW_WINDOW_MS, isInitialRegularReviewDraft, isPersonalDashboardReviewProfileEligible,
-  loadPersonalDashboardReviewCandidates, selectPersonalDashboardReviewCandidates,
-} from "./personalDashboardReviewCandidates";
+import { initialReviewCandidateRef, isInitialRegularReviewDraft, isPersonalDashboardReviewProfileEligible, loadPersonalDashboardReviewCandidates, parseInitialReviewAnswers, REGULAR_REVIEW_WINDOW_MS, savePersonalDashboardReviewInterest, selectPersonalDashboardReviewCandidates } from "./personalDashboardReviewCandidates";
 
-const storage = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn() }));
-vi.mock("./regularReviewInterest", () => ({ readRegularReviewInterests: storage.read, saveRegularReviewInterest: storage.save }));
 const NOW = 1_800_000_000_000;
-const TOKEN = "synthetic-owner-token";
-function person(id: number, changes: Partial<Single> = {}): Single {
-  return { id, firstName: id === 10 ? "Synthetic owner" : "Private counterpart", lastName: "Private surname",
-    email: id === 10 ? "owner@example.test" : `private-${id}@example.test`, phone: "0500000001",
-    questionnaireToken: id === 10 ? TOKEN : "never-leak-token", age: 35, height: id === 10 ? 165 : 180,
-    gender: id === 10 ? "female" : "male", seekingGender: id === 10 ? "male" : "female",
-    city: "תל אביב", occupation: "QA", about: "Synthetic profile", partnerDescription: "Synthetic partner preference",
-    dnaType: "anchor", religiosity: "secular", education: "bachelor", photoUrl: "/private-photo.jpg",
-    isPaid: true, isActive: true, isSeed: false, market: "il", country: "IL", consentMatchmaking: true,
-    consentDataSharing: true, questionnaireCompletedAt: NOW - 100, createdAt: NOW - 1000,
-    hasKids: false, wantsKids: "open", hasPets: false, locationPreference: "anywhere", smokingStatus: "no",
-    adminNotes: "Private staff note", isMatchingDifficult: true, matchingDifficultyNote: "Private difficulty",
-    ...changes } as Single;
+const dialect = new MySqlDialect();
+function person(id: number, extra: Partial<Single> = {}): Single {
+  return { id, firstName: "PRIVATE NAME", lastName: "PRIVATE SURNAME", email: `private-${id}@example.test`, phone: "0509999999", questionnaireToken: "PRIVATE TOKEN",
+    age: 35, height: id === 10 ? 165 : 180, gender: id === 10 ? "female" : "male", seekingGender: id === 10 ? "male" : "female",
+    city: "תל אביב", occupation: "QA", about: "Synthetic profile", partnerDescription: "Synthetic preference", dnaType: "anchor", religiosity: "secular", education: "bachelor", photoUrl: "/private-photo.jpg",
+    isPaid: true, isActive: true, isSeed: false, market: "il", country: "IL", consentMatchmaking: true, consentDataSharing: true,
+    questionnaireCompletedAt: NOW - 100, createdAt: NOW - 1000, hasKids: false, wantsKids: "open", hasPets: false, locationPreference: "anywhere", smokingStatus: "no", ...extra } as Single;
 }
-function row(id: number, changes: Partial<Match> = {}): Match {
-  return { id, singleAId: 10, singleBId: 20, status: "pending", score: 0,
-    createdAt: new Date(NOW - 1000), proposedAt: null, approvalExpiresAt: null,
-    approvedByA: false, approvedByB: false, tokenAUsedAt: null, tokenBUsedAt: null,
-    singleAConsent: false, singleBConsent: false, singleAConsentAt: null, singleBConsentAt: null,
-    approvalTokenA: null, approvalTokenB: null, ownerApprovalToken: null, ownerApprovedAt: null,
-    singleAToken: null, singleBToken: null, matchedAt: null, contactRevealedAt: null,
-    emailAOpenedAt: null, emailBOpenedAt: null, emailRetriedAt: null, waSentAt: null,
-    returnedToPoolAt: null, matchDetailStatus: null, notes: null, autoExplanation: null,
-    ...changes } as Match;
+function row(id: number, extra: Partial<Match> = {}): Match {
+  return { id, singleAId: 10, singleBId: 20, status: "pending", score: 0, createdAt: new Date(NOW - 1000), proposedAt: null, approvalExpiresAt: null,
+    approvedByA: false, approvedByB: false, tokenAUsedAt: null, tokenBUsedAt: null, singleAConsent: false, singleBConsent: false, singleAConsentAt: null, singleBConsentAt: null,
+    approvalTokenA: null, approvalTokenB: null, ownerApprovalToken: null, ownerApprovedAt: null, singleAToken: null, singleBToken: null, matchedAt: null, contactRevealedAt: null,
+    emailAOpenedAt: null, emailBOpenedAt: null, emailRetriedAt: null, waSentAt: null, returnedToPoolAt: null, matchDetailStatus: null, notes: null, autoExplanation: null, ...extra } as Match;
 }
-const sent = (id: number, changes: Partial<Match> = {}) => row(id, {
-  status: "proposed", approvalTokenA: "synthetic-delivery-proof", proposedAt: NOW - 100,
-  approvalExpiresAt: NOW + 100, ...changes,
-});
+const sent = (id: number, extra: Partial<Match> = {}) => row(id, { status: "proposed", approvalTokenA: "synthetic-delivery-proof", proposedAt: NOW - 100, approvalExpiresAt: NOW + 100, ...extra });
 const answers: MatchAnswer[] = [
-  { qId: "q_marriage", myAnswer: 1, importance: 1 },
-  { qId: "q_kids_future", myAnswer: 1, importance: 1 },
-  { qId: "q_commitment", myAnswer: 0, importance: 2 },
-  { qId: "q_conflict_style", myAnswer: 0, importance: 2 },
-  { qId: "q_love_language", myAnswer: [0, 1, 2], importance: 2 },
-  { qId: "q_attachment", myAnswer: 0, importance: 2 },
-  { qId: "q_living_together", myAnswer: 1, importance: 1 },
-  { qId: "q_friday_night", myAnswer: 0, importance: 1 },
-  { qId: "q_religion", myAnswer: 0, importance: 1 },
-  { qId: "q_money", myAnswer: 0, importance: 1 },
-  { qId: "q_energy", myAnswer: 1, importance: 1 },
-  { qId: "q_communication", myAnswer: 0, importance: 2 },
-  { qId: "q_ambition", myAnswer: 1, importance: 1 },
-  { qId: "q_humor", myAnswer: 0, importance: 1 },
-  { qId: "q_location", myAnswer: 2, importance: 1 },
+  { qId: "q_marriage", myAnswer: 1, importance: 1 }, { qId: "q_kids_future", myAnswer: 1, importance: 1 }, { qId: "q_commitment", myAnswer: 0, importance: 2 },
+  { qId: "q_conflict_style", myAnswer: 0, importance: 2 }, { qId: "q_love_language", myAnswer: [0, 1, 2], importance: 2 }, { qId: "q_attachment", myAnswer: 0, importance: 2 },
+  { qId: "q_living_together", myAnswer: 1, importance: 1 }, { qId: "q_friday_night", myAnswer: 0, importance: 1 }, { qId: "q_religion", myAnswer: 0, importance: 1 },
+  { qId: "q_money", myAnswer: 0, importance: 1 }, { qId: "q_energy", myAnswer: 1, importance: 1 }, { qId: "q_communication", myAnswer: 0, importance: 2 },
+  { qId: "q_ambition", myAnswer: 1, importance: 1 }, { qId: "q_humor", myAnswer: 0, importance: 1 }, { qId: "q_location", myAnswer: 2, importance: 1 },
 ];
 const score80 = vi.fn(() => ({ total: 80 } as ReturnType<typeof computeFullScore>));
-function select(rows = [row(1)], options: Partial<Parameters<typeof selectPersonalDashboardReviewCandidates>[0]> = {}) {
-  return selectPersonalDashboardReviewCandidates({ profile: person(10), rows,
-    profiles: new Map([20, 21, 22, 23].map(id => [id, person(id)])),
-    answers: new Map([10, 20, 21, 22, 23].map(id => [id, answers])), blockers: rows as AvailabilityMatchRow[],
-    now: NOW, score: score80, ...options });
+function select(rows: Match[] = [], overrides: Partial<Parameters<typeof selectPersonalDashboardReviewCandidates>[0]> = {}) {
+  return selectPersonalDashboardReviewCandidates({ profile: person(10), rows, profiles: new Map([20, 21, 22, 23].map(id => [id, person(id)])),
+    answers: new Map([10, 20, 21, 22, 23].map(id => [id, answers])), blockers: rows, now: NOW, score: score80, ...overrides });
 }
+const ref = (id: number, owner = 10) => initialReviewCandidateRef(owner, id);
 
-// Execute the actual router procedures only, with injected DB/storage. Never import the app router/providers.
-const source = ts.createSourceFile("routers.ts", readFileSync(new URL("./routers.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
-const procedures: Record<string, string> = {};
-function visit(node: ts.Node) {
-  if (ts.isPropertyAssignment(node) && ["getDashboard", "markReviewInterest"].includes(node.name.getText(source))) {
-    procedures[node.name.getText(source)] = node.initializer.getText(source);
-  }
-  ts.forEachChild(node, visit);
-}
-visit(source);
-if (!procedures.getDashboard || !procedures.markReviewInterest) throw new Error("Actual review routes missing");
-const t = initTRPC.create();
-const getDb = vi.fn();
-const dependencies = { router: t.router, publicProcedure: t.procedure, z, TRPCError, getDb,
-  singles, matches, dnaQuizResults, plusPilotMembers, eq, and, or, sql, desc, visibleMatchSql,
-  BOOST_CANDIDATE_NOTE_MARKER, loadPersonalDashboardMatches, wasMatchProposalSent,
-  loadPersonalDashboardReviewCandidates, saveRegularReviewInterest: storage.save };
-const compiled = ts.transpileModule(`const testRouter = router({ getDashboard: ${procedures.getDashboard}, markReviewInterest: ${procedures.markReviewInterest} });`,
-  { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
-const testRouter = new Function(...Object.keys(dependencies), `${compiled}\nreturn testRouter;`)(...Object.values(dependencies));
-const caller = () => testRouter.createCaller({});
-const dialect = new MySqlDialect();
-function harness(matchRows: Match[] = [], people = [person(10), person(20)], answerData = people.map(p => ({ singleId: p.id, answersJson: JSON.stringify(answers) }))) {
-  const queries: Array<{ table: unknown; fields?: string[]; sql: string; params: unknown[]; limit?: number }> = [];
-  const forbidden = vi.fn(() => { throw new Error("Database writes/provider operations forbidden"); });
+/** Actual Drizzle expressions compiled by MySQL dialect. No real DB or app/provider imports. */
+function harness(people = [person(10), person(20)], history: Match[] = [], answerData = people.map(p => ({ singleId: p.id, answersJson: JSON.stringify(answers) })), acceptedIds: number[] = []) {
+  const queries: Array<{ table: unknown; projection?: Record<string, any>; sql: string; params: unknown[]; limit?: number }> = [];
   const ledger = new Map<string, number>();
-  storage.read.mockImplementation(async (_db, pairs: Array<{ matchId: number; singleId: number }>) =>
-    new Map(pairs.flatMap(pair => ledger.has(`${pair.matchId}:${pair.singleId}`) ? [[`${pair.matchId}:${pair.singleId}`, ledger.get(`${pair.matchId}:${pair.singleId}`)!]] : [])));
-  storage.save.mockImplementation(async (_db, matchId: number, singleId: number) => {
-    const key = `${matchId}:${singleId}`, alreadyInterested = ledger.has(key);
-    if (!alreadyInterested) ledger.set(key, NOW);
-    return { createdAt: ledger.get(key)!, alreadyInterested };
-  });
-  const db = {
+  const forbidden = vi.fn(() => { throw new Error("External effects forbidden"); });
+  const db: any = {
     select: vi.fn((projection?: Record<string, any>) => {
-      let table: unknown;
-      let query: typeof queries[number];
+      let table: unknown, query: typeof queries[number];
       const result = () => {
-        let rows: any[] = [];
-        if (table === singles) {
-          rows = typeof query.params[0] === "string" && query.sql.includes("LOWER")
-            ? people.filter(p => p.email?.toLowerCase() === query.params[0])
-            : people.filter(p => query.params.includes(p.id));
-        } else if (table === matches) {
-          rows = matchRows.filter(m => query.params.includes(m.singleAId) || query.params.includes(m.singleBId));
-          if (query.sql.includes("NOT LIKE")) rows = rows.filter(m => !String(m.notes || "").includes(BOOST_CANDIDATE_NOTE_MARKER) || wasMatchProposalSent(m));
-        } else if (table === matchmakingAnswers) rows = answerData.filter(a => query.params.includes(a.singleId));
-        return rows.map(value => projection ? Object.fromEntries(Object.entries(projection).map(([key, column]) => [key, value[column.name]])) : { ...value });
+        let values: any[] = [];
+        if (table === singles) values = people.filter(p => p.id !== 10); // SQL gate independently asserted below; pure eligibility rechecked.
+        if (table === matches) values = history.filter(m => query.params.includes(m.singleAId) || query.params.includes(m.singleBId));
+        if (table === matchmakingAnswers) values = answerData.filter(a => query.params.includes(a.singleId));
+        if (table === matchDeliveryEvents) values = acceptedIds.filter(id => query.params.includes(id)).map(matchId => ({ matchId }));
+        return values.slice(0, query.limit).map(value => projection ? Object.fromEntries(Object.entries(projection).map(([name, column]) => [name, value[column.name]])) : value);
       };
-      const chain: any = {
-        from: (value: unknown) => { table = value; return chain; },
-        where: (value: SQL) => { query = { table, fields: projection ? Object.keys(projection) : undefined, ...dialect.sqlToQuery(value) }; queries.push(query); return chain; },
-        orderBy: () => chain,
-        limit: async (limit: number) => { if (table === matches) throw new Error("History/blockers may not be capped"); query.limit = limit; return result().slice(0, limit); },
-        then: (resolve: (value: any[]) => unknown, reject: (error: unknown) => unknown) => Promise.resolve(result()).then(resolve, reject),
-      };
+      const chain: any = { from(value: unknown) { table = value; return chain; }, where(value: SQL) { query = { table, projection, ...dialect.sqlToQuery(value) }; queries.push(query); return chain; }, orderBy: () => chain,
+        limit(value: number) { if (table !== singles) throw new Error("Cannot silently cap lifecycle/answers"); query.limit = value; return chain; },
+        then: (resolve: any, reject: any) => Promise.resolve().then(result).then(resolve, reject) };
       return chain;
     }),
-    update: forbidden, insert: forbidden, delete: forbidden, transaction: forbidden, execute: forbidden,
+    execute: vi.fn(async (value: SQL) => {
+      const query = dialect.sqlToQuery(value); queries.push({ table: "interest", ...query });
+      if (query.sql.includes("INSERT IGNORE INTO lifecycle_message_keys")) {
+        const [key, time] = query.params as [string, number]; const existed = ledger.has(key); if (!existed) ledger.set(key, time);
+        return [{ affectedRows: existed ? 0 : 1 }, []];
+      }
+      if (!query.sql.includes("SELECT message_key, created_at FROM lifecycle_message_keys")) throw new Error("Forbidden SQL");
+      return [query.params.filter(key => ledger.has(String(key))).map(key => ({ message_key: key, created_at: ledger.get(String(key)) })), []];
+    }),
+    insert: forbidden, update: forbidden, delete: forbidden, transaction: forbidden,
   };
-  getDb.mockResolvedValue(db);
-  return { db, queries, forbidden, ledger };
+  return { db, ledger, queries, forbidden, people, history, answerData };
 }
-const dashboard = () => caller().getDashboard({ email: "owner@example.test", token: TOKEN });
-const mark = (matchId: number, extra = {}) => caller().markReviewInterest({ email: "owner@example.test", token: TOKEN, matchId, ...extra });
+beforeEach(() => { vi.stubEnv("JWT_SECRET", "synthetic-review-secret-not-production"); vi.stubGlobal("fetch", vi.fn(() => { throw new Error("Network forbidden"); })); score80.mockClear(); });
+afterEach(() => { expect(fetch).not.toHaveBeenCalled(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-beforeEach(() => {
-  vi.useFakeTimers(); vi.setSystemTime(NOW);
-  getDb.mockReset(); storage.read.mockReset(); storage.save.mockReset(); score80.mockClear();
-  vi.stubGlobal("fetch", vi.fn(() => { throw new Error("Network forbidden"); }));
-});
-afterEach(() => {
-  expect(fetch).not.toHaveBeenCalled(); vi.unstubAllGlobals(); vi.useRealTimers();
-});
-
-describe("pure anonymous regular review selection", () => {
-  it("selects at most two with fresh score >=80, deterministic ties, only shown count, explicit privacy allowlist", () => {
-    const result = select([row(1), row(2, { singleBId: 21 }), row(3, { singleBId: 22 }), row(4, { singleBId: 23, score: 100 })], {
-      score: vi.fn((_a, b) => ({ total: b.id === 23 ? 79 : 80 } as ReturnType<typeof computeFullScore>)),
-      interests: new Map([["3:10", NOW - 50], ["2:21", NOW - 1]]),
-    });
-    expect(result.reviewCandidates.map(c => c.matchId)).toEqual([3, 2]);
-    expect(result.reviewState).toEqual({ reason: "available", availableCount: 2 });
-    expect(result.reviewCandidates[0]).toEqual({ matchId: 3, kind: "initial", potentialLabel: "פוטנציאל לפי השאלונים", createdAt: NOW - 1000, interested: true, interestAt: NOW - 50 });
-    expect(result.reviewCandidates[1].interested).toBe(false);
-    for (const candidate of result.reviewCandidates) expect(Object.keys(candidate).sort()).toEqual(["matchId", "kind", "potentialLabel", "createdAt", "interested", "interestAt"].sort());
-    expect(JSON.stringify(result)).not.toMatch(/Private|singleAId|singleBId|score|token|photo|block|reason.*age/);
+describe("current anonymous initial review policy", () => {
+  it("returns up to three unique real current candidates without requiring drafts or manufacturing matches", () => {
+    const result = select([row(1), row(2), row(3, { singleBId: 21 })]);
+    expect(result.reviewCandidates.map(c => c.candidateRef)).toEqual([ref(20), ref(21), ref(22)]);
+    expect(result.reviewState).toEqual({ reason: "available", availableCount: 3 });
+    expect(select([], { profiles: new Map([[20, person(20)]]) }).reviewCandidates).toHaveLength(1);
+    for (const c of result.reviewCandidates) expect(Object.keys(c).sort()).toEqual(["candidateRef", "kind", "potentialLabel", "interested", "interestAt"].sort());
+    expect(JSON.stringify(result)).not.toMatch(/PRIVATE|private-|050999|singleId|matchId|photo|score|answers|token|createdAt/);
   });
-
-  it("never lowers the threshold or fabricates a second candidate from cached scores", () => {
-    expect(select([row(1, { score: 100 })], { score: (() => ({ total: 79 })) as typeof computeFullScore })).toEqual({ reviewCandidates: [], reviewState: { reason: "none" } });
-    expect(select().reviewCandidates).toHaveLength(1);
-    expect(select().reviewState).toEqual({ reason: "available", availableCount: 1 });
-    expect(select([row(1)], { score: (() => ({ total: NaN })) as typeof computeFullScore }).reviewCandidates).toEqual([]);
-    expect(select([row(1)], { score: (() => ({ total: 101 })) as typeof computeFullScore }).reviewCandidates).toEqual([]);
-    expect(select([row(1)], { answers: new Map([[10, []], [20, answers]]) }).reviewCandidates).toEqual([]);
-    expect(select([row(1)], { answers: new Map([[10, answers], [20, []]]) }).reviewCandidates).toEqual([]);
+  it("re-evaluates old never-sent drafts including older than seven days, but rejects invalid/future dates", () => {
+    const old = row(1, { createdAt: new Date(NOW - REGULAR_REVIEW_WINDOW_MS * 10), score: 1 });
+    expect(isInitialRegularReviewDraft(old, 10, NOW)).toBe(true);
+    expect(select([old]).reviewCandidates[0].candidateRef).toBe(ref(20));
+    for (const createdAt of [new Date(NOW + 1), new Date(NaN), null]) expect(select([row(1, { createdAt })]).reviewCandidates.map(c => c.candidateRef)).not.toContain(ref(20));
   });
-
-  it("includes the exact seven-day boundary and excludes just older, invalid, and future timestamps", () => {
-    expect(select([row(1, { createdAt: new Date(NOW - REGULAR_REVIEW_WINDOW_MS) })]).reviewCandidates).toHaveLength(1);
-    for (const createdAt of [new Date(NOW - REGULAR_REVIEW_WINDOW_MS - 1), new Date(NOW + 1), new Date(NaN), null]) {
-      expect(select([row(1, { createdAt })]).reviewCandidates).toEqual([]);
-    }
+  it("ranks by CURRENT score not stale stored score and never fills with <80, >100 or nonfinite scores", () => {
+    const result = select([row(1, { score: 100 }), row(2, { singleBId: 21, score: 0 })], { score: ((_a, b) => ({ total: b.id === 20 ? 79 : b.id === 21 ? 92 : 80 })) as typeof computeFullScore });
+    expect(result.reviewCandidates.map(c => c.candidateRef)).toEqual([ref(21), ref(22), ref(23)]);
+    for (const total of [79, 101, NaN, Infinity]) expect(select([], { score: (() => ({ total })) as typeof computeFullScore }).reviewCandidates).toEqual([]);
   });
-
-  it.each([
-    { status: "rejected" }, { status: "expired" }, { status: "proposed" }, { status: "matched" },
-    { returnedToPoolAt: NOW }, { matchDetailStatus: "ended" }, { matchDetailStatus: "talking" },
-    { ownerApprovedAt: NOW }, { ownerApprovalToken: "owner-token" }, { approvalTokenA: "a" }, { approvalTokenB: "b" },
-    { singleAToken: "a" }, { singleBToken: "b" }, { tokenAUsedAt: NOW }, { tokenBUsedAt: NOW },
-    { approvedByA: true }, { approvedByB: true }, { singleAConsent: true }, { singleBConsent: true },
-    { singleAConsentAt: NOW }, { singleBConsentAt: NOW }, { matchedAt: NOW }, { contactRevealedAt: NOW },
-    { emailAOpenedAt: NOW }, { emailBOpenedAt: NOW }, { emailRetriedAt: NOW }, { waSentAt: NOW },
-    { notes: `${BOOST_CANDIDATE_NOTE_MARKER} private` }, { notes: "[BOOST_SENT] private" }, { autoExplanation: "[BOOST] private" },
-    { notes: "נשלחה בעבר" }, { approvalExpiresAt: NOW }, { singleAId: 20, singleBId: 21 }, { singleAId: 10, singleBId: 10 },
-    { id: 0 }, { id: -1 }, { id: 1.5 }, { singleBId: 0 }, { singleBId: 20.5 },
-  ] as Partial<Match>[])("rejects non-initial lifecycle %# without changing it", changes => {
-    const draft = row(1, changes), before = { ...draft };
-    expect(isInitialRegularReviewDraft(draft, 10, NOW)).toBe(false);
-    expect(select([draft]).reviewCandidates).toEqual([]);
-    expect(draft).toEqual(before);
-  });
-
-  it.each([
-    { isPaid: false }, { isActive: false }, { isSeed: true }, { market: "us" }, { country: "US" },
-    { consentMatchmaking: false }, { consentDataSharing: false }, { questionnaireCompletedAt: null },
-    { photoUrl: " " }, { age: 0 }, { height: null }, { about: "" }, { dnaType: null }, { occupation: null },
-    { partnerDescription: null }, { education: null }, { religiosity: null }, { city: "" },
-  ] as Partial<Single>[])("rejects ineligible own and opposite profile %#", changes => {
-    expect(isPersonalDashboardReviewProfileEligible(person(10, changes))).toBe(false);
-    expect(select([row(1)], { profile: person(10, changes) }).reviewCandidates).toEqual([]);
-    expect(select([row(1)], { profiles: new Map([[20, person(20, changes)]]) }).reviewCandidates).toEqual([]);
-  });
-
-  it("preserves the canonical completed legacy IL registration exception, but not newer refusal or foreign/seed profiles", () => {
-    const legacy = { createdAt: IL_SERVICE_CHOICES_STARTED_AT - 1, consentMatchmaking: false, consentDataSharing: false };
-    expect(isPersonalDashboardReviewProfileEligible(person(10, legacy))).toBe(true);
-    expect(select([row(1)], { profile: person(10, legacy), profiles: new Map([[20, person(20, legacy)]]) }).reviewCandidates).toHaveLength(1);
-    expect(isPersonalDashboardReviewProfileEligible(person(10, { ...legacy, market: null, country: null }))).toBe(true);
-    expect(select([row(1)], { profiles: new Map([[20, person(20, { market: null, country: null })]]) }).reviewCandidates).toHaveLength(1);
-    for (const changes of [{ createdAt: IL_SERVICE_CHOICES_STARTED_AT }, { country: "US" }, { market: "us" }, { isSeed: true }, { subscriptionCancelledAt: NOW }]) {
-      expect(isPersonalDashboardReviewProfileEligible(person(10, { ...legacy, ...changes } as Partial<Single>))).toBe(false);
-    }
-  });
-
-  it("checks all blockers for both parties on the same exact expiry boundary; connection takes precedence", () => {
-    const expired = sent(30, { singleAId: 20, singleBId: 50, approvalExpiresAt: NOW });
-    expect(select([row(1)], { blockers: [expired] }).reviewCandidates).toHaveLength(1);
-    const proposal = sent(31, { singleAId: 20, singleBId: 51 });
-    expect(select([row(1)], { blockers: [expired, proposal] })).toEqual({ reviewCandidates: [], reviewState: { reason: "none" } });
-    const ownProposal = sent(32, { singleBId: 50 });
-    expect(select([row(1)], { blockers: [ownProposal] }).reviewState).toEqual({ reason: "active_proposal" });
-    const connection = sent(33, { singleAId: 50, singleBId: 10, status: "matched", approvalExpiresAt: NOW - 1 });
-    expect(select([row(1)], { blockers: [ownProposal, connection] })).toEqual({ reviewCandidates: [], reviewState: { reason: "active_connection" } });
-    expect(select([row(1)], { blockers: [connection, ownProposal] }).reviewState.reason).toBe("active_connection");
-    expect(select([row(1)], { blockers: [sent(34, { approvalExpiresAt: null, proposedAt: null })] }).reviewState.reason).toBe("active_proposal");
-    expect(score80).toHaveBeenCalledTimes(1);
-  });
-
-  it("returned and ended connections do not permanently block, even with old mutual flags", () => {
-    const ended = sent(30, { singleAId: 20, singleBId: 50, status: "matched", matchDetailStatus: "ended", approvedByA: true, approvedByB: true });
-    const returned = sent(31, { status: "matched", returnedToPoolAt: NOW });
-    expect(select([row(1)], { blockers: [ended, returned] }).reviewCandidates).toHaveLength(1);
-  });
-
-  it("uses the actual strict current score and mutual hard filters, not the cached row", () => {
-    const currentAnswers = new Map([[10, answers], [20, answers]]);
-    const fresh = vi.fn(computeFullScore);
-    const result = select([row(1, { score: 0 })], { score: fresh, answers: currentAnswers });
+  it("uses actual strict scorer and mutual profile AND answer hard filters", () => {
     expect(computeFullScore(person(10), person(20), answers, answers).total).toBeGreaterThanOrEqual(80);
-    expect(result.reviewCandidates).toHaveLength(1);
-    expect(fresh).toHaveBeenCalledWith(person(10), person(20), answers, answers);
-    expect(select([row(1, { score: 100 })], { profile: person(10, { maxAgePreference: 30 }) }).reviewCandidates).toEqual([]);
-    expect(select([row(1, { score: 100 })], { profiles: new Map([[20, person(20, { maxAgePreference: 30 })]]) }).reviewCandidates).toEqual([]);
-    const hardAnswers = new Map([[10, [{ qId: "q_marriage", myAnswer: 0, importance: 2 } as MatchAnswer]], [20, [{ qId: "q_marriage", myAnswer: 2, importance: 1 } as MatchAnswer]]]);
-    expect(select([row(1, { score: 100 })], { score: computeFullScore, answers: hardAnswers }).reviewCandidates).toEqual([]);
-    expect(select([row(1)], { answers: new Map([[10, answers]]) }).reviewCandidates).toEqual([]);
+    expect(select([], { score: computeFullScore, profiles: new Map([[20, person(20)]]) }).reviewCandidates).toHaveLength(1);
+    for (const options of [{ profile: person(10, { maxAgePreference: 30 }) }, { profiles: new Map([[20, person(20, { maxAgePreference: 30 })]]) }, { profiles: new Map([[20, person(20, { seekingGender: "male" })]]) }]) expect(select([], options).reviewCandidates).toEqual([]);
+    const a = [{ qId: "q_marriage", myAnswer: 0, importance: 2 } as MatchAnswer], b = [{ qId: "q_marriage", myAnswer: 2, importance: 1 } as MatchAnswer];
+    expect(select([], { profiles: new Map([[20, person(20)]]), answers: new Map([[10, a], [20, b]]) }).reviewCandidates).toEqual([]);
   });
-
-  it("supports side B and deduplicates repeated match/partner records without leaking identity", () => {
-    const reversed = row(1, { singleAId: 20, singleBId: 10 });
-    expect(select([reversed]).reviewCandidates[0].matchId).toBe(1);
-    expect(select([row(1), row(1), row(2)]).reviewCandidates).toHaveLength(1);
+  it.each([{ isPaid: false }, { isActive: false }, { isSeed: true }, { market: "us" }, { country: "US" }, { consentMatchmaking: false }, { consentDataSharing: false }, { questionnaireCompletedAt: null }, { photoUrl: " " }, { age: 0 }, { height: null }, { about: "" }, { dnaType: null }, { occupation: null }, { partnerDescription: null }, { education: null }, { religiosity: null }, { city: "" }] as Partial<Single>[])('preserves owner/counterpart eligibility %#', extra => {
+    expect(isPersonalDashboardReviewProfileEligible(person(10, extra))).toBe(false);
+    expect(select([], { profile: person(10, extra) }).reviewCandidates).toEqual([]);
+    expect(select([], { profiles: new Map([[20, person(20, extra)]]) }).reviewCandidates).toEqual([]);
+  });
+  it("preserves only canonical legacy completed IL access without assuming fresh refusal is consent", () => {
+    const old = { createdAt: IL_SERVICE_CHOICES_STARTED_AT - 1, consentMatchmaking: false, consentDataSharing: false, market: null, country: null };
+    expect(isPersonalDashboardReviewProfileEligible(person(10, old))).toBe(true);
+    for (const extra of [{ createdAt: IL_SERVICE_CHOICES_STARTED_AT }, { country: "US" }, { market: "us" }, { isSeed: true }, { subscriptionCancelledAt: NOW }]) expect(isPersonalDashboardReviewProfileEligible(person(10, { ...old, ...extra } as Partial<Single>))).toBe(false);
+  });
+  it.each([{ status: "rejected" }, { status: "expired" }, { status: "proposed" }, { status: "matched" }, { returnedToPoolAt: NOW }, { matchDetailStatus: "ended" }, { matchDetailStatus: "talking" }, { ownerApprovalToken: "reserved" }, { ownerApprovedAt: NOW }, { approvalTokenA: "sent" }, { singleAConsent: true }, { singleBConsentAt: NOW }, { tokenAUsedAt: NOW }, { approvedByB: true }, { contactRevealedAt: NOW }, { notes: BOOST_CANDIDATE_NOTE_MARKER }, { autoExplanation: "[BOOST] private" }] as Partial<Match>[])('suppresses a prior declined/sent/reserved/Boost pair despite a newer clean row %#', extra => {
+    const history = [row(1, extra), row(2)]; const snapshot = JSON.stringify(history);
+    expect(select(history).reviewCandidates.map(c => c.candidateRef)).not.toContain(ref(20)); expect(JSON.stringify(history)).toBe(snapshot);
+  });
+  it("supports reversed pair history, accepted delivery evidence and duplicate profile records", () => {
+    expect(select([row(1, { singleAId: 20, singleBId: 10 }), row(2)], { sentMatchIds: new Set([1]) }).reviewCandidates.map(c => c.candidateRef)).not.toContain(ref(20));
+    expect(select([], { profiles: new Map([[20, person(20)], [99, person(20)]]) }).reviewCandidates).toHaveLength(1);
+  });
+  it("keeps complete availability policy, exact expiry, connection precedence and paused guard", () => {
+    expect(select([], { blockers: [sent(1, { singleAId: 20, singleBId: 50, approvalExpiresAt: NOW })] }).reviewCandidates.map(c => c.candidateRef)).toContain(ref(20));
+    expect(select([], { blockers: [sent(1, { singleAId: 20, singleBId: 50 })] }).reviewCandidates.map(c => c.candidateRef)).not.toContain(ref(20));
+    const proposal = sent(2, { singleBId: 50 }), connection = sent(3, { singleAId: 50, singleBId: 10, status: "matched", approvalExpiresAt: NOW - 1 });
+    expect(select([], { blockers: [proposal, connection] }).reviewState.reason).toBe("active_connection");
+    expect(select([], { blockers: [connection, proposal] }).reviewState.reason).toBe("active_connection");
+    expect(select([], { profile: person(10, { isActive: false, questionnaireCompletedAt: null }) }).reviewState.reason).toBe("profile_paused");
+    expect(select([], { blockers: [sent(2, { proposedAt: null, approvalExpiresAt: null })] }).reviewState.reason).toBe("active_proposal");
+    expect(select([], { blockers: [sent(1, { singleAId: 20, singleBId: 50, status: "matched", matchDetailStatus: "ended" })] }).reviewCandidates.map(c => c.candidateRef)).toContain(ref(20));
+  });
+  it("reference is stable, opaque and owner/secret-scoped; missing secret never uses predictable fallback", () => {
+    expect(ref(20)).toMatch(/^rr1_[A-Za-z0-9_-]{43}$/); expect(ref(20)).toBe(ref(20)); expect(ref(20, 11)).not.toBe(ref(20));
+    const prior = ref(20); vi.stubEnv("JWT_SECRET", "different-synthetic-secret"); expect(ref(20)).not.toBe(prior);
+    vi.stubEnv("JWT_SECRET", ""); expect(() => ref(20)).toThrow();
+  });
+  it.each(['bad-json', '{}', '[]', '[null]', '[{"qId":"unknown","myAnswer":0,"importance":1}]', '[{"qId":"q_marriage","myAnswer":99,"importance":1}]', '[{"qId":"q_marriage","myAnswer":-1,"importance":1}]', '[{"qId":"q_marriage","myAnswer":0.5,"importance":1}]', '[{"qId":"q_marriage","myAnswer":"1","importance":1}]', '[{"qId":"q_marriage","myAnswer":[0,1],"importance":1}]', '[{"qId":"q_love_language","myAnswer":[0,0],"importance":1}]'])('malformed current answers fail closed %#', value => { expect(parseInitialReviewAnswers(value)).toBeNull(); });
+  it("only valid own signal is displayed, never future/cross-owner interests", () => {
+    const result = select([], { interests: new Map([[ref(20), NOW - 1], [ref(21, 11), NOW - 1], [ref(22), NOW + 1]]) });
+    expect(result.reviewCandidates.map(c => c.interestAt)).toEqual([NOW - 1, null, null]);
   });
 });
 
-describe("actual dashboard + interest procedures with only mocked DB/storage", () => {
-  it("requires the exact same email and token proof before any candidate read or interest write", async () => {
-    const h = harness([row(1)]);
-    expect(await caller().getDashboard({ email: "owner@example.test", token: "wrong-token" })).toBeNull();
-    for (const extra of [{ token: "synthetic-wrong-token" }, { email: "other@example.test" }]) {
-      await expect(mark(1, extra)).rejects.toMatchObject({ code: "CONFLICT", message: "STALE" });
-    }
-    await expect(mark(1, { token: "" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(h.queries.every(q => q.table === singles && !q.fields)).toBe(true);
-    expect(storage.read).not.toHaveBeenCalled(); expect(storage.save).not.toHaveBeenCalled();
-    expect(h.forbidden).not.toHaveBeenCalled();
+describe("real read-only loader and separate interest helper", () => {
+  it("finds scored counterparts even with no stored drafts, in fixed batched reads with SQL eligibility gates", async () => {
+    const h = harness([person(10), ...[20, 21, 22, 23].map(id => person(id))]);
+    const result = await loadPersonalDashboardReviewCandidates(h.db, person(10), [], NOW);
+    expect(result.reviewCandidates).toHaveLength(3); expect(h.queries.filter(q => q.table === singles)).toHaveLength(1);
+    expect(h.queries.filter(q => q.table === matchmakingAnswers)).toHaveLength(1); expect(h.queries.filter(q => q.table === matches)).toHaveLength(1);
+    expect(h.queries[0].sql).toMatch(/isActive.*isPaid.*isSeed/); expect(h.queries[0].sql).toContain('`singles`.`country`');
+    for (const name of ["firstName", "lastName", "phone", "email", "questionnaireToken", "adminNotes", "dnaScores"]) expect(Object.keys(h.queries[0].projection!)).not.toContain(name);
+    expect(h.queries.filter(q => q.table === "interest")).toHaveLength(1); expect(h.forbidden).not.toHaveBeenCalled();
   });
-
-  it("refuses hypothetical empty persisted dashboard token and normalizes only the existing email proof", async () => {
-    const h = harness([row(1)], [person(10, { questionnaireToken: "" }), person(20)]);
-    expect(await caller().getDashboard({ email: "owner@example.test", token: "" })).toBeNull();
-    expect(h.queries.every(q => q.table === singles && !q.fields)).toBe(true);
-    const valid = harness([row(1)]);
-    expect((await caller().getDashboard({ email: "OWNER@example.test", token: TOKEN })).profile.id).toBe(10);
-    await expect(mark(1, { email: "OWNER@example.test" })).resolves.toMatchObject({ success: true });
-    expect(valid.forbidden).not.toHaveBeenCalled();
+  it("old drafts restore real fresh relevance; stored low score is not authoritative and legacy own interest remains", async () => {
+    const h = harness([person(10), person(20)], [row(1, { score: 1, createdAt: new Date(NOW - REGULAR_REVIEW_WINDOW_MS * 8) })]);
+    h.ledger.set("regular-review-interest:1:10", NOW - 1); h.ledger.set("regular-review-interest:1:20", NOW - 2);
+    const result = await loadPersonalDashboardReviewCandidates(h.db, person(10), [], NOW);
+    expect(result.reviewCandidates[0]).toMatchObject({ candidateRef: ref(20), interested: true, interestAt: NOW - 1 });
+    expect(h.queries.filter(q => q.table === "interest").flatMap(q => q.params)).not.toContain("regular-review-interest:1:20");
+    expect(h.queries.every(q => !q.sql.includes("INSERT"))).toBe(true);
   });
-
-  it("keeps all sent history uncapped and projects no unsent identities, including rejected/expired draft disappearance", async () => {
-    const drafts = Array.from({ length: 25 }, (_, index) => row(100 + index, { createdAt: new Date(NOW - 500 + index) }));
-    const history = Array.from({ length: 15 }, (_, index) => sent(200 + index, { status: "expired", proposedAt: NOW - 2000 - index }));
-    const latest = sent(1, { status: "rejected", createdAt: new Date(NOW - 10000), proposedAt: NOW - 1 });
-    const h = harness([...drafts, ...history, latest, row(2, { status: "expired" }), row(3, { status: "rejected" })]);
-    const result = await dashboard();
-    expect(result.matches).toHaveLength(16);
-    expect(result.matches[0].matchId).toBe(1);
-    expect(result.matches.every((m: any) => m.proposalSent)).toBe(true);
-    expect(result.reviewCandidates).toHaveLength(1);
-    expect(result.reviewCandidates[0].matchId).toBe(124);
-    expect(result.reviewState).toEqual({ reason: "available", availableCount: 1 });
-    expect(result.profile).toMatchObject({ id: 10, firstName: "Synthetic owner", questionnaireCompletedAt: NOW - 100 });
-    expect(result).toMatchObject({ hasCompletedQuestionnaire: true, questionnaireToken: TOKEN, dnaResult: null });
-    expect(h.queries.filter(q => q.table === matches).every(q => q.limit === undefined)).toBe(true);
-    expect(h.forbidden).not.toHaveBeenCalled(); expect(storage.save).not.toHaveBeenCalled();
+  it("reads full history not caller-filtered rows; prior sent/declined pairs and accepted deliveries cannot reappear", async () => {
+    const h = harness([person(10), person(20), person(21), person(22)], [row(1), row(2, { singleAId: 20, singleBId: 10, status: "rejected" }), row(3, { singleBId: 21 })], undefined, [3]);
+    const result = await loadPersonalDashboardReviewCandidates(h.db, person(10), [row(1)], NOW);
+    expect(result.reviewCandidates.map(c => c.candidateRef)).toEqual([ref(22)]);
+    expect(h.queries.filter(q => q.table === matches || q.table === matchDeliveryEvents).every(q => q.limit === undefined)).toBe(true);
   });
-
-  it("batch loads opponents + answers + every blocker and reads only the visible own-interest pairs", async () => {
-    const h = harness([row(1), row(2, { singleBId: 21 }), row(3, { singleBId: 22 })], [person(10), person(20), person(21), person(22)]);
-    h.ledger.set("3:10", NOW - 20); h.ledger.set("2:21", NOW - 1);
-    const result = await dashboard();
-    expect(result.matches).toEqual([]);
-    expect(result.reviewCandidates.map((c: any) => c.matchId)).toEqual([3, 2]);
-    expect(result.reviewCandidates[0]).toMatchObject({ interested: true, interestAt: NOW - 20 });
-    expect(result.reviewCandidates[1]).toMatchObject({ interested: false, interestAt: null });
-    expect(h.queries.filter(q => q.table === singles)).toHaveLength(2); // owner + one batch
-    expect(h.queries.filter(q => q.table === matchmakingAnswers)).toHaveLength(1);
-    const blockerQueries = h.queries.filter(q => q.table === matches && q.fields);
-    expect(blockerQueries).toHaveLength(1);
-    expect(blockerQueries[0].params).toEqual(expect.arrayContaining([10, 20, 21, 22]));
-    expect(storage.read).toHaveBeenCalledOnce();
-    expect(storage.read).toHaveBeenCalledWith(h.db, [{ matchId: 3, singleId: 10 }, { matchId: 2, singleId: 10 }]);
-    for (const c of result.reviewCandidates) expect(Object.keys(c).sort()).toEqual(["matchId", "kind", "potentialLabel", "createdAt", "interested", "interestAt"].sort());
-    expect(JSON.stringify(result.reviewCandidates)).not.toMatch(/Private|private-|050000|photo|score|token|singleId|difficulty/);
-    expect(h.forbidden).not.toHaveBeenCalled();
+  it("malformed newest answer never reuses an older valid row and DB failures are not false empty results", async () => {
+    const h = harness([person(10), person(20)], [], [{ singleId: 10, answersJson: JSON.stringify(answers) }, { singleId: 20, answersJson: 'bad-json' }, { singleId: 20, answersJson: JSON.stringify(answers) }]);
+    expect((await loadPersonalDashboardReviewCandidates(h.db, person(10), [], NOW)).reviewCandidates).toEqual([]);
+    h.db.select.mockImplementationOnce(() => { throw new Error("DB unavailable"); }); await expect(loadPersonalDashboardReviewCandidates(h.db, person(10), [], NOW)).rejects.toThrow("DB unavailable");
   });
-
-  it("saves only the separate interest signal, returns a stable timestamp on retry, and sends nothing", async () => {
-    const h = harness([row(1)]);
-    const first = await mark(1), repeated = await mark(1);
-    expect(first).toEqual({ success: true, interested: true, interestAt: NOW, alreadyInterested: false });
-    expect(repeated).toEqual({ ...first, alreadyInterested: true });
-    expect(storage.save).toHaveBeenCalledWith(h.db, 1, 10);
-    expect((await dashboard()).reviewCandidates[0]).toMatchObject({ interested: true, interestAt: NOW });
-    expect(h.forbidden).not.toHaveBeenCalled();
+  it("fails explicitly if corpus exceeds resource bound rather than truncating plausible candidates", async () => {
+    const h = harness([person(10), ...Array.from({ length: 10001 }, (_, index) => person(20 + index))]);
+    await expect(loadPersonalDashboardReviewCandidates(h.db, person(10), [], NOW)).rejects.toThrow("Review unavailable"); expect(h.queries).toHaveLength(1);
   });
-
-  it("freshly validates selected visible two; third, nonexistent, unrelated and stale IDs all fail generically", async () => {
-    const h = harness([row(1), row(2, { singleBId: 21 }), row(3, { singleBId: 22 }), row(99, { singleAId: 50, singleBId: 60 })], [person(10), person(20), person(21), person(22)]);
-    for (const id of [1, 99, 500]) await expect(mark(id)).rejects.toMatchObject({ code: "CONFLICT", message: "STALE" });
-    expect(storage.save).not.toHaveBeenCalled(); expect(h.forbidden).not.toHaveBeenCalled();
-    await expect(mark(3)).resolves.toMatchObject({ success: true });
+  it("interest helper revalidates top3 and writes only exact owner-scoped idempotent interest, never matches", async () => {
+    const h = harness([person(10), person(20)]);
+    const first = await savePersonalDashboardReviewInterest(h.db, person(10), ref(20), NOW);
+    const repeat = await savePersonalDashboardReviewInterest(h.db, person(10), ref(20), NOW + 100);
+    expect(first).toEqual({ createdAt: NOW, alreadyInterested: false }); expect(repeat).toEqual({ createdAt: NOW, alreadyInterested: true });
+    const inserts = h.queries.filter(q => q.sql.includes("INSERT")); expect(inserts).toHaveLength(1); expect(inserts[0].sql).toContain("lifecycle_message_keys");
+    expect(inserts[0].params).toEqual([`initial-review-interest:v1:10:${ref(20)}`, NOW]); expect(h.forbidden).not.toHaveBeenCalled();
   });
-
-  it.each([
-    { status: "rejected" }, { status: "expired" }, { ownerApprovedAt: NOW }, { approvalTokenB: "new-token" },
-    { returnedToPoolAt: NOW }, { notes: BOOST_CANDIDATE_NOTE_MARKER }, { approvalExpiresAt: NOW },
-  ] as Partial<Match>[])("revalidates changed lifecycle at click %# without modifying the match", async changes => {
-    const draft = row(1), h = harness([draft]);
-    expect((await dashboard()).reviewCandidates).toHaveLength(1);
-    Object.assign(draft, changes);
-    await expect(mark(1)).rejects.toMatchObject({ code: "CONFLICT", message: "STALE" });
-    expect(storage.save).not.toHaveBeenCalled(); expect(h.forbidden).not.toHaveBeenCalled();
+  it.each(['pair-closed', 'busy', 'inactive', 'photo-removed', 'answers-changed', 'outside-top3', 'wrong-owner', 'bad-ref'])('stale interest is generic with no persistence or dispatch: %s', async reason => {
+    const h = harness([person(10), person(20)]); expect((await loadPersonalDashboardReviewCandidates(h.db, person(10), [], NOW)).reviewCandidates).toHaveLength(1);
+    let requested = ref(20);
+    if (reason === 'pair-closed') h.history.push(row(9, { status: 'rejected' }));
+    if (reason === 'busy') h.history.push(sent(9, { singleAId: 20, singleBId: 50, status: 'matched' }));
+    if (reason === 'inactive') h.people[1].isActive = false;
+    if (reason === 'photo-removed') h.people[1].photoUrl = null;
+    if (reason === 'answers-changed') h.answerData[1].answersJson = 'bad-json';
+    if (reason === 'outside-top3') { h.people[1].id = 99; h.answerData[1].singleId = 99; for (const id of [20, 21, 22]) { h.people.push(person(id)); h.answerData.push({ singleId: id, answersJson: JSON.stringify(answers) }); } requested = ref(99); }
+    if (reason === 'wrong-owner') requested = ref(20, 11);
+    if (reason === 'bad-ref') requested = 'rr1_invalid';
+    await expect(savePersonalDashboardReviewInterest(h.db, person(10), requested, NOW)).rejects.toThrow('STALE');
+    expect(h.queries.every(q => !q.sql.includes('INSERT'))).toBe(true); expect(h.forbidden).not.toHaveBeenCalled();
   });
-
-  it.each([{ isActive: false }, { isPaid: false }, { isSeed: true }, { country: "US" }, { market: "us" }, { photoUrl: null }, { consentDataSharing: false }, { maxAgePreference: 30 }] as Partial<Single>[])("revalidates opponent eligibility and current filters at click %#", async changes => {
-    const opposite = person(20), h = harness([row(1)], [person(10), opposite]);
-    expect((await dashboard()).reviewCandidates).toHaveLength(1);
-    Object.assign(opposite, changes);
-    await expect(mark(1)).rejects.toMatchObject({ code: "CONFLICT", message: "STALE" });
-    expect(storage.save).not.toHaveBeenCalled(); expect(h.forbidden).not.toHaveBeenCalled();
-  });
-
-  it("revalidates own eligibility and fresh scientific answers after a formerly eligible dashboard", async () => {
-    const owner = person(10), people = [owner, person(20)];
-    const answerData = people.map(p => ({ singleId: p.id, answersJson: JSON.stringify(answers) }));
-    const h = harness([row(1)], people, answerData);
-    expect((await dashboard()).reviewCandidates).toHaveLength(1);
-    owner.consentMatchmaking = false;
-    await expect(mark(1)).rejects.toMatchObject({ message: "STALE" });
-    owner.consentMatchmaking = true;
-    answerData[0].answersJson = JSON.stringify([{ qId: "q_marriage", myAnswer: 0, importance: 2 }]);
-    answerData[1].answersJson = JSON.stringify([{ qId: "q_marriage", myAnswer: 2, importance: 1 }]);
-    await expect(mark(1)).rejects.toMatchObject({ message: "STALE" });
-    expect(storage.save).not.toHaveBeenCalled(); expect(h.forbidden).not.toHaveBeenCalled();
-  });
-
-  it("finds an opponent's connection hidden behind newer expired rows and refuses interest without leaking the reason", async () => {
-    const rows = [row(1)], h = harness(rows);
-    expect((await dashboard()).reviewCandidates).toHaveLength(1);
-    rows.push(sent(31, { singleAId: 20, singleBId: 50, approvalExpiresAt: NOW }), sent(30, { singleAId: 20, singleBId: 51, status: "matched", createdAt: new Date(NOW - 99999) }));
-    expect((await dashboard()).reviewState).toEqual({ reason: "none" });
-    await expect(mark(1)).rejects.toMatchObject({ code: "CONFLICT", message: "STALE" });
-    expect(storage.save).not.toHaveBeenCalled(); expect(h.forbidden).not.toHaveBeenCalled();
-  });
-
-  it("returns own active proposal/connection state while preserving sent privacy/contact projection", async () => {
-    const rows = [row(1), sent(2)], h = harness(rows);
-    expect((await dashboard()).reviewState).toEqual({ reason: "active_proposal" });
-    rows.push(sent(3, { status: "matched", approvedByA: true, approvedByB: true }));
-    const result = await dashboard();
-    expect(result.reviewCandidates).toEqual([]); expect(result.reviewState).toEqual({ reason: "active_connection" });
-    expect(result.matches).toHaveLength(2);
-    expect(result.matches.find((m: any) => m.matchId === 2).other).not.toHaveProperty("phone");
-    expect(result.matches.find((m: any) => m.matchId === 3).other).toMatchObject({ phone: "0500000001" });
-    await expect(mark(1)).rejects.toMatchObject({ message: "STALE" });
-    expect(h.forbidden).not.toHaveBeenCalled(); expect(storage.save).not.toHaveBeenCalled();
-  });
-
-  it("malformed/missing stored scientific answers fail closed with no provider or DB write", async () => {
-    for (const answersJson of ["not-json", "{}", "[]", '[{"qId":"q_marriage","myAnswer":"1","importance":1}]']) {
-      const h = harness([row(1)], [person(10), person(20)], [{ singleId: 10, answersJson: JSON.stringify(answers) }, { singleId: 20, answersJson }]);
-      expect((await dashboard()).reviewCandidates).toEqual([]);
-      await expect(mark(1)).rejects.toMatchObject({ message: "STALE" });
-      expect(h.forbidden).not.toHaveBeenCalled(); expect(storage.save).not.toHaveBeenCalled();
-    }
-  });
-
-  it("uses one captured clock per selection at click and does not rely on a cached dashboard response", async () => {
-    const rows = [row(1, { createdAt: new Date(NOW - REGULAR_REVIEW_WINDOW_MS) })], h = harness(rows);
-    expect((await dashboard()).reviewCandidates).toHaveLength(1);
-    vi.setSystemTime(NOW + 1);
-    await expect(mark(1)).rejects.toMatchObject({ message: "STALE" });
-    expect(storage.save).not.toHaveBeenCalled(); expect(h.forbidden).not.toHaveBeenCalled();
+  it("paused owner avoids discovery; corrupted interest storage never invents a successful save", async () => {
+    const h = harness(); expect((await loadPersonalDashboardReviewCandidates(h.db, person(10, { isActive: false }), [], NOW)).reviewState.reason).toBe('profile_paused'); expect(h.queries).toEqual([]);
+    h.ledger.set(`initial-review-interest:v1:10:${ref(20)}`, NOW + 1); await expect(loadPersonalDashboardReviewCandidates(h.db, person(10), [], NOW)).rejects.toThrow('Review interest unavailable');
   });
 });

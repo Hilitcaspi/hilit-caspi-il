@@ -11,8 +11,10 @@ import { getCrmMatchIndex, getCrmMatchDetails } from "./crmMatchReadModel";
 import { getMatchResponseSummaries } from "./matchResponseMetrics";
 import { findBlockingMatchForSingle, visibleMatchSql, matchAvailabilityColumns, possibleBlockingMatchSql } from "./matchAvailabilityQueries";
 import { loadPersonalDashboardMatches } from "./personalDashboardMatches";
-import { loadPersonalDashboardReviewCandidates } from "./personalDashboardReviewCandidates";
-import { saveRegularReviewInterest } from "./regularReviewInterest";
+import { loadPersonalDashboardReviewCandidates, savePersonalDashboardReviewInterest, INITIAL_REVIEW_REF_PATTERN, type PersonalDashboardReview } from "./personalDashboardReviewCandidates";
+import { profileSelfPauseRouter, invalidateProfileSelfPause } from "./profileSelfPauseRouter";
+import { profileUpdateInputSchema } from "../shared/profileUpdateInput";
+import { submitProfileUpdateRequest, reviewProfileUpdateRequest } from "./profileUpdateService";
 import { getProposalDeadline, getMatchAvailability, isBlockingMatch } from "../shared/matchAvailability";
 import { pendingOwnerReviewSql, unclaimedHighBoostReviewSql } from "./boostRegularReview";
 import { regularReviewNotes } from "../shared/boostScorePolicy";
@@ -712,6 +714,7 @@ export const appRouter = router({
   personalMatchmaking: personalMatchmakingRouter,
   clickMap: clickMapRouter,
   outageRecovery: outageRecoveryRouter,
+  profileSelfPause: profileSelfPauseRouter,
   system: systemRouter,
   serviceHealth: router({
     check: publicProcedure.query(() => getServiceHealth()),
@@ -3100,7 +3103,9 @@ export const appRouter = router({
         // History remains complete, but never-sent drafts belong only to the anonymous review view.
         const myMatches = dashboardRows.filter(wasMatchProposalSent);
         const enrichedMatches = await loadPersonalDashboardMatches(db, profile.id, myMatches);
-        const review = await loadPersonalDashboardReviewCandidates(db, profile, dashboardRows, reviewNow);
+        let review: PersonalDashboardReview;
+        try { review = await loadPersonalDashboardReviewCandidates(db, profile, dashboardRows, reviewNow); }
+        catch { review = { reviewCandidates: [], reviewState: { reason: "unavailable" } }; }
         const [dnaResult] = await db.select().from(dnaQuizResults)
           .where(eq(dnaQuizResults.singleId, profile.id))
           .orderBy(desc(dnaQuizResults.createdAt))
@@ -3134,6 +3139,7 @@ export const appRouter = router({
             petType: profile.petType,
             acceptsPets: profile.acceptsPets,
             locationPreference: profile.locationPreference,
+            religiosityPreference: profile.religiosityPreference,
             smokingStatus: profile.smokingStatus,
             smokingPreference: profile.smokingPreference,
             minAgePreference: profile.minAgePreference,
@@ -3167,7 +3173,7 @@ export const appRouter = router({
 
     /** Record interest in a currently visible anonymous initial possibility, never send or approve. */
     markReviewInterest: publicProcedure
-      .input(z.object({ email: z.string().email(), token: z.string().min(16).max(128), matchId: z.number().int().positive() }))
+      .input(z.object({ email: z.string().trim().email().max(320), token: z.string().min(16).max(128), candidateRef: z.string().regex(INITIAL_REVIEW_REF_PATTERN) }))
       .mutation(async ({ input }) => {
         const stale = () => new TRPCError({ code: "CONFLICT", message: "STALE" });
         const db = await getDb();
@@ -3178,15 +3184,12 @@ export const appRouter = router({
           .limit(1);
         if (!profile || !input.token || profile.questionnaireToken !== input.token) throw stale();
         const reviewNow = Date.now();
-        const myMatches = await db.select().from(matches).where(or(
-          eq(matches.singleAId, profile.id), eq(matches.singleBId, profile.id),
-        ));
-        // Recompute the selected two with fresh profiles, answers, and all current blockers.
-        const review = await loadPersonalDashboardReviewCandidates(db, profile, myMatches, reviewNow);
-        if (!review.reviewCandidates.some(candidate => candidate.matchId === input.matchId)) throw stale();
-        const saved = await saveRegularReviewInterest(db, input.matchId, profile.id);
+        // Recompute all current eligibility and the three visible options before an interest-only write.
+        let saved: Awaited<ReturnType<typeof savePersonalDashboardReviewInterest>>;
+        try { saved = await savePersonalDashboardReviewInterest(db, profile, input.candidateRef, reviewNow); }
+        catch { throw stale(); }
         return { success: true as const, interested: true as const, interestAt: saved.createdAt,
-          alreadyInterested: saved.alreadyInterested };
+          candidateRef: input.candidateRef, alreadyInterested: saved.alreadyInterested };
       }),
 
     /** Restore essential email only after the member requests it in the authenticated personal area. */
@@ -3610,7 +3613,10 @@ export const appRouter = router({
         if (!ctx.user && !ctx.teamMember) throw new TRPCError({ code: "FORBIDDEN" }); if (ctx.user && ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-        await db.update(singles).set({ isActive: input.isActive }).where(eq(singles.id, input.id));
+        await db.transaction(async tx => {
+          await tx.update(singles).set({ isActive: input.isActive }).where(eq(singles.id, input.id));
+          await invalidateProfileSelfPause(tx, input.id);
+        });
         return { success: true };
       }),
 
@@ -6142,7 +6148,10 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         const now = Date.now();
-        await db.update(singles).set({ isActive: input.isActive, updatedAt: now }).where(eq(singles.id, input.singleId));
+        await db.transaction(async tx => {
+          await tx.update(singles).set({ isActive: input.isActive, updatedAt: now }).where(eq(singles.id, input.singleId));
+          await invalidateProfileSelfPause(tx, input.singleId);
+        });
         await recordSelfServiceEventSafely(db, {
           eventKey: `profile:${input.singleId}:active:${input.isActive}:${now}`,
           actionKey: input.isActive ? "profile.activate" : "profile.deactivate",
@@ -6538,7 +6547,10 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         const now = Date.now();
-        await db.update(singles).set({ isActive: false, updatedAt: now }).where(eq(singles.id, input.id));
+        await db.transaction(async tx => {
+          await tx.update(singles).set({ isActive: false, updatedAt: now }).where(eq(singles.id, input.id));
+          await invalidateProfileSelfPause(tx, input.id);
+        });
         await recordSelfServiceEventSafely(db, {
           eventKey: `profile:${input.id}:deactivated:${now}`,
           actionKey: "profile.deactivate",
@@ -7905,66 +7917,22 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
   profileUpdates: router({
     // Single submits a profile update request
     submit: publicProcedure
-      .input(z.object({
-        token: z.string(),
-       changes: z.object({
-         height: z.number().optional(),
-         education: z.enum(["high_school", "vocational", "technician", "student", "bachelor", "master", "phd", "other"]).optional(),
-         religiosity: z.enum(["secular", "traditional", "religious", "orthodox"]).optional(),
-         occupation: z.string().optional(),
-         aboutMe: z.string().optional(),
-         partnerDescription: z.string().optional(),
-         city: z.string().optional(),
-         maritalStatus: z.enum(["single", "divorced", "widowed"]).optional(),
-         wantsChildren: z.enum(["yes", "no", "open"]).optional(),
-         hasChildren: z.boolean().optional(),
-         numberOfChildren: z.number().optional(),
-         hasPets: z.boolean().optional(),
-         petType: z.string().optional(),
-         acceptsPets: z.boolean().optional(),
-         locationFlexibility: z.string().optional(),
-         minAgePreference: z.number().optional(),
-         maxAgePreference: z.number().optional(),
-         minHeightPreference: z.number().optional(),
-         maxHeightPreference: z.number().optional(),
-         partnerReligiosity: z.string().optional(),
-          stepParentOpenness: z.string().optional(),
-          relationshipPace: z.string().optional(),
-          photoUrl: z.string().optional(),
-        }),
-      }))
+      .input(profileUpdateInputSchema)
       .mutation(async ({ input }) => {
         const db = await getDb();
-        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-        const [single] = await db.select({ id: singles.id, firstName: singles.firstName, lastName: singles.lastName, email: singles.email })
-          .from(singles).where(eq(singles.questionnaireToken, input.token)).limit(1);
-        if (!single) throw new TRPCError({ code: "NOT_FOUND", message: "פרופיל לא נמצא" });
-        const { profileUpdateRequests } = await import("../drizzle/schema");
-        // Cancel any existing pending request
-        await db.delete(profileUpdateRequests).where(
-          and(eq(profileUpdateRequests.singleId, single.id), eq(profileUpdateRequests.status, "pending"))
-        );
-        const { photoUrl, ...otherChanges } = input.changes;
-        await db.insert(profileUpdateRequests).values({
-          singleId: single.id,
-          changesJson: JSON.stringify(otherChanges),
-          pendingPhotoUrl: photoUrl ?? null,
-          status: "pending",
-          createdAt: Date.now(),
-        });
-        // notifyOwner removed — profile update requests no longer send email/push
-        // (was: notifyOwner with title 'בקשת עדכון פרופיל')
-        return { success: true };
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "לא ניתן לשמור את בקשת העדכון כרגע" });
+        return submitProfileUpdateRequest(db, input.token, input.changes, input.expectedPending);
       }),
     // Get pending request for a single (by token)
     getMyPending: publicProcedure
-      .input(z.object({ token: z.string() }))
+      .input(z.object({ token: z.string().min(1).max(64) }))
       .query(async ({ input }) => {
         const db = await getDb();
-        if (!db) return null;
-        const [single] = await db.select({ id: singles.id }).from(singles)
-          .where(eq(singles.questionnaireToken, input.token)).limit(1);
-        if (!single) return null;
+        if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "לא ניתן לבדוק את בקשת העדכון כרגע" });
+        const rows = await db.select({ id: singles.id, questionnaireToken: singles.questionnaireToken }).from(singles)
+          .where(eq(singles.questionnaireToken, input.token)).limit(2);
+        if (rows.length !== 1 || rows[0].questionnaireToken !== input.token) throw new TRPCError({ code: "UNAUTHORIZED", message: "יש להיכנס דרך הקישור האישי התקין" });
+        const single = rows[0];
         const { profileUpdateRequests } = await import("../drizzle/schema");
         const [req] = await db.select().from(profileUpdateRequests)
           .where(and(eq(profileUpdateRequests.singleId, single.id), eq(profileUpdateRequests.status, "pending")))
@@ -7997,47 +7965,14 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         const db = await getDb();
         if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
         const { profileUpdateRequests } = await import("../drizzle/schema");
-        const [req] = await db.select().from(profileUpdateRequests)
+        const [reference] = await db.select({ singleId: profileUpdateRequests.singleId }).from(profileUpdateRequests)
           .where(eq(profileUpdateRequests.id, input.requestId)).limit(1);
-        if (!req) throw new TRPCError({ code: "NOT_FOUND" });
-        if (input.action === "approve") {
-          const changes = JSON.parse(req.changesJson || "{}");
-          const updateData: Record<string, unknown> = {};
-          if (changes.height !== undefined) updateData.height = changes.height;
-          if (changes.education !== undefined) updateData.education = changes.education;
-          if (changes.religiosity !== undefined) updateData.religiosity = changes.religiosity;
-          if (changes.occupation !== undefined) updateData.occupation = changes.occupation;
-          if (changes.aboutMe !== undefined) updateData.about = changes.aboutMe;
-          if (changes.partnerDescription !== undefined) updateData.partnerDescription = changes.partnerDescription;
-          if (changes.city !== undefined) updateData.city = changes.city;
-          if (changes.maritalStatus !== undefined) updateData.maritalStatus = changes.maritalStatus;
-          if (changes.wantsChildren !== undefined) updateData.wantsKids = changes.wantsChildren;
-          if (changes.hasChildren !== undefined) updateData.hasKids = changes.hasChildren;
-          if (changes.numberOfChildren !== undefined) updateData.numKids = changes.numberOfChildren;
-          if (changes.hasPets !== undefined) updateData.hasPets = changes.hasPets;
-          if (changes.petType !== undefined) updateData.petType = changes.petType;
-          if (changes.acceptsPets !== undefined) updateData.acceptsPets = changes.acceptsPets;
-          if (changes.locationFlexibility !== undefined) updateData.locationFlexibility = changes.locationFlexibility;
-          if (changes.minAgePreference !== undefined) updateData.minAgePreference = changes.minAgePreference;
-          if (changes.maxAgePreference !== undefined) updateData.maxAgePreference = changes.maxAgePreference;
-          if (changes.minHeightPreference !== undefined) updateData.minHeightPreference = changes.minHeightPreference;
-          if (changes.maxHeightPreference !== undefined) updateData.maxHeightPreference = changes.maxHeightPreference;
-          if (changes.partnerReligiosity !== undefined) updateData.partnerReligiosity = changes.partnerReligiosity;
-          if (changes.stepParentOpenness !== undefined) updateData.stepParentOpenness = changes.stepParentOpenness;
-          if (changes.relationshipPace !== undefined) updateData.relationshipPace = changes.relationshipPace;
-          if (req.pendingPhotoUrl) updateData.photoUrl = req.pendingPhotoUrl;
-          if (Object.keys(updateData).length > 0) {
-            await db.update(singles).set(updateData).where(eq(singles.id, req.singleId));
-            await notifyRegistrationCompletionIfWatched(req.singleId)
-              .catch(() => console.error("[profileUpdates.review] Owner registration reminder failed"));
-          }
-        }
-        await db.update(profileUpdateRequests).set({
-          status: input.action === "approve" ? "approved" : "rejected",
-          adminNote: input.adminNote ?? null,
-          reviewedAt: Date.now(),
-        }).where(eq(profileUpdateRequests.id, input.requestId));
-        return { success: true };
+        if (!reference) throw new TRPCError({ code: "NOT_FOUND" });
+        const result = await reviewProfileUpdateRequest(db, input);
+        // Existing staff-only registration reminder runs after the profile and request commit together.
+        if (input.action === "approve") await notifyRegistrationCompletionIfWatched(reference.singleId)
+          .catch(() => console.error("[profileUpdates.review] Owner registration reminder failed"));
+        return result;
       }),
   }),
 

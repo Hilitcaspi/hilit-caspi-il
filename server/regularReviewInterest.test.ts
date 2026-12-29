@@ -17,6 +17,8 @@ vi.mock("./vibrate", () => ({ sendSMS: forbidden.sms, sendSMSDetailed: forbidden
 
 import { readRegularReviewInterests, saveRegularReviewInterest } from "./regularReviewInterest";
 import { getCrmMatchDetails, getCrmMatchIndex } from "./crmMatchReadModel";
+import { initialReviewCandidateRef } from "./initialReviewReference";
+import { initialReviewInterestKey } from "./initialReviewInterest";
 
 const NOW = 1796983200000;
 const dialect = new MySqlDialect();
@@ -302,5 +304,85 @@ describe("actual CRM staff review-interest projection", () => {
       expect(line).not.toMatch(/onClick|mutation|trpc|approvedBy|token.*UsedAt/);
     }
     expect(source).not.toMatch(/trpc\.[^\n]*[Rr]eviewInterest/);
+  });
+});
+
+describe("initial candidate interest remains visible in the existing staff projection", () => {
+  beforeEach(() => vi.stubEnv("JWT_SECRET", "synthetic-initial-review-test-secret"));
+  afterEach(() => vi.unstubAllEnvs());
+  const initialKey = (ownerId: number, otherId: number) =>
+    initialReviewInterestKey(ownerId, initialReviewCandidateRef(ownerId, otherId));
+
+  it("combines legacy and initial keys in one exact read, retaining the first timestamp", async () => {
+    const ref = initialReviewCandidateRef(101, 202);
+    const { db, statements } = ledgerDb([
+      [key(71, 101), NOW - 100], [initialKey(101, 202), NOW],
+      [initialKey(202, 101), NOW + 1], [initialKey(303, 202), NOW + 2],
+    ]);
+    expect(await readRegularReviewInterests(db, [{ matchId: 71, singleId: 101, candidateRef: ref }]))
+      .toEqual(new Map([["71:101", NOW - 100]]));
+    expect(statements).toHaveLength(1);
+    expect(statements[0].params).toEqual([key(71, 101), initialKey(101, 202)]);
+    expect(statements[0].sql).not.toMatch(/LIKE|INSERT|UPDATE|DELETE/);
+  });
+
+  it("projects a pair-scoped interest onto later draft rows without losing duplicate-pair targets", async () => {
+    const ref = initialReviewCandidateRef(101, 202);
+    const { db, statements } = ledgerDb([[initialKey(101, 202), NOW]]);
+    expect(await readRegularReviewInterests(db, [
+      { matchId: 71, singleId: 101, candidateRef: ref },
+      { matchId: 72, singleId: 101, candidateRef: ref },
+      { matchId: 71, singleId: 101, candidateRef: ref },
+    ])).toEqual(new Map([["71:101", NOW], ["72:101", NOW]]));
+    expect(statements).toHaveLength(1);
+    expect(statements[0].params).toEqual([key(71, 101), initialKey(101, 202), key(72, 101)]);
+    expect(db.insert).not.toHaveBeenCalled();
+  });
+
+  it("ignores foreign-owner and foreign-counterpart keys even when returned by the store", async () => {
+    const { db } = ledgerDb();
+    db.execute.mockResolvedValueOnce([[
+      { message_key: initialKey(202, 101), created_at: NOW },
+      { message_key: initialKey(303, 202), created_at: NOW },
+      { message_key: initialKey(101, 303), created_at: NOW },
+    ], []]);
+    expect(await readRegularReviewInterests(db, [{
+      matchId: 71, singleId: 101, candidateRef: initialReviewCandidateRef(101, 202),
+    }])).toEqual(new Map());
+  });
+
+  it("rejects malformed references before SQL", async () => {
+    const { db } = ledgerDb();
+    await expect(readRegularReviewInterests(db, [{ matchId: 71, singleId: 101, candidateRef: "rr1_invalid" }]))
+      .rejects.toThrow("STALE");
+    expect(db.execute).not.toHaveBeenCalled();
+  });
+
+  it("shows initial interest on the correct side of actual CRM index rows with the existing query count", async () => {
+    const { db, statements } = staffDb([match(71)], [
+      [initialKey(101, 202), NOW], [initialKey(202, 303), NOW + 1], [initialKey(303, 202), NOW + 2],
+    ]);
+    const [row] = await getCrmMatchIndex(db);
+    expect(row.singleAReviewInterestAt).toBe(NOW);
+    expect(row).not.toHaveProperty("singleBReviewInterestAt");
+    expect(row.approvedByA).toBe(false); expect(row.approvedByB).toBe(false);
+    expect(row.status).toBe("pending"); expect(row.proposedAt).toBeNull();
+    expect(db.select).toHaveBeenCalledTimes(4); expect(db.execute).toHaveBeenCalledTimes(2);
+    expect(statements[0].params).toEqual([
+      key(71, 101), initialKey(101, 202), key(71, 202), initialKey(202, 101),
+    ]);
+    expect(row).not.toHaveProperty("candidateRef");
+    for (const operation of [db.insert, db.update, db.delete]) expect(operation).not.toHaveBeenCalled();
+  });
+
+  it("loads both initial interests into actual full details without changing approval or delivery", async () => {
+    const { db } = staffDb([match(71)], [[initialKey(101, 202), NOW], [initialKey(202, 101), NOW + 1]], true);
+    const row = await getCrmMatchDetails(db, 71);
+    expect(row?.singleAReviewInterestAt).toBe(NOW);
+    expect(row?.singleBReviewInterestAt).toBe(NOW + 1);
+    expect(row?.approvedByA).toBe(false); expect(row?.approvedByB).toBe(false);
+    expect(row?.proposedAt).toBeNull(); expect(row?.status).toBe("pending");
+    expect(db.select).toHaveBeenCalledTimes(4); expect(db.execute).toHaveBeenCalledTimes(2);
+    for (const operation of [db.insert, db.update, db.delete]) expect(operation).not.toHaveBeenCalled();
   });
 });

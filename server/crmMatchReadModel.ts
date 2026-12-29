@@ -7,6 +7,7 @@ import { matchScoringProfileColumns } from "./advancedMatchRanking";
 import type { MatchAnswer } from "../shared/matchmakingTypes";
 import { parseMatchOutcomeNotes } from "./matchOutcome";
 import { readRegularReviewInterests } from "./regularReviewInterest";
+import { initialReviewCandidateRef } from "./initialReviewReference";
 import type { getDb } from "./db";
 import { emptyClickGoldTracking, loadClickGoldMatchTracking, type ClickGoldMatchTracking } from "./clickGoldTracking";
 
@@ -118,7 +119,12 @@ async function loadIndexInputs(db: Db, ids: number[]): Promise<MatchScoreInputs>
 function reviewInterestPairs(rows: Match[]) {
   return rows.flatMap(row => [row.singleAId, row.singleBId]
     .filter(singleId => Number.isSafeInteger(row.id) && row.id > 0 && Number.isSafeInteger(singleId) && singleId > 0)
-    .map(singleId => ({ matchId: row.id, singleId })));
+    .map(singleId => {
+      const otherId = singleId === row.singleAId ? row.singleBId : row.singleAId;
+      const candidateRef = process.env.JWT_SECRET && Number.isSafeInteger(otherId) && otherId > 0 && otherId !== singleId
+        ? initialReviewCandidateRef(singleId, otherId) : undefined;
+      return { matchId: row.id, singleId, candidateRef };
+    }));
 }
 
 function goldMatchIds(rows: Match[]) {
