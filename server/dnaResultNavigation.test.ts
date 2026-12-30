@@ -38,14 +38,16 @@ describe("DNA result navigation", () => {
     expect(exampleGuards).toHaveLength(1);
     expect(quiz).toContain('registration_recovery_prefill');
   });
-  it("links to the existing meeting and keeps the WhatsApp redirect", () => {
-    expect(quiz).toContain('href="/single-session"');
+  it("keeps only the database service offer and the WhatsApp redirect", () => {
+    expect(quiz).not.toContain('href="/single-session"');
+    expect(quiz).not.toContain("DnaPersonalMatchmakingOffer");
+    expect(quiz).not.toContain('href="/personal-matchmaking');
     expect(quiz).toContain('href="https://hilitcaspi.com/api/wa/site"');
     expect(quiz).not.toContain('href="/coaching"');
     expect(quiz).not.toContain("מילאת את השאלון + תשלום דמי רישום");
   });
   it("uses first-party CTA metadata rather than invented internal acquisition tags", () => {
-    expect(quiz).toContain('eventType: "intro_meeting_click"');
+    expect(quiz).not.toContain('eventType: "intro_meeting_click"');
     expect(quiz).toContain('eventType: "whatsapp_click"');
     expect(quiz).toContain('eventType: "database_cta"');
     expect(quiz).not.toMatch(/utmSource:\s*["'](?:dna|site|internal)["']/);

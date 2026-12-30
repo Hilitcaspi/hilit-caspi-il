@@ -963,34 +963,7 @@ export default function DnaQuiz() {
           </motion.div>
 
           {returnTo !== "join" && <>
-          {/* Recommended meeting: a separate purchase, not part of database entry. */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.6 }}
-            data-testid="dna-result-meeting-offer"
-            aria-labelledby="dna-meeting-offer-title"
-            className="rounded-3xl bg-[#ffe27c] p-6 text-right text-[#191265]"
-          >
-            <span className="inline-block rounded-full bg-[#191265] px-3 py-1.5 text-xs font-bold text-white">שדרוג מומלץ · פגישה אישית איתי</span>
-            <div className="mt-4 flex items-center gap-3">
-              <img src="/manus-storage/hilit-dna-profile-240_2633cb2b.webp" alt="הילית כספי" width={64} height={64} loading="lazy" decoding="async" className="h-16 w-16 shrink-0 rounded-full object-cover object-[center_20%]" />
-              <h3 id="dna-meeting-offer-title" className="text-xl font-black leading-snug">בואו נדייק יחד את הזוגיות שאתם רוצים</h3>
-            </div>
-            <p className="mb-4 mt-3 text-sm leading-7 text-[#191265]/85">בפגישה אישית של 60 דקות איתי, הילית כספי, נגדיר את הזוגיות הרצויה ואת ההעדפות החשובות לכם. פגישה אחת, בלי התחייבות לתהליך ליווי.</p>
-            <p className="mb-4 text-sm font-bold">הפגישה נרכשת בנפרד ואינה כלולה בהצטרפות למאגר.</p>
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div><p className="text-2xl font-black">500 ₪</p><p className="mt-1 text-xs text-[#191265]/75">פגישה אישית · 60 דקות</p></div>
-              <a
-                href="/single-session"
-                onClick={() => track({ eventType: "intro_meeting_click", page: "/dna-quiz", metadata: { placement: "result_meeting", product: "session" } })}
-                data-testid="dna-result-meeting-cta"
-                className="inline-flex min-h-12 items-center justify-center rounded-2xl bg-[#191265] px-6 py-3 text-sm font-black text-white transition-colors hover:bg-[#1800ad] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#191265]"
-              >לפרטים ולקביעת פגישה</a>
-            </div>
-          </motion.div>
-
-          {/* Secondary content does not compete with the two service offers. */}
+          {/* Supporting content keeps the database as the only service offer. */}
           <div className="rounded-2xl border border-[#e5dfec] bg-white/60 px-5 py-4 text-right">
             <p className="text-sm font-bold text-[#191265]">רוצים גם תוכן וטיפים לזוגיות?</p>
             <a
