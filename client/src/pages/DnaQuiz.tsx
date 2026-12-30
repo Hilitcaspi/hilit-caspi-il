@@ -14,7 +14,6 @@ import { trackLead } from "@/lib/metaPixel";
 import { gaGenerateLead, gaQuizComplete } from "@/lib/ga";
 import { getFirstTouchAcquisition, getLastUtmAcquisition } from "@/lib/acquisitionTracking";
 import DnaResultProfileCard from "@/components/DnaResultProfileCard";
-import DnaPersonalMatchmakingOffer from "@/components/DnaPersonalMatchmakingOffer";
 import { track } from "@/lib/track";
 import { buildDnaJoinReturnHref } from "@shared/dnaResultNavigation";
 import {
@@ -991,14 +990,7 @@ export default function DnaQuiz() {
             </div>
           </motion.div>
 
-          {/* Click is a distinct full service below the database and meeting. */}
-          <DnaPersonalMatchmakingOffer onContinue={() => track({
-            eventType: "product_click",
-            page: "/dna-quiz",
-            metadata: { placement: "result_personal_matchmaking", product: "personal_matchmaking", destination: "personal-matchmaking", from: "dna_result" },
-          })}/>
-
-          {/* Secondary content does not compete with the three service offers. */}
+          {/* Secondary content does not compete with the two service offers. */}
           <div className="rounded-2xl border border-[#e5dfec] bg-white/60 px-5 py-4 text-right">
             <p className="text-sm font-bold text-[#191265]">רוצים גם תוכן וטיפים לזוגיות?</p>
             <a

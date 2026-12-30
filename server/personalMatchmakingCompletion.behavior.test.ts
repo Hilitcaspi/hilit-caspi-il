@@ -26,10 +26,11 @@ function harness(overrides: Record<string, unknown> = {}) {
     isPaid: true, isActive: false, isSeed: false, market: "il", questionnaireCompletedAt: null, age: 30, gender: "female", city: "Synthetic", dnaType: "anchor", photoUrl: "photo", ...overrides };
   const writes: any[] = [];
   const db = {
-    select: vi.fn(() => ({ from: () => ({ where: () => ({ limit: async () => [profile] }) }) })),
+    select: vi.fn(() => ({ from: () => ({ where: () => ({ limit: () => Object.assign(Promise.resolve([profile]), { for: async () => [profile] }) }) }) })),
     update: vi.fn((table: unknown) => ({ set: (values: any) => ({ where: async () => { writes.push({ table, values }); if (table === singles) Object.assign(profile, values); return [{ affectedRows: 1 }]; } }) })),
     delete: vi.fn(() => ({ where: async () => [{ affectedRows: 1 }] })),
     insert: vi.fn(() => ({ values: async () => [{ insertId: 1 }] })),
+    transaction: async (work: (tx: any) => Promise<any>) => work(db),
   };
   mocks.getDb.mockResolvedValue(db);
   const ctx = { user: null, req: { protocol: "https", headers: {} }, res: {} } as TrpcContext;

@@ -1,9 +1,11 @@
+// @vitest-environment jsdom
 import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DnaQuiz from "./DnaQuiz";
 import PersonalMatchmakingSales from "./PersonalMatchmakingSales";
+import DnaPersonalMatchmakingOffer from "../components/DnaPersonalMatchmakingOffer";
 import { personalMatchmakingQuoteInput } from "../lib/personalMatchmakingCheckout";
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   wallet: vi.fn(),
   submit: vi.fn(),
   createLead: vi.fn(),
+  dnaType: "leader" as "leader" | "romantic" | "free_spirit" | "anchor",
 }));
 vi.mock("wouter", async () => {
   const React = await import("react");
@@ -40,7 +43,7 @@ vi.mock("@/lib/trpc", () => ({ trpc: {
     isPending: false,
     mutate: (input: any) => {
       mocks.submit(input);
-      options.onSuccess({ dnaType: "leader", scores: { leader: 25, romantic: 5, free_spirit: 5, anchor: 5 } });
+      options.onSuccess({ dnaType: mocks.dnaType, scores: { leader: 25, romantic: 5, free_spirit: 5, anchor: 5 } });
     },
   }) } },
 } }));
@@ -80,6 +83,7 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/dna-quiz");
   window.sessionStorage.clear();
   mocks.search = "";
+  mocks.dnaType = "leader";
   mocks.createLead.mockResolvedValue({ id: 1 });
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -90,6 +94,7 @@ afterEach(async () => {
   host.remove();
   expect(forbiddenNetwork).not.toHaveBeenCalled();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 async function render(Component: React.ComponentType) {
   await act(async () => root.render(createElement(Component)));
@@ -116,16 +121,16 @@ async function answerQuiz(gender = "female") {
 async function submitCapture() {
   await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
 }
-async function finishQuiz(gender = "female") {
+async function finishQuiz(gender = "female", contact = { name: "אדם בדיקה", email: "synthetic@example.test", phone: "0500000000" }) {
   await answerQuiz(gender);
-  await fill('[data-testid="dna-capture-name"]', "אדם בדיקה");
-  await fill('[data-testid="dna-capture-email"]', "synthetic@example.test");
-  await fill('[data-testid="dna-capture-phone"]', "0500000000");
+  await fill('[data-testid="dna-capture-name"]', contact.name);
+  await fill('[data-testid="dna-capture-email"]', contact.email);
+  await fill('[data-testid="dna-capture-phone"]', contact.phone);
   await click('[data-testid="dna-capture-consent"]');
   await submitCapture();
 }
 
-describe("DNA result hierarchy: main database, recommended meeting, separate full Click service", () => {
+describe("Israeli DNA result hierarchy: main database, then recommended meeting only", () => {
   it.each(["female", "male"])("shows clear products in order after all 20 answers and capture for %s", async gender => {
     await render(DnaQuiz);
     expect(host.querySelector('[data-testid="dna-result-personal-matchmaking-offer"]')).toBeNull();
@@ -144,7 +149,13 @@ describe("DNA result hierarchy: main database, recommended meeting, separate ful
     const meeting = host.querySelector('[data-testid="dna-result-meeting-cta"]')!;
     const databaseCard = host.querySelector('[data-testid="dna-result-database-offer"]')!;
     const meetingCard = host.querySelector('[data-testid="dna-result-meeting-offer"]')!;
-    const third = host.querySelector('[data-testid="dna-result-personal-matchmaking-offer"]')!;
+    expect(host.querySelectorAll('[data-testid="dna-result-database-offer"], [data-testid="dna-result-meeting-offer"], [data-testid="dna-result-personal-matchmaking-offer"]')).toHaveLength(2);
+    expect(host.querySelector('[data-testid="dna-result-personal-matchmaking-offer"]')).toBeNull();
+    expect(host.querySelector('[data-testid="dna-result-personal-matchmaking-cta"]')).toBeNull();
+    expect(host.querySelector('a[href*="personal-matchmaking"]')).toBeNull();
+    expect(host.textContent).not.toContain("קליק אישי");
+    expect(host.firstElementChild?.getAttribute("dir")).toBe("rtl");
+    expect(host.firstElementChild?.className).toContain("font-rubik");
     expect(database).not.toBeNull();
     expect(database.textContent).toBe("אני רוצה להצטרף למאגר");
     expect(databaseCard.querySelector("h3")?.textContent).toBe("הכירו דרך מאגר השידוכים שלי");
@@ -170,44 +181,33 @@ describe("DNA result hierarchy: main database, recommended meeting, separate ful
     expect(meetingCard.textContent).toContain("הפגישה נרכשת בנפרד ואינה כלולה בהצטרפות למאגר");
     expect(meeting.getAttribute("href")).toBe("/single-session");
     expect(databaseCard.nextElementSibling).toBe(meetingCard);
-    expect(meetingCard.nextElementSibling).toBe(third);
     expect(database.compareDocumentPosition(meeting) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(meeting.compareDocumentPosition(third) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(third.className).toContain("border-t");
-    expect(third.className).toContain("pt-8");
-    expect(third.className).toContain("!mt-12");
-    expect(third.querySelector('[data-testid="dna-click-offer-kicker"]')?.textContent).toBe("השירות הכי מלא והכי אישי שלי");
-    expect(third.querySelector("h3")?.textContent).toBe("תנו לי למצוא לכם אהבה");
-    expect(third.querySelectorAll("li")).toHaveLength(3);
-    expect(third.querySelectorAll("li")[0].textContent).toContain("כניסה למאגר השידוכים");
-    expect(third.querySelectorAll("li")[1].textContent).toContain("פגישה אישית של 60 דקות איתי, הילית כספי");
-    expect(third.querySelectorAll("li")[2].textContent).toContain("התחייבות ללפחות 5 הצעות התאמה");
-    expect(third.querySelectorAll("li")[2].textContent).toContain("אני בוחרת אותן אישית עבורכם");
-    expect(third.textContent).toContain("תנו לי למצוא לכם אהבה");
-    expect(third.textContent).toContain("קליק אישי");
-    expect(third.textContent).toContain("60 דקות");
-    expect(third.textContent).toContain("לפחות 5 הצעות");
-    expect(third.textContent).toContain("3 חודשים ממועד הפגישה בפועל");
-    expect(third.textContent).toContain("אם לא הושלמו 5 הצעות בתוך 3 חודשים");
-    expect(third.textContent).toContain("ללא תשלום נוסף עד להשלמת 5 הצעות");
-    expect(third.textContent).toContain("לא ל־5 דייטים או לזוגיות מובטחת");
-    expect(third.textContent).toContain("2,550 ₪");
-    expect(third.textContent).not.toContain("שדרוג מומלץ");
+    // The order is presentation only: the meeting works before any database CTA.
+    expect(meeting.hasAttribute("disabled")).toBe(false);
+    expect(meeting.getAttribute("aria-disabled")).not.toBe("true");
+    meeting.addEventListener("click", event => event.preventDefault());
+    await click('[data-testid="dna-result-meeting-cta"]');
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.track).toHaveBeenLastCalledWith({
+      eventType: "intro_meeting_click", page: "/dna-quiz",
+      metadata: { placement: "result_meeting", product: "session" },
+    });
+    expect(mocks.wallet).not.toHaveBeenCalled();
     const whatsapp = host.querySelector('[data-testid="dna-result-whatsapp-cta"]')!;
-    expect(third.compareDocumentPosition(whatsapp) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(meetingCard.nextElementSibling).toBe(whatsapp.parentElement);
+    expect(meeting.compareDocumentPosition(whatsapp) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(whatsapp.getAttribute("href")).toBe("https://hilitcaspi.com/api/wa/site");
     expect(whatsapp.className).toContain("underline");
     expect(whatsapp.className).not.toContain("w-full");
     const examples = host.querySelector('[data-testid="dna-personal-profile-card"]')!.closest("details")!;
     expect(examples.open).toBe(false);
     expect(whatsapp.compareDocumentPosition(examples) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const cta = host.querySelector<HTMLAnchorElement>('[data-testid="dna-result-personal-matchmaking-cta"]')!;
-    const destination = new URL(cta.href);
-    expect(destination.pathname).toBe("/personal-matchmaking");
-    expect([...destination.searchParams.entries()]).toEqual([["from", "dna_result"]]);
-    cta.addEventListener("click", event => event.preventDefault());
-    await click('[data-testid="dna-result-personal-matchmaking-cta"]');
-    expect(mocks.track).toHaveBeenLastCalledWith(expect.objectContaining({ metadata: expect.objectContaining({ product: "personal_matchmaking", from: "dna_result" }) }));
+    whatsapp.addEventListener("click", event => event.preventDefault());
+    await click('[data-testid="dna-result-whatsapp-cta"]');
+    expect(mocks.track).toHaveBeenLastCalledWith({
+      eventType: "whatsapp_click", page: "/dna-quiz",
+      metadata: { placement: "result_hilit", destination: "quiet_group" },
+    });
     expect(mocks.track.mock.calls.at(-1)![0]).not.toHaveProperty("utmCampaign");
   });
 
@@ -239,6 +239,53 @@ describe("DNA result hierarchy: main database, recommended meeting, separate ful
   });
 
   it.each([
+    { dnaType: "leader", femaleLabel: "המנהיגה הממגנטת", maleLabel: "המנהיג הממגנט" },
+    { dnaType: "romantic", femaleLabel: "הרומנטיקנית העמוקה", maleLabel: "הרומנטיקן העמוק" },
+    { dnaType: "free_spirit", femaleLabel: "הרוח החופשית", maleLabel: "הרוח החופשית" },
+    { dnaType: "anchor", femaleLabel: "העוגן היציב", maleLabel: "העוגן היציב" },
+  ] as const)("preserves encoded contact details and returned $dnaType for both genders and existing database CTAs", async result => {
+    for (const gender of ["female", "male"] as const) {
+      mocks.dnaType = result.dnaType;
+      const contact = {
+        name: 'שירה&<בדיקה> "קשר+אהבה" כהן',
+        email: "synthetic+tag&not_a_param=1@example.test",
+        phone: "0500000000",
+      };
+      await render(DnaQuiz);
+      await finishQuiz(gender, contact);
+      const sessionId = mocks.submit.mock.calls.at(-1)![0].sessionId;
+      expect(mocks.createLead).toHaveBeenLastCalledWith(expect.objectContaining({ ...contact, gender, quizSessionId: sessionId }));
+      expect(mocks.submit).toHaveBeenLastCalledWith(expect.objectContaining({ gender, sessionId }));
+      const profile = host.querySelector('[data-testid="dna-personal-profile-card"]')!;
+      expect(profile.querySelector("h2")?.textContent).toBe(`${contact.name.split(/\s+/)[0]},`);
+      expect(profile.textContent).toContain(gender === "female" ? result.femaleLabel : result.maleLabel);
+      expect(profile.textContent).toContain(gender === "female" ? "גברים שרוצים" : "נשים שרוצות");
+      expect(profile.querySelector("בדיקה")).toBeNull();
+      expect(host.querySelector('[data-testid="dna-result-personal-matchmaking-offer"]')).toBeNull();
+      expect(host.querySelector("h1")?.textContent).toBe(gender === "female" ? result.femaleLabel : result.maleLabel);
+      for (const [selector, placement] of [
+        ['[data-testid="dna-generic-result-cta"]', "main_result"],
+        ['[data-testid="dna-profile-card-cta"]', "profile_card"],
+      ]) {
+        if (placement === "profile_card") await click("details summary");
+        await click(selector);
+        const href = mocks.navigate.mock.calls.at(-1)![0];
+        const destination = new URL(href, window.location.origin);
+        expect(destination.pathname).toBe("/join");
+        expect([...destination.searchParams.entries()]).toEqual([["dna", result.dnaType], ["gender", gender], ["session", sessionId]]);
+        expect(destination.searchParams.has("not_a_param")).toBe(false);
+        expect(href).not.toContain("synthetic");
+        expect(href).not.toContain("0500000000");
+        expect(decodeURIComponent(href)).not.toContain("שירה");
+        expect(JSON.parse(window.sessionStorage.getItem("registration_recovery_prefill")!)).toEqual({ ...contact, sessionId, savedAt: expect.any(Number) });
+        expect(mocks.track).toHaveBeenLastCalledWith({ eventType: "database_cta", page: "/dna-quiz", metadata: { placement, product: "database", destination: "join" } });
+      }
+      await act(async () => root.unmount());
+      root = createRoot(host);
+    }
+  });
+
+  it.each([
     { name: "", email: "synthetic@example.test", phone: "0500000000", consent: true, error: "נא למלא את כל השדות" },
     { name: "אדם בדיקה", email: "", phone: "0500000000", consent: true, error: "נא למלא את כל השדות" },
     { name: "אדם בדיקה", email: "synthetic@example.test", phone: "", consent: true, error: "נא למלא את כל השדות" },
@@ -259,10 +306,11 @@ describe("DNA result hierarchy: main database, recommended meeting, separate ful
     expect(host.querySelector('[data-testid="dna-result-personal-matchmaking-offer"]')).toBeNull();
   });
 
-  it("keeps the embedded join-return flow focused without a new sales diversion", async () => {
-    mocks.search = "?return_to=join&free_token=synthetic-token";
+  it.each(["female", "male"])("keeps the %s embedded join-return flow focused without a new sales diversion", async gender => {
+    const freeToken = "synthetic+token&not_a_param=? שלום";
+    mocks.search = `?${new URLSearchParams({ return_to: "join", free_token: freeToken })}`;
     await render(DnaQuiz);
-    await finishQuiz();
+    await finishQuiz(gender);
     expect(host.textContent).toContain("הזן את התוצאה שלי וחזור לטופס");
     expect(host.querySelector('[data-testid="dna-generic-result-cta"]')).toBeNull();
     expect(host.querySelector('[data-testid="dna-november-result-cta"]')).toBeNull();
@@ -274,10 +322,30 @@ describe("DNA result hierarchy: main database, recommended meeting, separate ful
     const destination = new URL(mocks.navigate.mock.calls[0][0], window.location.origin);
     expect(destination.pathname).toBe("/join");
     expect([...destination.searchParams.entries()]).toEqual([
-      ["free_token", "synthetic-token"], ["dna", "leader"], ["gender", "female"],
+      ["free_token", freeToken], ["dna", "leader"], ["gender", gender],
       ["session", mocks.submit.mock.calls[0][0].sessionId],
     ]);
     expect(mocks.track).not.toHaveBeenCalled();
+  });
+
+  it.each(["female", "male"])("keeps the %s embedded popup postMessage, same-origin target and close behavior", async gender => {
+    mocks.search = "?return_to=join";
+    const opener = { closed: false, postMessage: vi.fn() };
+    vi.stubGlobal("opener", opener);
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    await render(DnaQuiz);
+    await finishQuiz(gender);
+    await click('[data-testid="dna-result-join-return"] button');
+    expect(opener.postMessage).toHaveBeenCalledTimes(1);
+    expect(opener.postMessage).toHaveBeenCalledWith({
+      type: "DNA_RESULT", dnaType: "leader", gender,
+      sessionId: mocks.submit.mock.calls[0][0].sessionId,
+    }, window.location.origin);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(mocks.track).not.toHaveBeenCalled();
+    expect(host.querySelector('[data-testid="dna-result-meeting-offer"]')).toBeNull();
+    expect(host.querySelector('[data-testid="dna-result-personal-matchmaking-offer"]')).toBeNull();
   });
 
   it("does not manufacture a completed result from an untrusted result query", async () => {
@@ -285,6 +353,38 @@ describe("DNA result hierarchy: main database, recommended meeting, separate ful
     await render(DnaQuiz);
     expect(host.querySelector('[data-testid="dna-gender-male"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="dna-result-personal-matchmaking-offer"]')).toBeNull();
+  });
+});
+
+describe("Click offer remains reusable outside the DNA result", () => {
+  it("renders the unchanged full-service offer and still invokes its onContinue prop", async () => {
+    const onContinue = vi.fn();
+    await act(async () => root.render(createElement(DnaPersonalMatchmakingOffer, { onContinue })));
+    const third = host.querySelector('[data-testid="dna-result-personal-matchmaking-offer"]')!;
+    expect(third.className).toContain("border-t");
+    expect(third.className).toContain("pt-8");
+    expect(third.className).toContain("!mt-12");
+    expect(third.querySelector('[data-testid="dna-click-offer-kicker"]')?.textContent).toBe("השירות הכי מלא והכי אישי שלי");
+    expect(third.querySelector("h3")?.textContent).toBe("תנו לי למצוא לכם אהבה");
+    expect(third.querySelectorAll("li")).toHaveLength(3);
+    expect(third.querySelectorAll("li")[0].textContent).toContain("כניסה למאגר השידוכים");
+    expect(third.querySelectorAll("li")[1].textContent).toContain("פגישה אישית של 60 דקות איתי, הילית כספי");
+    expect(third.querySelectorAll("li")[2].textContent).toContain("התחייבות ללפחות 5 הצעות התאמה");
+    expect(third.querySelectorAll("li")[2].textContent).toContain("אני בוחרת אותן אישית עבורכם");
+    expect(third.textContent).toContain("קליק אישי");
+    expect(third.textContent).toContain("3 חודשים ממועד הפגישה בפועל");
+    expect(third.textContent).toContain("אם לא הושלמו 5 הצעות בתוך 3 חודשים");
+    expect(third.textContent).toContain("ללא תשלום נוסף עד להשלמת 5 הצעות");
+    expect(third.textContent).toContain("לא ל־5 דייטים או לזוגיות מובטחת");
+    expect(third.textContent).toContain("2,550 ₪");
+    expect(third.textContent).not.toContain("שדרוג מומלץ");
+    const cta = host.querySelector<HTMLAnchorElement>('[data-testid="dna-result-personal-matchmaking-cta"]')!;
+    const destination = new URL(cta.href);
+    expect(destination.pathname).toBe("/personal-matchmaking");
+    expect([...destination.searchParams.entries()]).toEqual([["from", "dna_result"]]);
+    cta.addEventListener("click", event => event.preventDefault());
+    await click('[data-testid="dna-result-personal-matchmaking-cta"]');
+    expect(onContinue).toHaveBeenCalledTimes(1);
   });
 });
 

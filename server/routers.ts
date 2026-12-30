@@ -2836,6 +2836,13 @@ export const appRouter = router({
           }
           await notifyRegistrationCompletionIfWatched(profile.id)
             .catch(() => console.error("[updateMissingFields] Owner registration reminder failed"));
+          // Only a NEW post-activation completion may become ready here. Never
+          // backfill old completed profiles or treat updatedAt as completion.
+          if (profile.email && profile.questionnaireCompletedAt) {
+            const { sendRegistrationWelcomeOnce } = await import("./registrationWelcome");
+            await sendRegistrationWelcomeOnce({ singleId: profile.id, email: profile.email, completedAt: profile.questionnaireCompletedAt })
+              .catch(() => console.error("[updateMissingFields] Registration welcome deferred; no automatic retry"));
+          }
         }
 
         return { success: true, updatedFields: Object.keys(patchData).filter(k => k !== "updatedAt") };
@@ -2975,15 +2982,6 @@ export const appRouter = router({
           }
         }
 
-        // Save answers
-        await db.delete(matchmakingAnswers).where(eq(matchmakingAnswers.singleId, profile.id));
-        await db.insert(matchmakingAnswers).values({
-          singleId: profile.id,
-          answersJson: JSON.stringify(input.answers),
-          completedAt: now,
-          updatedAt: now,
-        });
-
         // Extract smoking data from the two dedicated smoking questions
         const smokingStatusAnswer = input.answers.find(a => a.qId === "q_smoking_status");
         const smokingPrefAnswer   = input.answers.find(a => a.qId === "q_smoking_pref");
@@ -3005,16 +3003,27 @@ export const appRouter = router({
         const smokingPreference = smokingPrefAnswer && typeof smokingPrefAnswer.myAnswer === "number"
           ? SMOKING_PREF_MAP[smokingPrefAnswer.myAnswer] ?? null
           : null;
-        // Activate the single
-        await db.update(singles)
-          .set({
+        // Serialize the native completion and commit answers + activation
+        // together. Concurrent requests must not create duplicate answer rows
+        // or overwrite the original completion evidence before welcome claims.
+        const savedCompletion = await db.transaction(async tx => {
+          const [current] = await tx.select().from(singles).where(eq(singles.id, profile.id)).limit(1).for("update");
+          if (!current || current.questionnaireToken !== input.token) throw new TRPCError({ code: "NOT_FOUND", message: "קישור לא תקין" });
+          if (!current.isPaid) throw new TRPCError({ code: "FORBIDDEN", message: "התשלום טרם אושר. אנא צרו קשר עם הילית." });
+          if (current.questionnaireCompletedAt) return false;
+          await tx.delete(matchmakingAnswers).where(eq(matchmakingAnswers.singleId, profile.id));
+          await tx.insert(matchmakingAnswers).values({ singleId: profile.id, answersJson: JSON.stringify(input.answers), completedAt: now, updatedAt: now });
+          const updated = await tx.update(singles).set({
             isActive: true,
             questionnaireCompletedAt: now,
             updatedAt: now,
             ...(smokingStatus ? { smokingStatus } : {}),
             ...(smokingPreference ? { smokingPreference } : {}),
-          })
-          .where(eq(singles.id, profile.id));
+          }).where(eq(singles.id, profile.id));
+          if (Number((updated as any)?.[0]?.affectedRows ?? (updated as any)?.affectedRows ?? 0) !== 1) throw new Error("questionnaire_completion_save_unconfirmed");
+          return true;
+        });
+        if (!savedCompletion) return { singleId: profile.id, success: true, alreadyCompleted: true };
 
         const { ensureDatabaseNowMatchTask } = await import("./databaseNowFulfillment");
         await ensureDatabaseNowMatchTask({
@@ -3032,6 +3041,15 @@ export const appRouter = router({
         if (!profile.dnaType) {
           await autoLinkDnaType(db, profile.id, profile.email!, profile.phone ?? undefined)
             .catch(err => console.error("[completeQuestionnaire] autoLinkDnaType failed:", err));
+        }
+
+        // Native durable completion ONLY: the alreadyCompleted branch above
+        // must never enrol historical profiles. Re-read original identity and
+        // full eligibility inside the permanent-claim service; no bearer tracking.
+        if (profile.email) {
+          const { sendRegistrationWelcomeOnce } = await import("./registrationWelcome");
+          await sendRegistrationWelcomeOnce({ singleId: profile.id, email: profile.email, completedAt: now })
+            .catch(() => console.error("[completeQuestionnaire] Registration welcome deferred; saved questionnaire retained"));
         }
 
         // Link only after legitimate completion and persisted photo/DNA updates.

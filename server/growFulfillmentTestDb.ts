@@ -130,6 +130,15 @@ export function createGrowTestDb() {
       touched?.add(name); operations.push({ kind: "update", table: name, query: dialect.sqlToQuery(condition).sql, values: clone(values) });
       return [{ affectedRows: rows.length }];
     }) }) }),
+    delete: (table: any) => ({ where: (condition: SQL) => Promise.resolve().then(() => {
+      const name = getTableName(table);
+      if (name !== "matchmaking_answers" || !condition) throw new Error("Only scoped questionnaire answer deletion is allowed");
+      fail("delete", name);
+      const rows = store().get(name) || [], kept = rows.filter(row => !matches(table, row, condition));
+      store().set(name, kept); touched?.add(name);
+      operations.push({ kind: "delete", table: name, query: dialect.sqlToQuery(condition).sql });
+      return [{ affectedRows: rows.length - kept.length }];
+    }) }),
   });
   let tail = Promise.resolve();
   const db = makeDb(() => data);

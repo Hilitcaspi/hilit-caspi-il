@@ -20,6 +20,7 @@ import { EMAIL_SEQUENCES, renderTemplate, getDnaEmailVars, type JourneyKey } fro
 import crypto from "crypto";
 import { isEmailMarketingSuppressed } from "./emailUnsubscribe";
 import { alignJourneyGender, journeyRecipientGender, loadEmailRecipientGenders, queuedEmailGenderBlockReason, resolveEmailRecipientGender, validEmailGender } from "./emailRecipientGender";
+import { isLegacyRegistrationWelcome } from "./registrationWelcome";
 
 const SITE_BASE = "https://hilitcaspi.com";
 const OPERATIONAL_FIRST_EMAIL_JOURNEYS = new Set<JourneyKey>([
@@ -147,6 +148,9 @@ export async function startJourney({
   paymentAttemptProduct?: string;
   sendFirstImmediately?: boolean;
 }): Promise<void> {
+  // Replaced by native post-questionnaire delivery. CRM status and legacy
+  // registration are not completion evidence; never schedule old stages 1–4.
+  if (isLegacyRegistrationWelcome(journeyKey)) return;
   const db = await getDb();
   if (!db) {
     console.error("[Automation] Database not available");
@@ -404,6 +408,11 @@ async function sendScheduledEmail({
   providedGender?: "female" | "male" | null;
 }): Promise<boolean> {
   if (!db) return false;
+  if (isLegacyRegistrationWelcome(journeyKey)) {
+    await db.update(emailLog).set({ status: "cancelled", errorMessage: "replaced_by_registration_complete_v1", sentAt: null })
+      .where(and(eq(emailLog.id, emailLogId), or(eq(emailLog.status, "pending"), eq(emailLog.status, "processing"))));
+    return false;
+  }
   if (journeyRecipientGender(journeyKey)) {
     const evidence = await resolveEmailRecipientGender(db, email, providedGender);
     const blocked = queuedEmailGenderBlockReason(journeyKey, evidence);
@@ -621,11 +630,18 @@ export async function processPendingEmails(options: { minMarketingGapHours?: num
   }
 
   const pendingGenders = await loadEmailRecipientGenders(db, pending
-    .filter(entry => journeyRecipientGender(entry.journeyKey))
+    .filter(entry => !isLegacyRegistrationWelcome(entry.journeyKey) && journeyRecipientGender(entry.journeyKey))
     .map(entry => entry.recipientEmail));
 
   let sent = 0;
   for (const entry of pending) {
+    // Cancel only encountered pending entries. No bulk rewrite of history,
+    // no reenrolment/backfill and no impact on other journeys.
+    if (isLegacyRegistrationWelcome(entry.journeyKey)) {
+      await db.update(emailLog).set({ status: "cancelled", errorMessage: "replaced_by_registration_complete_v1", sentAt: null })
+        .where(and(eq(emailLog.id, entry.id), eq(emailLog.status, "pending")));
+      continue;
+    }
     const genderBlock = queuedEmailGenderBlockReason(entry.journeyKey,
       pendingGenders.get(entry.recipientEmail.trim().toLowerCase()) || { gender: null, source: "unknown" });
     if (genderBlock) {
