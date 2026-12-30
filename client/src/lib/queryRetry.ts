@@ -16,11 +16,25 @@ function readErrorMessage(error: unknown): string {
   return "";
 }
 
+function isTemporaryHtmlResponseError(error: unknown): boolean {
+  if (error instanceof DOMException && error.name === "AbortError") return false;
+
+  const message = readErrorMessage(error).toLowerCase();
+  return (
+    message.includes("unexpected token '<'") &&
+    message.includes("<!doctype") &&
+    message.includes("not valid json")
+  );
+}
+
 export function isTransientNetworkError(error: unknown): boolean {
   if (error instanceof DOMException && error.name === "AbortError") return false;
 
   const message = readErrorMessage(error).toLowerCase();
-  return TRANSIENT_NETWORK_MESSAGES.some(fragment => message.includes(fragment));
+  return (
+    isTemporaryHtmlResponseError(error) ||
+    TRANSIENT_NETWORK_MESSAGES.some(fragment => message.includes(fragment))
+  );
 }
 
 export function shouldRetryTransientQuery(
@@ -30,6 +44,14 @@ export function shouldRetryTransientQuery(
   return failureCount < 2 && isTransientNetworkError(error);
 }
 
-export function transientQueryRetryDelay(attemptIndex: number): number {
+export function transientQueryRetryDelay(
+  attemptIndex: number,
+  error?: unknown
+): number {
+  // Preview can serve its HTML placeholder until the dev server is ready.
+  // Two retries at 2s and 4s cover startup without retrying indefinitely.
+  if (isTemporaryHtmlResponseError(error)) {
+    return Math.min(2_000 * 2 ** attemptIndex, 4_000);
+  }
   return Math.min(400 * 2 ** attemptIndex, 1_200);
 }
