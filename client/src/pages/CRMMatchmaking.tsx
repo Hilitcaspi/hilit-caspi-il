@@ -1,3 +1,6 @@
+import MatchFollowupFilters from "@/components/MatchFollowupFilters";
+import MatchFollowupActions from "@/components/MatchFollowupActions";
+import { getFollowupTrackingSummary, isActiveFollowupMatch, selectMatchFollowup, type MatchFollowupFilter, type MatchFollowupDetails } from "@shared/matchFollowup";
 import WaitingQueuePagination from "@/components/WaitingQueuePagination";
 import WaitingTreatmentTabs, { waitingTreatmentTitle, type WaitingTreatmentView } from "@/components/WaitingTreatmentTabs";
 import ProfileMatchingDifficultyControl from "@/components/ProfileMatchingDifficultyControl";
@@ -55,7 +58,7 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { AlarmClock, AlertTriangle, Users, Heart, Zap, Copy, RefreshCw, CheckCircle, Clock, XCircle, Send, Gift, Search, X, ChevronDown, BarChart3, Sparkles, MessageSquareText, Command, HeartHandshake, Sun } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { getMatchTrackingSummary, hasMutualYes, isUnsuccessfulMatch, isWaitingForMatchResponses } from "@shared/matchLifecycle";
+import { hasMutualYes, isUnsuccessfulMatch, isWaitingForMatchResponses } from "@shared/matchLifecycle";
 import { wasMatchProposalSent } from "@shared/matchDelivery";
 import { getMatchAvailability, isBlockingMatch } from "@shared/matchAvailability";
 import { LEGACY_MATCH_SCORE_WEIGHTS, MATCH_SCORING_VERSION, MATCH_SCORE_WEIGHTS } from "@shared/matchScoringPolicy";
@@ -486,6 +489,7 @@ export default function CRMMatchmaking() {
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [matchSubTab, setMatchSubTab] = useState<"pending" | "proposed" | "unsuccessful" | "mutual_yes" | "followup" | "click_gold">("pending");
   const [matchSearch, setMatchSearch] = useState("");
+  const [followupFilter, setFollowupFilter] = useState<MatchFollowupFilter>("active");
   const [hideProposed, setHideProposed] = useState(false); // show all singles by default
   const [showOnlyUpdatedThisMonth, setShowOnlyUpdatedThisMonth] = useState(false);
   const [photoUploadSingleId, setPhotoUploadSingleId] = useState<number | null>(null);
@@ -940,11 +944,13 @@ export default function CRMMatchmaking() {
   });
 
   const releaseFromMatch = (trpc.matchmaking as any).releaseFromMatch.useMutation({
-    onSuccess: () => {
-      refetchMatches();
-      refetchSingles();
-      refetchUnmatched();
+    onSuccess: async () => {
       toast.success("ההתאמה הסתיימה ושני הצדדים חזרו למאגר");
+      try {
+        await Promise.all([refetchMatches(), refetchSingles(), refetchUnmatched()]);
+      } catch {
+        toast.warning("השחרור נשמר, אך לא כל הרשימות התרעננו. אפשר לרענן שוב.");
+      }
     },
     onError: (err: any) => toast.error(err?.message || "שגיאה בשחרור מהתאמה"),
   });
@@ -1107,6 +1113,9 @@ export default function CRMMatchmaking() {
     };
   }>).map(match => (
     expandedMatchDetailsQuery.data?.id === match.id
+      && expandedMatchDetailsQuery.data?.singleAId === match.singleAId
+      && expandedMatchDetailsQuery.data?.singleBId === match.singleBId
+      && !expandedMatchDetailsQuery.isError
       && !expandedMatchDetailsQuery.isFetching
       && expandedMatchDetailsQuery.dataUpdatedAt >= matchIndexUpdatedAt
       ? { ...match, ...expandedMatchDetailsQuery.data }
@@ -1203,12 +1212,11 @@ export default function CRMMatchmaking() {
 
   const activeCount = typedSingles.filter(s => s.isActive).length;
   const pendingCount = typedMatches.filter(m => m.status === "pending").length;
-  const mutualYesCount = typedMatches.filter(m => hasMutualYes(m)).length;
-  const activeMutualYesCount = typedMatches.filter(m => hasMutualYes(m) && !m.returnedToPoolAt).length;
-  const releasedMutualYesCount = typedMatches.filter(m => hasMutualYes(m) && Boolean(m.returnedToPoolAt)).length;
+  const followupView = selectMatchFollowup(typedMatches, followupFilter, matchSearch, matchAvailabilityNow);
+  const mutualYesCount = followupView.counts.all;
+  const activeMutualYesCount = followupView.counts.active;
 
   // Match sub-tab counts
-  const now14daysAgo = Date.now() - 14 * 24 * 60 * 60 * 1000;
   // Mutual approval is historical truth. Returning to the pool changes the
   // current tracking state, but never removes the pair from the mutual-yes history.
 
@@ -1262,7 +1270,7 @@ export default function CRMMatchmaking() {
     proposed: typedMatches.filter(m => isWaitingForMatchResponses(m, matchAvailabilityNow)).filter(filterMatchByName),
     unsuccessful: typedMatches.filter(m => isUnsuccessfulMatch(m, matchAvailabilityNow)).filter(filterMatchByName),
     mutual_yes: typedMatches.filter(m => hasMutualYes(m)).filter(filterMatchByName),
-    followup: typedMatches.filter(m => hasMutualYes(m)).filter(filterMatchByName),
+    followup: followupView.items,
     click_gold: typedMatches.filter(m => m.isClickGold && wasMatchProposalSent(m)).filter(filterMatchByName),
   };
 
@@ -2931,11 +2939,7 @@ export default function CRMMatchmaking() {
               </div>
             )}
             {matchSubTab === "followup" && (
-              <div className="grid gap-2 sm:grid-cols-3">
-                <div className="rounded-xl border border-purple-200 bg-purple-50 p-3 text-xs text-purple-800"><strong>{mutualYesCount}</strong> זוגות אמרו כן</div>
-                <div className="rounded-xl border border-green-200 bg-green-50 p-3 text-xs text-green-800"><strong>{activeMutualYesCount}</strong> עדיין בהתאמה</div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700"><strong>{releasedMutualYesCount}</strong> חזרו למאגר</div>
-              </div>
+              <MatchFollowupFilters value={followupFilter} onChange={setFollowupFilter} counts={followupView.counts} />
             )}
 
             {filteredMatchesBySubTab[matchSubTab].length === 0 && (
@@ -2958,7 +2962,7 @@ export default function CRMMatchmaking() {
             )}
             <ProgressiveList
               items={filteredMatchesBySubTab[matchSubTab]}
-              resetKey={`${activeTab}|${matchSubTab}|${matchSearch}`}
+              resetKey={`${activeTab}|${matchSubTab}|${matchSearch}|${followupFilter}`}
               getItemId={match => match.id}
               forceVisibleIds={[expandedMatch]}
               className="space-y-3"
@@ -2966,8 +2970,8 @@ export default function CRMMatchmaking() {
             >
             {match => {
               // Determine display status badge based on actual match outcome
-             const tracking = getMatchTrackingSummary(match);
-             let displayStatus = tracking.mutualYes ? (match.returnedToPoolAt ? "released" : "matched") : match.status;
+             const tracking = getFollowupTrackingSummary(match, matchAvailabilityNow);
+             let displayStatus = tracking.mutualYes ? (tracking.state === "released" ? "released" : tracking.state === "ended" ? "ended" : "matched") : match.status;
              if (!tracking.mutualYes && (match.status === 'rejected' || match.status === 'expired')) {
                 const aExplicit = getRecordedParticipantChoice(match, true) === "no";
                 const bExplicit = getRecordedParticipantChoice(match, false) === "no";
@@ -2980,6 +2984,7 @@ export default function CRMMatchmaking() {
               const EXTENDED_STATUS: Record<string, { label: string; color: string; icon: string }> = {
                 ...MATCH_STATUS_CONFIG,
                 released: { label: "שוחרר", color: "bg-purple-100 text-purple-800", icon: "🔓" },
+                ended: { label: "ההתאמה הסתיימה", color: "bg-slate-100 text-slate-700", icon: "" },
               };
               const cfg = EXTENDED_STATUS[displayStatus] || MATCH_STATUS_CONFIG.pending;
               const isExpanded = expandedMatch === match.id;
@@ -3129,6 +3134,12 @@ export default function CRMMatchmaking() {
                     <GoldMatchMessages personA={goldPersonA} personB={goldPersonB} compact />
                   </div>}
                   {match.isClickGold && <p className="px-4 pb-3 text-xs font-bold text-[#9d7326]">התאמת קליק זהב · ניהול המפה במסגרת הקליק</p>}
+
+                  {isActiveFollowupMatch(match) && <MatchFollowupActions key={match.id} match={match} indexUpdatedAt={matchIndexUpdatedAt}
+                    loadedDetails={!expandedMatchDetailsQuery.isError && !expandedMatchDetailsQuery.isFetching && expandedMatchDetailsQuery.dataUpdatedAt >= matchIndexUpdatedAt
+                      && expandedMatchDetailsQuery.data?.id === match.id ? expandedMatchDetailsQuery.data as MatchFollowupDetails : null}
+                    releasePending={releaseFromMatch.isPending} onRelease={matchId => releaseFromMatch.mutate({ matchId })}
+                    onOpenDetails={() => setExpandedMatch(match.id)} />}
 
                   {/* Expanded content */}
                   {isExpanded && (
@@ -3384,7 +3395,7 @@ export default function CRMMatchmaking() {
                       )}
 
                       {/* Release both from rejected/no-response match */}
-                      {(match.status === "rejected" || match.status === "expired") && (
+                      {!hasMutualYes(match) && !match.returnedToPoolAt && (match.status === "rejected" || match.status === "expired") && (
                         <div className="flex gap-2 mb-3">
                           <button
                             onClick={() => {
@@ -3539,76 +3550,9 @@ export default function CRMMatchmaking() {
                               {match.matchMonthFollowupSentAt && <span>📧 פולואפ חודש: {new Date(match.matchMonthFollowupSentAt).toLocaleDateString('he-IL')}</span>}
                             </div>
                           )}
-                          {/* Release button */}
-                          <button
-                            onClick={() => {
-                              if (window.confirm("לסיים את ההתאמה ולהחזיר את שני הצדדים למאגר? לא יישלחו הודעות.")) {
-                                releaseFromMatch.mutate({ matchId: match.id });
-                              }
-                            }}
-                            disabled={releaseFromMatch.isPending}
-                            className="flex items-center gap-1 bg-red-100 text-red-700 text-xs font-bold px-3 py-1.5 rounded-lg hover:bg-red-200 transition-colors disabled:opacity-50"
-                          >
-                            🔓 שחרר התאמה
-                          </button>
                         </div>
                       )}
 
-                      {/* Follow-up actions for matched 14+ days */}
-                      {match.status === "matched" && !match.returnedToPoolAt && match.matchedAt && match.matchedAt < now14daysAgo && (
-                        <div className="bg-purple-50 rounded-xl p-3 space-y-3">
-                          <p className="text-xs font-bold text-purple-800">🔔 מעקב אחרי ההתאמה</p>
-                          <p className="text-xs text-purple-700">ההתאמה הצליחה לפני {Math.floor((Date.now() - (match.matchedAt || 0)) / (1000 * 60 * 60 * 24))} ימים. כדאי לשאול איך הייתה הפגישה!</p>
-                          {/* How was the date */}
-                          <div>
-                            <p className="text-[10px] font-bold text-purple-700 mb-1">💬 שאלי איך היתה הפגישה:</p>
-                            <div className="flex gap-2 flex-wrap">
-                              {match.singleAPhone && (
-                                <a
-                                  href={`https://wa.me/${match.singleAPhone.replace(/[^0-9]/g, '').replace(/^0/, '972')}?text=${encodeURIComponent(`היי ${match.singleAName?.split(' ')[0]}! 💛 הילית כאן. רציתי לדעת איך הייתה הפגישה עם ${match.singleBName?.split(' ')[0]}? מקווה שהיה נעים! 😊`)}`}
-                                  target="_blank" rel="noopener noreferrer"
-                                  className="bg-green-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg hover:bg-green-600 transition-colors"
-                                >
-                                  💬 WA ל-{match.singleAName?.split(' ')[0]}
-                                </a>
-                              )}
-                              {match.singleBPhone && (
-                                <a
-                                  href={`https://wa.me/${match.singleBPhone.replace(/[^0-9]/g, '').replace(/^0/, '972')}?text=${encodeURIComponent(`היי ${match.singleBName?.split(' ')[0]}! 💛 הילית כאן. רציתי לדעת איך הייתה הפגישה עם ${match.singleAName?.split(' ')[0]}? מקווה שהיה נעים! 😊`)}`}
-                                  target="_blank" rel="noopener noreferrer"
-                                  className="bg-green-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg hover:bg-green-600 transition-colors"
-                                >
-                                  💬 WA ל-{match.singleBName?.split(' ')[0]}
-                                </a>
-                              )}
-                            </div>
-                          </div>
-                          {/* Ask to return to matching */}
-                          <div>
-                            <p className="text-[10px] font-bold text-purple-700 mb-1">🔄 שאלי אם רוצים לחזור להתאמות:</p>
-                            <div className="flex gap-2 flex-wrap">
-                              {match.singleAPhone && (
-                                <a
-                                  href={`https://wa.me/${match.singleAPhone.replace(/[^0-9]/g, '').replace(/^0/, '972')}?text=${encodeURIComponent(`היי ${match.singleAName?.split(' ')[0]}! 💛 הילית כאן שוב. רציתי לשאול אם את/ה מעוניין/ת שאחזור להתאמות במאגר? 😊`)}`}
-                                  target="_blank" rel="noopener noreferrer"
-                                  className="bg-purple-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg hover:bg-purple-600 transition-colors"
-                                >
-                                  🔄 שאלי את {match.singleAName?.split(' ')[0]}
-                                </a>
-                              )}
-                              {match.singleBPhone && (
-                                <a
-                                  href={`https://wa.me/${match.singleBPhone.replace(/[^0-9]/g, '').replace(/^0/, '972')}?text=${encodeURIComponent(`היי ${match.singleBName?.split(' ')[0]}! 💛 הילית כאן שוב. רציתי לשאול אם את/ה מעוניין/ת שאחזור להתאמות במאגר? 😊`)}`}
-                                  target="_blank" rel="noopener noreferrer"
-                                  className="bg-purple-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg hover:bg-purple-600 transition-colors"
-                                >
-                                  🔄 שאלי את {match.singleBName?.split(' ')[0]}
-                                </a>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      )}
                         </>
                       )}
                     </div>

@@ -92,7 +92,7 @@ describe("CRM frontend performance source contracts", () => {
   it("never merges stale detail or assumes empty availability before index load", () => {
     expect(crmSource).toContain("!expandedMatchDetailsQuery.isFetching");
     expect(crmSource).toContain("expandedMatchDetailsQuery.dataUpdatedAt >= matchIndexUpdatedAt");
-    expect(crmSource).toContain("if (!matchIndexReady)");
+    expect(crmSource).toContain("if (!matchIndexReady || !isCurrentManualPreview(displayedCompatResult))");
     expect(crmSource).toContain("canSendDirectly={matchIndexReady && !!displayedCompatResult}");
     expect(crmSource).toContain("זמינות והיסטוריה בבדיקה");
     expect(crmSource).toContain('loading="lazy"');

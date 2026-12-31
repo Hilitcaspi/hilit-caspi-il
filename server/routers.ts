@@ -6006,11 +6006,12 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
         }).from(matches).where(eq(matches.id, input.matchId)).limit(1);
         if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "ההתאמה לא נמצאה" });
         const releaseUpdate = getReleaseLifecycleUpdate(current);
+        const previousNote = parseMatchOutcomeNotes(current.notes).legacyNote;
         await db.update(matches).set({
           ...releaseUpdate,
           returnedToPoolAt: now,
           updatedAt: now,
-          notes: setLegacyMatchNote(current.notes, "שוחרר ידנית"),
+          notes: setLegacyMatchNote(current.notes, [previousNote, "שוחרר ידנית"].filter(Boolean).join("\n")),
         }).where(eq(matches.id, input.matchId));
         await recordSelfServiceEventSafely(db, {
           eventKey: `match:${input.matchId}:released:${now}`,
