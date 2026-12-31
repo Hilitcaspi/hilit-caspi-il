@@ -136,6 +136,47 @@ describe("durable native registration service", () => {
     JSON.stringify([...answers(), answers()[0]]), JSON.stringify(answers().map((a, i) => i === 0 ? { ...a, myAnswer: [0, 0, 2] } : a))])("incomplete/malformed persisted answers cannot trigger provider: %s", async json => {
     const h = harness({}, json); expect((await sendRegistrationWelcomeOnce(h.input)).state).toBe("skipped"); assertNoSend(h);
   });
+  it.each(["q_commitment", "q_love_language"].flatMap(qId => [1, 2, 3].map(length => ({ qId, length }))))("accepts persisted $qId with $length distinct ranked choices", async ({ qId, length }) => {
+    const savedAnswers = answers().map(a => a.qId === qId ? { ...a, myAnswer: [4, 2, 0].slice(0, length), importance: length - 1 } : a);
+    const json = JSON.stringify(savedAnswers);
+    const h = harness({}, json);
+    expect(await sendRegistrationWelcomeOnce(h.input)).toMatchObject({ state: "accepted" });
+    expect(h.rows(matchmakingAnswers)[0].answersJson).toBe(json);
+    expect(effects.smtp).toHaveBeenCalledOnce(); expect(effects.send).toHaveBeenCalledOnce();
+    expect(h.rows(lifecycleMessageKeys)).toHaveLength(2); expect(h.rows(emailLog)).toHaveLength(1);
+    expect(resultState(h)).toBe("accepted");
+  });
+  it.each(["q_commitment", "q_love_language"].flatMap(qId => [
+    { kind: "empty", value: [] }, { kind: "four choices", value: [0, 1, 2, 3] },
+    { kind: "five choices", value: [0, 1, 2, 3, 4] }, { kind: "duplicates", value: [0, 0] },
+    { kind: "fraction", value: [0, 1.5] }, { kind: "negative index", value: [-1] },
+    { kind: "out-of-range index", value: [5] }, { kind: "numeric string index", value: ["0"] },
+    { kind: "scalar", value: 0 }, { kind: "string", value: "0" },
+    { kind: "null", value: null }, { kind: "object", value: { 0: 0, length: 1 } },
+  ].map(test => ({ qId, ...test }))))("rejects persisted $qId rank with $kind before provider or claims", async ({ qId, value }) => {
+    const json = JSON.stringify(answers().map(a => a.qId === qId ? { ...a, myAnswer: value } : a));
+    const h = harness({}, json);
+    expect(await sendRegistrationWelcomeOnce(h.input)).toMatchObject({ state: "skipped", reason: "ineligible_or_incomplete" });
+    assertNoSend(h);
+  });
+  it.each(registrationWelcomeQuestions(full()).map(q => q.id))("still requires active question %s with otherwise valid mixed ranks", async qId => {
+    const savedAnswers = answers().filter(a => a.qId !== qId).map(a => a.qId === "q_commitment" ? { ...a, myAnswer: [4] }
+      : a.qId === "q_love_language" ? { ...a, myAnswer: [3, 1] } : a);
+    const h = harness({}, JSON.stringify(savedAnswers));
+    expect((await sendRegistrationWelcomeOnce(h.input)).state).toBe("skipped"); assertNoSend(h);
+  });
+  it.each(["q_kids_flexibility", "q_step_parent", "q_kids_involvement", "q_relationship_pace"])("still requires conditionally active question %s", async qId => {
+    const patch = { age: 38, maritalStatus: "divorced", hasKids: true };
+    const savedAnswers = answers(full(patch)); expect(savedAnswers.some(a => a.qId === qId)).toBe(true);
+    const h = harness(patch, JSON.stringify(savedAnswers.filter(a => a.qId !== qId)));
+    expect((await sendRegistrationWelcomeOnce(h.input)).state).toBe("skipped"); assertNoSend(h);
+  });
+  it.each([-1, 3, 0.5, "1", null, undefined])("rejects invalid persisted importance %j with valid mixed ranks", async importance => {
+    const savedAnswers = answers().map(a => a.qId === "q_commitment" ? { ...a, myAnswer: [4], importance }
+      : a.qId === "q_love_language" ? { ...a, myAnswer: [3, 1] } : a);
+    const h = harness({}, JSON.stringify(savedAnswers));
+    expect((await sendRegistrationWelcomeOnce(h.input)).state).toBe("skipped"); assertNoSend(h);
+  });
   it("rejects non-unique identity, wrong recipient and wrong completion timestamp", async () => {
     const h = harness();
     expect((await sendRegistrationWelcomeOnce({ ...h.input, email: "other@example.test" })).state).toBe("skipped");
@@ -232,6 +273,34 @@ describe("actual native tRPC hooks", () => {
     expect(effects.send).toHaveBeenCalledOnce(); expect(effects.background).toHaveBeenCalledOnce();
     expect(await h.caller.singles.completeQuestionnaire({ token: TOKEN, answers: answers() })).toMatchObject({ success: true, alreadyCompleted: true });
     expect(effects.send).toHaveBeenCalledOnce();
+  });
+  it.each([[1, 2], [2, 1]])("mixed rank lengths %i/%i save and send once with the original personal-area link; replay never resends", async (commitmentLength, loveLanguageLength) => {
+    const h = harness({ questionnaireCompletedAt: null, isActive: false });
+    const submittedAnswers = answers().map(a => a.qId === "q_commitment" ? { ...a, myAnswer: [4, 0].slice(0, commitmentLength), importance: 0 as const }
+      : a.qId === "q_love_language" ? { ...a, myAnswer: [3, 1].slice(0, loveLanguageLength), importance: 2 as const } : a);
+    const json = JSON.stringify(submittedAnswers);
+    effects.smtp.mockImplementationOnce(async () => {
+      expect(h.rows(singles)[0]).toMatchObject({ questionnaireToken: TOKEN, questionnaireCompletedAt: NOW, isActive: true });
+      expect(h.rows(matchmakingAnswers)).toHaveLength(1);
+      expect(h.rows(matchmakingAnswers)[0]).toMatchObject({ singleId: h.profile.id, answersJson: json, completedAt: NOW });
+      expect(h.rows(lifecycleMessageKeys)).toHaveLength(2);
+      expect(h.rows(emailLog)[0].status).toBe("processing"); return new Set();
+    });
+    expect(await h.caller.singles.completeQuestionnaire({ token: TOKEN, answers: submittedAnswers })).toMatchObject({ success: true, alreadyCompleted: false });
+    expect(effects.send).toHaveBeenCalledOnce(); expect(effects.smtp).toHaveBeenCalledOnce();
+    expect(h.rows(matchmakingAnswers)[0].answersJson).toBe(json);
+    expect(h.rows(emailLog)).toHaveLength(1); expect(resultState(h)).toBe("accepted");
+    expect(h.rows(lifecycleMessageKeys).map(r => r.messageKey)).toEqual(registrationWelcomeMessageKeys(h.profile.id, EMAIL));
+    const mail = effects.send.mock.calls[0][0];
+    expect(mail.to.email).toBe(EMAIL);
+    const link = /href="([^"]*my-profile[^"]*)"/.exec(mail.htmlContent)![1].replaceAll("&amp;", "&");
+    const originalLink = `https://hilitcaspi.com/my-profile?email=${encodeURIComponent(EMAIL)}&token=${encodeURIComponent(TOKEN)}`;
+    expect(link).toBe(originalLink); expect(mail.textContent).toContain(originalLink);
+    expect(await h.caller.singles.completeQuestionnaire({ token: TOKEN, answers: submittedAnswers })).toMatchObject({ success: true, alreadyCompleted: true });
+    expect(effects.send).toHaveBeenCalledOnce(); expect(effects.smtp).toHaveBeenCalledOnce();
+    expect(h.rows(singles)[0]).toMatchObject({ questionnaireToken: TOKEN, questionnaireCompletedAt: NOW });
+    expect(h.rows(matchmakingAnswers)).toHaveLength(1); expect(h.rows(matchmakingAnswers)[0].answersJson).toBe(json);
+    expect(h.rows(emailLog)).toHaveLength(1); expect(h.rows(lifecycleMessageKeys)).toHaveLength(2);
   });
   it.each(["answers", "profile"])("failed durable %s save never reaches mail service", async mode => {
     const h = harness({ questionnaireCompletedAt: null, isActive: false });

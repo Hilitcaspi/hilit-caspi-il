@@ -60,7 +60,7 @@ export function hasCompleteWelcomeAnswers(profile: Single, json: string): boolea
       const q = REGISTRATION_WELCOME_QUESTIONS.find(q => q.id === answer?.qId);
       if (!q || byId.has(q.id) || ![0, 1, 2].includes(answer.importance)) return false;
       const valid = (n: unknown) => Number.isInteger(n) && Number(n) >= 0 && Number(n) < q.count;
-      if (q.rank ? !Array.isArray(answer.myAnswer) || answer.myAnswer.length !== 3 || new Set(answer.myAnswer).size !== 3 || !answer.myAnswer.every(valid) : !valid(answer.myAnswer)) return false;
+      if (q.rank ? !Array.isArray(answer.myAnswer) || answer.myAnswer.length < 1 || answer.myAnswer.length > 3 || new Set(answer.myAnswer).size !== answer.myAnswer.length || !answer.myAnswer.every(valid) : !valid(answer.myAnswer)) return false;
       byId.set(q.id, answer);
     }
     return registrationWelcomeQuestions(profile).every(q => byId.has(q.id));
