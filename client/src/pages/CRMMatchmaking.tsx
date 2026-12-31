@@ -17,6 +17,7 @@ import GoldMatchMessages from "@/components/GoldMatchMessages";
 import type { ClickGoldAssignment } from "@shared/clickGoldTracking";
 import type { PersonalRecommendationView } from "@shared/personalMatchmakingRecommendations";
 import type { WaitingQueueSortOrder } from "@shared/unmatchedQueuePresentation";
+import { isWaitingQueueCategoryEligible } from "@shared/waitingQueueCategories";
 import { clickMapEditorHref, clickMemberHref, clickNavigationId, readClickNavigation, type ClickWorkspaceState } from "@/lib/clickNavigation";
 /**
  * CRM Matchmaking   admin page for managing the singles database and matches
@@ -3639,16 +3640,16 @@ export default function CRMMatchmaking() {
               </div>
             </div>
             <WaitingTreatmentTabs value={unmatchedView} onChange={changeUnmatchedView} summary={unmatchedResult.summary}
-              nonresponseCount={responsesLoading || responsesError ? undefined : typedSingles.filter(profile => profile.isActive !== false && !profile.isSeed && responseSummaries[profile.id]?.needsFollowup && filterProfilesByName([profile], debouncedUnmatchedNameSearch).length > 0).length} />
+              nonresponseCount={responsesLoading || responsesError ? undefined : typedSingles.filter(profile => isWaitingQueueCategoryEligible(profile, "nonresponse") && profile.isActive !== false && !profile.isSeed && responseSummaries[profile.id]?.needsFollowup && filterProfilesByName([profile], debouncedUnmatchedNameSearch).length > 0).length} />
             {unmatchedView === "personalMatchmaking" && <><ClickGoldNotifications matches={typedMatches} onViewMatch={matchId => { setMatchSearch(""); setMatchSubTab("click_gold"); setExpandedMatch(matchId); setActiveTab("matches"); }} /><PersonalMatchmakingPurchases onOpenClickMember={id => { const member = profileById.get(id); if (!member || member.isPersonalMatchmaking !== true) { toast.error("פרופיל הקליק עדיין לא נטען. אפשר לרענן."); return; } setClickFocusedOwnerId(id); setWaitingExpandedId(id); setClickWorkspaceStates(previous => ({ ...previous, [id]: { open: true, section: "service" } })); window.setTimeout(() => document.querySelector(`[data-waiting-member="${id}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }), 50); }} onFindMatch={singleId => openClickPair(singleId)} /><p className="px-1 text-[11px] leading-5 text-[#766a82]">כל מנוי מחזיק סביבת קליק אחת. רכישות ופרופילים שטרם הושלמו זמינים באזור המקופל למעלה.</p></>}
-            {unmatchedSearchIsDebouncing || unmatchedQueueIsLoading ? <div className="rounded-xl bg-white p-8 text-center text-[#191265]">{unmatchedNameSearch.trim() ? "מחפשת לפי שם..." : "טוענת את תור הממתינים..."}</div> : unmatchedView === "nonresponse" ? <ResponseFollowupSection profiles={typedSingles} summaries={responseSummaries} loading={responsesLoading} error={responsesError} refresh={() => void refetchResponses()} onPhoto={setLightboxUrl} searchQuery={debouncedUnmatchedNameSearch} /> : <>
+            {unmatchedSearchIsDebouncing || unmatchedQueueIsLoading ? <div className="rounded-xl bg-white p-8 text-center text-[#191265]">{unmatchedNameSearch.trim() ? "מחפשת לפי שם..." : "טוענת את תור הממתינים..."}</div> : unmatchedView === "nonresponse" ? <ResponseFollowupSection profiles={typedSingles.filter(profile => isWaitingQueueCategoryEligible(profile, "nonresponse"))} summaries={responseSummaries} loading={responsesLoading} error={responsesError} refresh={() => void refetchResponses()} onPhoto={setLightboxUrl} searchQuery={debouncedUnmatchedNameSearch} /> : <>
 
             <div className="bg-white rounded-xl p-3 shadow-sm flex items-center justify-between">
               <div>
                 <p className="text-sm font-bold text-[#191265]">{waitingTreatmentTitle(unmatchedView)}</p>
                 <p className="text-xs text-[#727272]">{unmatchedSortOrder === "longest" ? "ממוינים מההמתנה הארוכה לקצרה" : "ממוינים מההמתנה הקצרה לארוכה"} לפי השליחה האישית האחרונה; למי שטרם קיבלו, מהשלמת הפרופיל. רק חברי מאגר פעילים ומשולמים עם שאלון והסכמה. מועמדות פנימית שלא נשלחה אינה נספרת.</p>
                 <p className="text-xs font-semibold text-[#191265] mt-1">{unmatchedLoading ? "טוענת נתונים מעודכנים..." : `${unmatchedResult.total} ממתינים לטיפול · עמוד ${unmatchedResult.page} מתוך ${Math.max(1, Math.ceil(unmatchedResult.total / unmatchedResult.limit))}`}{unmatchedQueueIsRefreshing && !unmatchedLoading ? " · מרעננת..." : ""}</p>
-                <p className="mt-2 text-[11px] text-[#727272]">הסינון מחושב על כל הרשימה לפני החלוקה לעמודים. פרופיל שסומן בקושי נשאר גם בקבוצות האחרות שמתאימות לו.</p>
+                <p className="mt-2 text-[11px] text-[#727272]">הסינון מחושב על כל הרשימה לפני החלוקה לעמודים. פרופיל שסומן בקושי מופיע רק בטאב הקושי. בין שאר קבוצות הטיפול יכולה להיות חפיפה.</p>
               </div>
               <button
                 onClick={() => { void refreshScoringData(); }}

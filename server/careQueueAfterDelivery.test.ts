@@ -125,7 +125,7 @@ describe("difficulty care queue after recipient delivery (actual selector)", () 
     const profiles = [profile(1, { createdAt: now, questionnaireCompletedAt: now }), profile(2, { isMatchingDifficult: false })];
     const result = selectWaitingQueueCategory(profiles, evidence(), { now, category: "difficulty" });
     expect(ids(result)).toEqual([1]);
-    expect(result.summary).toMatchObject({ difficulty: 1, over14: 1, neverDelivered: 2 });
+    expect(result.summary).toMatchObject({ difficulty: 1, over14: 1, neverDelivered: 1 });
   });
 
   it.each([null, undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY])("treats invalid provider acceptance %s as no valid delivery", acceptedAt => {
@@ -133,18 +133,18 @@ describe("difficulty care queue after recipient delivery (actual selector)", () 
     expect(lastAcceptedDeliveryBySingle.size).toBe(0);
     const result = selectWaitingQueueCategory([profile(1, { questionnaireCompletedAt: now })], evidence({ lastAcceptedDeliveryBySingle }), { now, category: "difficulty" });
     expect(ids(result)).toEqual([1]);
-    expect(result.summary).toMatchObject({ difficulty: 1, neverDelivered: 1, over14: 0 });
+    expect(result.summary).toMatchObject({ difficulty: 1, neverDelivered: 0, over14: 0 });
   });
 
   it.each([
     [cutoff - 1, 1], [cutoff, 0], [cutoff + 1, 0], [now, 0],
-  ])("applies the strict 14-day delivery boundary to difficulty and overdue for receipt %s", (acceptedAt, expectedTotal) => {
+  ])("applies the strict 14-day delivery boundary only to difficulty for marked recipients for receipt %s", (acceptedAt, expectedTotal) => {
     const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[1, acceptedAt]]) });
     for (const category of ["difficulty", "over14"] as const) {
       const result = selectWaitingQueueCategory([profile(1)], facts, { now, category });
-      expect(result.total).toBe(expectedTotal);
+      expect(result.total).toBe(category === "difficulty" ? expectedTotal : 0);
       expect(result.summary.difficulty).toBe(expectedTotal);
-      expect(result.summary.over14).toBe(expectedTotal);
+      expect(result.summary.over14).toBe(0);
     }
   });
 
@@ -160,22 +160,25 @@ describe("difficulty care queue after recipient delivery (actual selector)", () 
   it("excludes active proposed blockers independently of delivery evidence, without clearing saved marks", () => {
     const profiles = [profile(1), profile(2), profile(3)];
     const facts = evidence({ blockingIds: new Set([1, 2]), lastAcceptedDeliveryBySingle: new Map([[2, now - 30 * day]]) });
-    expect(selectWaitingQueueCategory(profiles, facts, { now, category: "difficulty" })).toMatchObject({ total: 1, summary: { difficulty: 1, blocked: 2 } });
+    expect(selectWaitingQueueCategory(profiles, facts, { now, category: "difficulty" })).toMatchObject({ total: 1, summary: { difficulty: 1, blocked: 0 } });
     expect(ids(selectWaitingQueueCategory(profiles, facts, { now, category: "difficulty" }))).toEqual([3]);
     expect(profiles.map(person => person.isMatchingDifficult)).toEqual([true, true, true]);
     expect(profiles.map(person => person.matchingDifficultyNote)).toEqual(["Private note 1", "Private note 2", "Private note 3"]);
   });
 
-  it("retains VIP/personal monitoring, feedback, blockers and missing-photo flags after successful delivery", () => {
+  it("excludes marked recipients from regular monitoring without changing their saved flags or evidence", () => {
     const profiles = [profile(1, { isPersonalMatchmaking: true, isVipWeekly: true, isCoachingClient: true, isNotBasic: true, photoUrl: " " })];
     const before = evidence({ feedbackAttentionIds: new Set([1]), blockingIds: new Set([1]) });
     const after = evidence({ ...before, lastAcceptedDeliveryBySingle: new Map([[1, now]]), activeDeliveredConnectionIds: new Set([1]) });
     expect(selectWaitingQueueCategory(profiles, after, { now, category: "difficulty" }).total).toBe(0);
     for (const category of ["personalMatchmaking", "vipWeekly", "feedback", "missingPhoto", "blocked"] as const) {
-      expect(ids(selectWaitingQueueCategory(profiles, after, { now, category }))).toEqual([1]);
+      expect(ids(selectWaitingQueueCategory(profiles, after, { now, category }))).toEqual([]);
       expect(selectWaitingQueueCategory(profiles, after, { now, category }).summary[summaryKey(category)])
         .toBe(selectWaitingQueueCategory(profiles, before, { now, category }).summary[summaryKey(category)]);
     }
+    expect(profiles[0]).toMatchObject({ isMatchingDifficult: true, isPersonalMatchmaking: true, isVipWeekly: true, isCoachingClient: true, isNotBasic: true, photoUrl: " " });
+    expect(after.feedbackAttentionIds.has(1)).toBe(true);
+    expect(after.blockingIds.has(1)).toBe(true);
   });
 
   it("counts all categories globally after name filtering and before pagination, with identical cross-tab summaries", () => {
@@ -186,7 +189,7 @@ describe("difficulty care queue after recipient delivery (actual selector)", () 
     });
     const facts = evidence({ lastAcceptedDeliveryBySingle: new Map([[85, now], [90, now], [95, now - 30 * day]]),
       activeDeliveredConnectionIds: new Set([95]), feedbackAttentionIds: new Set(profiles.filter(p => p.id % 4 === 0).map(p => p.id)), blockingIds: new Set([95]) });
-    const expected = { over14: 37, neverDelivered: 37, fromFeedback: 10, difficulty: 37, personalMatchmaking: 20, vipWeekly: 14, missingPhoto: 8, blocked: 1 };
+    const expected = { ...emptyWaitingQueueSummary(), difficulty: 37 };
     for (const category of WAITING_QUEUE_CATEGORIES) {
       for (const page of [1, 2, 99]) {
         const result = selectWaitingQueueCategory(profiles, facts, { now, category, page, limit: 10, search: "  TARGET  ", sortOrder: "shortest" });
@@ -230,7 +233,7 @@ describe("care queue delivery lifecycle (actual tRPC query, synthetic read-only 
     matchRows.push(proposal());
     deliveries.push(delivery(1), delivery(2));
     const after = await read({ category: "difficulty", limit: 100 });
-    expect(after).toMatchObject({ total: 195, summary: { difficulty: 195, neverDelivered: 195, over14: 195, blocked: 2 } });
+    expect(after).toMatchObject({ total: 195, summary: { difficulty: 195, neverDelivered: 0, over14: 0, blocked: 0 } });
     expect(ids(after)).not.toContain(1);
     expect(ids(after)).not.toContain(2);
     const finalPage = await read({ category: "difficulty", page: 2, limit: 100 });
@@ -239,8 +242,8 @@ describe("care queue delivery lifecycle (actual tRPC query, synthetic read-only 
     expect(ids(finalPage)).not.toContain(2);
     expect(ids(finalPage).slice(-2)).toEqual([196, 197]);
     const blocked = await read({ category: "blocked" });
-    expect(ids(blocked)).toEqual([1, 2]);
-    for (const recipient of blocked.items) expect(recipient).toMatchObject({ lastMatchAt: now, waitingFrom: now, waitingDays: 0, isMatchingDifficult: true, hasBlockingProposal: true, blockingMatchStatus: "proposed" });
+    expect(ids(blocked)).toEqual([]);
+    expect(blocksNewMatch(matchRows[0], now)).toBe(true);
     for (const category of WAITING_QUEUE_CATEGORIES) expect((await read({ category, page: 3, limit: 10 })).summary).toEqual(after.summary);
     expect(profiles[0]).toMatchObject({ isMatchingDifficult: true, matchingDifficultyNote: "Private note 1" });
     expect(profiles[1]).toMatchObject({ isMatchingDifficult: true, matchingDifficultyNote: "Private note 2" });
@@ -253,11 +256,11 @@ describe("care queue delivery lifecycle (actual tRPC query, synthetic read-only 
     const match = proposal();
     const profiles = [profile(1), profile(2)];
     const { read, update } = apiHarness(profiles, [match], deliveries);
-    expect(await read({ category: "difficulty" })).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, neverDelivered: 1, blocked: 2 } });
+    expect(await read({ category: "difficulty" })).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, neverDelivered: 0, blocked: 0 } });
     match.returnedToPoolAt = now;
     const available = await read({ category: "difficulty" });
     expect(ids(available)).toEqual([failedId]);
-    expect(available.summary).toMatchObject({ difficulty: 1, neverDelivered: 1, blocked: 0 });
+    expect(available.summary).toMatchObject({ difficulty: 1, neverDelivered: 0, blocked: 0 });
     expect(available.items[0]).toMatchObject({ isMatchingDifficult: true, matchingDifficultyNote: `Private note ${failedId}`, lastMatchAt: null });
     vi.mocked(Date.now).mockReturnValue(now + 14 * day);
     expect(ids(await read({ category: "difficulty" }))).toEqual([failedId]);
@@ -274,15 +277,16 @@ describe("care queue delivery lifecycle (actual tRPC query, synthetic read-only 
       { matchId: 10, singleId: 1, status: "failed", acceptedAt: null },
       { matchId: 10, singleId: 2, status: "pending", acceptedAt: null },
     ]);
-    expect(await read({ category: "difficulty" })).toMatchObject({ total: 2, summary: { difficulty: 2, neverDelivered: 2 } });
+    expect(await read({ category: "difficulty" })).toMatchObject({ total: 2, summary: { difficulty: 2, neverDelivered: 0 } });
   });
 
   it("excludes active proposed recipients even when neither has an accepted delivery", async () => {
     const profiles = [profile(1), profile(2)];
     const match = proposal();
     const { read, update } = apiHarness(profiles, [match]);
-    expect(await read({ category: "difficulty" })).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, neverDelivered: 2, blocked: 2 } });
-    expect(ids(await read({ category: "blocked" }))).toEqual([1, 2]);
+    expect(await read({ category: "difficulty" })).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, neverDelivered: 0, blocked: 0 } });
+    expect(ids(await read({ category: "blocked" }))).toEqual([]);
+    expect(blocksNewMatch(match, now)).toBe(true);
     match.approvalExpiresAt = now;
     expect(ids(await read({ category: "difficulty" }))).toEqual([1, 2]);
     expect(profiles.every(person => person.isMatchingDifficult)).toBe(true);
@@ -298,17 +302,18 @@ describe("care queue delivery lifecycle (actual tRPC query, synthetic read-only 
     const retried = await read({ category: "difficulty" });
     expect(ids(retried)).toEqual(ids(first));
     expect(retried.summary).toEqual(first.summary);
-    const monitored = (await read({ category: "vipWeekly" })).items.find((item: { id: number }) => item.id === 1);
-    expect(monitored).toMatchObject({ lastMatchAt: now, waitingFrom: now, waitingDays: 0, isMatchingDifficult: true, matchingDifficultyNote: "Private note 1" });
-    // History uses the earliest receipt per match, while queue priority uses
-    // the latest receipt across matches. Both remain deduplicated per recipient.
-    expect(monitored.matchHistory).toHaveLength(1);
-    expect(monitored.matchHistory[0].sentAt).toBe(now - day);
+    expect(ids(await read({ category: "vipWeekly" }))).toEqual([]);
     deliveries.push(delivery(2), delivery(2));
     const bothDelivered = await read({ category: "difficulty" });
     expect(bothDelivered).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, neverDelivered: 0 } });
     vi.mocked(Date.now).mockReturnValue(now + 14 * day + 1);
-    expect(ids(await read({ category: "difficulty" }))).toEqual([1, 2]);
+    const returned = await read({ category: "difficulty" });
+    expect(ids(returned)).toEqual([1, 2]);
+    const monitored = returned.items[0];
+    expect(monitored).toMatchObject({ lastMatchAt: now, waitingFrom: now, waitingDays: 14, isMatchingDifficult: true, isVipWeekly: true, matchingDifficultyNote: "Private note 1" });
+    // Earliest per-match history receipt differs from latest queue receipt.
+    expect(monitored.matchHistory).toHaveLength(1);
+    expect(monitored.matchHistory[0].sentAt).toBe(now - day);
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -326,23 +331,25 @@ describe("care queue delivery lifecycle (actual tRPC query, synthetic read-only 
     vi.mocked(Date.now).mockReturnValue(acceptedAt + 14 * day + 1);
     const returned = await read({ category: "difficulty" });
     expect(ids(returned)).toEqual([1, 2]);
-    expect(returned.summary).toMatchObject({ difficulty: 2, over14: 2 });
+    expect(returned.summary).toMatchObject({ difficulty: 2, over14: 0 });
     expect(returned.items[0]).toMatchObject({ isMatchingDifficult: true, matchingDifficultyNote: "Private note 1" });
   });
 
-  it("excludes active old delivered connections until release; preserves VIP and personal monitoring", async () => {
+  it("excludes active old delivered connections until release; preserves saved VIP and personal markers", async () => {
     const match = proposal({ status: "matched", approvedByA: true, approvedByB: true, matchDetailStatus: "dating", approvalExpiresAt: now - 29 * day });
     const profiles = [profile(1, { isPersonalMatchmaking: true, isVipWeekly: true }), profile(2)];
     const { read, update } = apiHarness(profiles, [match], [delivery(1, now - 30 * day), delivery(2, now - 30 * day)]);
     const active = await read({ category: "difficulty" });
-    expect(active).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, over14: 0, blocked: 2 } });
-    for (const recipient of (await read({ category: "blocked" })).items) expect(recipient).toMatchObject({ hasBlockingProposal: true, blockingMatchStatus: "matched" });
-    expect(ids(await read({ category: "personalMatchmaking" }))).toEqual([1]);
-    expect(ids(await read({ category: "vipWeekly" }))).toEqual([1]);
+    expect(active).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, over14: 0, blocked: 0 } });
+    expect(ids(await read({ category: "blocked" }))).toEqual([]);
+    expect(blocksNewMatch(match, now)).toBe(true);
+    expect(ids(await read({ category: "personalMatchmaking" }))).toEqual([]);
+    expect(ids(await read({ category: "vipWeekly" }))).toEqual([]);
+    expect(profiles[0]).toMatchObject({ isPersonalMatchmaking: true, isVipWeekly: true });
     match.returnedToPoolAt = now;
     const released = await read({ category: "difficulty" });
     expect(ids(released)).toEqual([1, 2]);
-    expect(released.summary).toMatchObject({ difficulty: 2, over14: 2, blocked: 0 });
+    expect(released.summary).toMatchObject({ difficulty: 2, over14: 0, blocked: 0 });
     for (const recipient of released.items) expect(recipient).toMatchObject({ hasBlockingProposal: false, blockingMatchStatus: null });
     expect(profiles.every(person => person.isMatchingDifficult)).toBe(true);
     expect(update).not.toHaveBeenCalled();
@@ -356,7 +363,7 @@ describe("care queue delivery lifecycle (actual tRPC query, synthetic read-only 
     expect(await read({ category: "difficulty" })).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, over14: 0 } });
     vi.mocked(Date.now).mockReturnValue(now + 13 * day + 1);
     const returned = await read({ category: "difficulty" });
-    expect(returned).toMatchObject({ total: 1, summary: { difficulty: 1, over14: 1 } });
+    expect(returned).toMatchObject({ total: 1, summary: { difficulty: 1, over14: 0 } });
     expect(returned.items[0]).toMatchObject({ lastMatchAt: now - day, waitingFrom: now - day, waitingDays: 14, isMatchingDifficult: true, matchingDifficultyNote: "Private note 1" });
   });
 
@@ -368,11 +375,11 @@ describe("care queue delivery lifecycle (actual tRPC query, synthetic read-only 
     ]);
     const longest = await read({ category: "difficulty" });
     expect(ids(longest)).toEqual([7, 8, 5, 6, 4, 3]);
-    expect(longest).toMatchObject({ total: 6, summary: { difficulty: 6, neverDelivered: 2, over14: 4 } });
+    expect(longest).toMatchObject({ total: 6, summary: { difficulty: 6, neverDelivered: 0, over14: 0 } });
     expect(longest.items.find((item: { id: number }) => item.id === 6)).toMatchObject({ lastMatchAt: now - 30 * day, waitingDays: 30 });
     expect(ids(await read({ category: "difficulty", sortOrder: "shortest" }))).toEqual([3, 4, 5, 6, 7, 8]);
     expect(await read({ category: "difficulty", page: 2, limit: 10 })).toMatchObject({ items: [], total: 6, summary: longest.summary });
-    expect(ids(await read())).toEqual([5, 6, 4, 3]);
+    expect(ids(await read())).toEqual([]);
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -381,10 +388,14 @@ describe("care queue delivery lifecycle (actual tRPC query, synthetic read-only 
     const candidate = profile(3, { email: "c@example.test", isMatchingDifficult: false });
     const { read, update } = apiHarness([marked, candidate], [proposal({ status: "matched", approvedByA: true, approvedByB: true, matchDetailStatus: "dating" })], [delivery(1)]);
     const result = await read({ category: "difficulty" });
-    expect(result).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, over14: 1, blocked: 1 } });
+    expect(result).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, over14: 1, blocked: 0 } });
     const blocked = await read({ category: "blocked" });
-    expect(blocked.items[0]).toMatchObject({ id: 1, lastMatchAt: now, hasBlockingProposal: true, blockingMatchStatus: "matched", isMatchingDifficult: true, matchingDifficultyNote: "Private note 1" });
-    const blockers = new Set<number>(blocked.items.filter((item: { hasBlockingProposal: boolean }) => item.hasBlockingProposal).map((item: { id: number }) => item.id));
+    expect(blocked.items).toEqual([]);
+    // Visibility must never be used as sending authorization. The real policy
+    // still blocks this connection independently of treatment categories.
+    const active = proposal({ status: "matched", approvedByA: true, approvedByB: true, matchDetailStatus: "dating" });
+    expect(blocksNewMatch(active, now)).toBe(true);
+    const blockers = new Set([active.singleAId, active.singleBId]);
     expect(canSuggestNewMatch(marked, candidate, blockers, new Set())).toBe(false);
     expect(update).not.toHaveBeenCalled();
   });

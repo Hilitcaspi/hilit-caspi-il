@@ -120,20 +120,20 @@ describe("waiting category router wiring and eligibility", () => {
     const caller = testRouter.createCaller(context());
     const overdue = await caller.getSinglesWithoutMatches();
     expect(overdue.items.map((p: any) => p.id)).toEqual([2]);
-    expect(overdue.summary).toMatchObject({ over14: 1, fromFeedback: 1, difficulty: 0, neverDelivered: 1, blocked: 2 });
+    expect(overdue.summary).toMatchObject({ over14: 1, fromFeedback: 0, difficulty: 0, neverDelivered: 1, blocked: 1 });
     const difficulty = await caller.getSinglesWithoutMatches({ category: "difficulty" });
     expect(difficulty).toMatchObject({ total: 0, items: [], summary: { difficulty: 0 } });
-    expect((await caller.getSinglesWithoutMatches({ category: "feedback" })).items.map((p: any) => p.id)).toEqual([1]);
+    expect((await caller.getSinglesWithoutMatches({ category: "feedback" })).items.map((p: any) => p.id)).toEqual([]);
     const blocked = await caller.getSinglesWithoutMatches({ category: "blocked" });
-    expect(blocked.items).toHaveLength(2);
-    expect(blocked.items[0]).toMatchObject({ id: 1, isMatchingDifficult: true, hasBlockingProposal: true, blockingMatchStatus: "matched", lastMatchAt: now - 20 * day });
+    expect(blocked.items).toHaveLength(1);
+    expect(blocked.items[0]).toMatchObject({ id: 2, isMatchingDifficult: false, hasBlockingProposal: true, blockingMatchStatus: "matched", lastMatchAt: null });
     expect(rows[0]).toMatchObject({ isMatchingDifficult: true, matchingDifficultyNote: "private staff text" });
     expect(writes).toEqual([]);
   });
   it("retains the delivered mark, returns only after more than 14 days, and never returns after explicit unmark", async () => {
     const { rows, writes } = harness([person(1, { isMatchingDifficult: true })], [], [{ matchId: 10, singleId: 1, acceptedAt: now }]);
     const caller = testRouter.createCaller(context());
-    expect(await caller.getSinglesWithoutMatches({ category: "difficulty" })).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, vipWeekly: 1 } });
+    expect(await caller.getSinglesWithoutMatches({ category: "difficulty" })).toMatchObject({ total: 0, items: [], summary: { difficulty: 0, vipWeekly: 0 } });
     expect(rows[0]).toMatchObject({ isMatchingDifficult: true, matchingDifficultyNote: "private staff text" });
     expect(writes).toEqual([]);
     vi.mocked(Date.now).mockReturnValue(now + 14 * day);
@@ -158,13 +158,35 @@ describe("waiting category router wiring and eligibility", () => {
     expect(rows[0]).toMatchObject({ isMatchingDifficult: false, matchingDifficultyNote: "private staff text" });
     expect(writes).toEqual([{ isMatchingDifficult: false, updatedAt: now }]);
   });
+
+  it("mark/unmark moves only the target between difficulty and every matching regular group, retaining notes and other people", async () => {
+    const { rows, writes } = harness([person(1, { photoUrl: null, isPersonalMatchmaking: true, isVipWeekly: true }),
+      person(2, { photoUrl: null, isPersonalMatchmaking: true, isVipWeekly: true }), person(3, { isMatchingDifficult: true })],
+      [], [], [{ singleId: 1 }, { singleId: 2 }]);
+    const caller = testRouter.createCaller(context());
+    const regularGroups = ["over14", "personalMatchmaking", "vipWeekly", "neverDelivered", "feedback", "missingPhoto"] as const;
+    for (const category of regularGroups) expect((await caller.getSinglesWithoutMatches({ category })).items.map((p: any) => p.id)).toEqual([1, 2]);
+    await caller.setMatchingDifficulty({ id: 1, isMatchingDifficult: true });
+    for (const category of regularGroups) {
+      const result = await caller.getSinglesWithoutMatches({ category });
+      expect(result.items.map((p: any) => p.id)).toEqual([2]);
+      expect(result.summary).toEqual({ over14: 1, personalMatchmaking: 1, vipWeekly: 1, neverDelivered: 1, fromFeedback: 1, missingPhoto: 1, blocked: 0, difficulty: 2 });
+    }
+    expect((await caller.getSinglesWithoutMatches({ category: "difficulty" })).items.map((p: any) => p.id)).toEqual([1, 3]);
+    await caller.setMatchingDifficulty({ id: 1, isMatchingDifficult: false });
+    for (const category of regularGroups) expect((await caller.getSinglesWithoutMatches({ category })).items.map((p: any) => p.id)).toEqual([1, 2]);
+    expect((await caller.getSinglesWithoutMatches({ category: "difficulty" })).items.map((p: any) => p.id)).toEqual([3]);
+    expect(rows[0]).toMatchObject({ isMatchingDifficult: false, matchingDifficultyNote: "private staff text", isCoachingClient: true, isNotBasic: true, isVipWeekly: true, isPersonalMatchmaking: true });
+    expect(writes).toEqual([{ isMatchingDifficult: true, updatedAt: now }, { isMatchingDifficult: false, updatedAt: now }]);
+  });
+
   it("returns the difficulty zero summary when DB is unavailable", async () => { getDb.mockResolvedValue(null); expect((await testRouter.createCaller(context()).getSinglesWithoutMatches()).summary).toEqual(emptyWaitingQueueSummary()); });
 });
 
 describe("difficulty tab explanation (actual rendered component)", () => {
   it("explains the retained mark, delivery hiding, strict available return, never-received users and advanced-search unmark", () => {
     const html = renderToStaticMarkup(createElement(WaitingTreatmentTabs, { value: "difficulty", onChange: () => {} }));
-    for (const text of ["סימון הקושי נשמר", "עד לביטול הסימון במפורש", "מוסתר מהטאב", "יותר מ־14 יום מהמסירה האחרונה", "ללא הצעה או קשר פעילים", "מי שלא קיבל התאמה מעולם", "גם בחיפוש המתקדם", "בלי למחוק את הסיבה הפרטית"]) expect(html).toContain(text);
+    for (const text of ["סימון הקושי נשמר", "עד לביטול הסימון במפורש", "מוסתר מהטאב", "יותר מ־14 יום מהמסירה האחרונה", "ללא הצעה או קשר פעילים", "מי שלא קיבל התאמה מעולם", "מופיע רק בטאב הקושי", "מחזיר לטאבי הטיפול המתאימים", "בלי למחוק את הסיבה הפרטית"]) expect(html).toContain(text);
     expect(html).not.toContain("נשאר ברשימה גם לאחר מסירת הצעה");
   });
 });

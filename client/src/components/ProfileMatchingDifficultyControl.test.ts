@@ -112,10 +112,11 @@ describe("matching difficulty control with synthetic data only", () => {
     expect(html.match(/disabled=""/g)).toHaveLength(2);
   });
 
-  it("invalidates staff matching caches on success and shows an error toast without sending", async () => {
+  it.each([true, false])("invalidates all staff matching keys on marker %s and shows an error toast without sending", async enabled => {
     renderControl();
-    await mocks.options!.onSuccess({ success: true, isMatchingDifficult: false, matchingDifficultyNote: profile.matchingDifficultyNote! }, { id: profile.id, isMatchingDifficult: false });
+    await mocks.options!.onSuccess({ success: true, isMatchingDifficult: enabled, matchingDifficultyNote: profile.matchingDifficultyNote! }, { id: profile.id, isMatchingDifficult: enabled });
     expect(mocks.invalidate).toHaveBeenCalledOnce();
+    expect(mocks.invalidate).toHaveBeenCalledWith();
     expect(mocks.success).toHaveBeenCalledOnce();
     mocks.options!.onError(new Error("private server details"), { id: profile.id, isMatchingDifficult: false });
     expect(mocks.error).toHaveBeenCalledWith("לא ניתן לשמור את סימון הקושי בהתאמה. נסו שוב.");

@@ -32,9 +32,18 @@ export function emptyWaitingQueueSummary(): WaitingQueueSummary {
   return { over14: 0, fromFeedback: 0, neverDelivered: 0, blocked: 0, missingPhoto: 0, difficulty: 0, personalMatchmaking: 0, vipWeekly: 0 };
 }
 
+/** Treatment queue only: saved difficulty markers exclude every other category. */
+export function isWaitingQueueCategoryEligible(
+  profile: Pick<WaitingCategoryProfile, "isMatchingDifficult">,
+  category: WaitingQueueCategory | "nonresponse",
+): boolean {
+  return profile.isMatchingDifficult === true ? category === "difficulty" : category !== "difficulty";
+}
+
 /**
  * The caller supplies only active, paid, non-seed, consent-eligible profiles with
- * a completed questionnaire. Categories are independent operational views, not
+ * a completed questionnaire. Non-difficulty categories may overlap, but marked
+ * difficulty profiles belong only to difficulty. Operational views are not
  * authorization to send: blocked/missing-photo profiles remain unsendable.
  * Overdue excludes active recipient-delivered connections. Difficulty retains
  * the staff marker but only displays available profiles that never received a
@@ -90,6 +99,7 @@ export function selectWaitingQueueCategory<T extends WaitingCategoryProfile>(
         || profile.isNotBasic === true,
     };
     for (const key of WAITING_QUEUE_CATEGORIES) {
+      flags[key] = flags[key] && isWaitingQueueCategoryEligible(profile, key);
       if (flags[key]) summary[key === "feedback" ? "fromFeedback" : key]++;
     }
     if (flags[category]) selected.push(profile);

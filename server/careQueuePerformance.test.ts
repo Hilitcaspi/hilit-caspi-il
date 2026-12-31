@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { QueryClient, QueryObserver, focusManager } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WAITING_QUEUE_CATEGORIES } from "../shared/waitingQueueCategories";
 
 // Real query options and scroll callback from the actual CRM. Only the network
 // query function is synthetic; QueryClient/QueryObserver are not mocked.
@@ -78,14 +79,20 @@ describe("care queue exact-key cache, actual options and real React Query", () =
     expect(h.observer.getCurrentResult()).toMatchObject({ data: undefined, isLoading: true, isFetching: true });
     h.release({ items: [], total: 0 }); await tick();
   });
-  it("invalidating every hidden category/page overrides the freshness window", async () => {
+  it.each([true, false])("namespace invalidation after marker %s covers every category/page/search/sort despite fresh cache", async _enabled => {
     const h = await harness();
-    const otherOptions = queryOptions({ unmatchedView: "difficulty", unmatchedPage: 2 });
-    h.client.setQueryData(otherOptions.queryKey, { items: [], total: 9 });
+    const variants = [];
+    for (const unmatchedView of WAITING_QUEUE_CATEGORIES) for (const unmatchedPage of [1, 2, 99]) {
+      for (const debouncedUnmatchedNameSearch of ["", "Target"]) for (const unmatchedSortOrder of ["longest", "shortest"]) {
+        const options = queryOptions({ unmatchedView, unmatchedPage, debouncedUnmatchedNameSearch, unmatchedSortOrder });
+        variants.push(options);
+        h.client.setQueryData(options.queryKey, { items: [], total: 9 });
+      }
+    }
     h.observer.setOptions({ ...h.observerOptions, enabled: false });
     await h.client.invalidateQueries({ queryKey: [["matchmaking", "getSinglesWithoutMatches"]] });
     expect(h.client.getQueryState(h.options.queryKey)?.isInvalidated).toBe(true);
-    expect(h.client.getQueryState(otherOptions.queryKey)?.isInvalidated).toBe(true);
+    for (const options of variants) expect(h.client.getQueryState(options.queryKey)?.isInvalidated).toBe(true);
     h.observer.setOptions(h.observerOptions);
     expect(h.queryFn).toHaveBeenCalledTimes(2);
     h.release({ items: [], total: 0 }); await tick();

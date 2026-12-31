@@ -62,7 +62,7 @@ const person = (id: number, extra: Row = {}): Row => ({
   id, firstName: "Synthetic", lastName: "Target", email: `person${id}@example.test`,
   photoUrl: "synthetic-photo", createdAt: now - 40 * day, questionnaireCompletedAt: now - 40 * day,
   isActive: true, isPaid: true, isSeed: false, consentMatchmaking: true, consentDataSharing: true,
-  isMatchingDifficult: true, matchingDifficultyNote: `Private synthetic note ${id}`,
+  isMatchingDifficult: false, matchingDifficultyNote: `Private synthetic note ${id}`,
   isPersonalMatchmaking: false, isVipWeekly: false, isCoachingClient: false, isNotBasic: false, ...extra,
 });
 const match = (id: number, a: number, b: number, extra: Row = {}): Row => ({
@@ -75,6 +75,7 @@ const match = (id: number, a: number, b: number, extra: Row = {}): Row => ({
 const receipt = (matchId: number, singleId: number, acceptedAt: number | null, status = "accepted"): Row => ({ matchId, singleId, acceptedAt, status });
 function fixture(): Fixture {
   const profiles = Array.from({ length: 93 }, (_, i) => person(i + 1, {
+    isMatchingDifficult: i + 1 > 50 && i % 2 === 0,
     lastName: i % 4 === 0 ? "Other" : "Target", questionnaireCompletedAt: now - (90 - i % 70) * day,
     isPersonalMatchmaking: i % 2 === 0, isVipWeekly: i % 3 === 0,
     isCoachingClient: i % 7 === 0, isNotBasic: i % 9 === 0,
@@ -248,6 +249,43 @@ describe("waiting queue performance: real route, strict synthetic Drizzle SQL", 
     expect(writes).not.toHaveBeenCalled();
   });
 
+  it.each([10, 17, 40, 100])("isolates marked IDs before counts/sort/all pages in the actual route at limit %s", async limit => {
+    const profiles = Array.from({ length: 150 }, (_, index) => {
+      const id = 150 - index;
+      return person(id, { isMatchingDifficult: id % 2 === 0, lastName: id % 5 === 0 ? "Other" : "Target",
+        questionnaireCompletedAt: now - (160 - id) * day, photoUrl: null, isPersonalMatchmaking: true, isVipWeekly: true });
+    });
+    const regularIds = Array.from({ length: 150 }, (_, i) => i + 1).filter(id => id % 2 !== 0 && id % 5 !== 0);
+    const difficultIds = Array.from({ length: 150 }, (_, i) => i + 1).filter(id => id % 2 === 0 && id % 5 !== 0);
+    const data: Fixture = { profiles,
+      matchRows: profiles.filter(p => !p.isMatchingDifficult).map(p => match(p.id, p.id, 999)), deliveries: [],
+      feedback: profiles.map(p => ({ singleId: p.id, needsMatchmakingAttention: true, status: "open" })), payments: [] };
+    const snapshot = structuredClone(data);
+    const { read, writes } = harness(data);
+    const expected = { over14: 58, neverDelivered: 60, fromFeedback: 60, missingPhoto: 60, blocked: 60, difficulty: 60, personalMatchmaking: 60, vipWeekly: 60 };
+    for (const sortOrder of ["longest", "shortest"]) for (const category of WAITING_QUEUE_CATEGORIES) {
+      let ordered = category === "difficulty" ? difficultIds : category === "over14" ? regularIds.filter(id => id < 146) : regularIds;
+      if (sortOrder === "shortest") ordered = [...ordered].reverse();
+      const collected: number[] = [];
+      for (let page = 1; page <= Math.ceil(ordered.length / limit) + 1; page++) {
+        const result = await read({ category, search: "  TARGET  ", sortOrder, limit, page });
+        expect(result.summary).toEqual(expected);
+        expect(result.total).toBe(expected[category === "feedback" ? "fromFeedback" : category]);
+        expect(result.items.map((p: Row) => p.id)).toEqual(ordered.slice((page - 1) * limit, page * limit));
+        expect(result.items.every((p: Row) => p.lastName === "Target" && p.isMatchingDifficult === (category === "difficulty"))).toBe(true);
+        collected.push(...result.items.map((p: Row) => p.id));
+      }
+      expect(collected).toEqual(ordered);
+      expect(new Set(collected).size).toBe(ordered.length);
+    }
+    const global = await read({ category: "difficulty", limit: 100 });
+    expect(global.summary).toEqual({ over14: 73, neverDelivered: 75, fromFeedback: 75, missingPhoto: 75, blocked: 75, difficulty: 75, personalMatchmaking: 75, vipWeekly: 75 });
+    const noName = await read({ category: "difficulty", search: "not present", limit });
+    expect(noName).toMatchObject({ total: 0, items: [], summary: emptyWaitingQueueSummary() });
+    expect(data).toEqual(snapshot);
+    expect(writes).not.toHaveBeenCalled();
+  });
+
   it("projects every declared delivery/availability/history field and omits unrelated large/admin fields", async () => {
     const { read, queries } = harness(fixture());
     await read();
@@ -360,13 +398,13 @@ describe("waiting queue performance: real route, strict synthetic Drizzle SQL", 
   });
 
   it("keeps the strict 14-day boundary in the actual route after SQL scoping", async () => {
-    const data: Fixture = { profiles: [person(1), person(2), person(3)], matchRows: [],
-      deliveries: [receipt(901, 1, now - 14 * day - 1), receipt(902, 2, now - 14 * day), receipt(903, 3, now - 14 * day + 1)], feedback: [], payments: [] };
+    const data: Fixture = { profiles: [person(1), person(2), person(3), person(4, { isMatchingDifficult: true }), person(5, { isMatchingDifficult: true }), person(6, { isMatchingDifficult: true })], matchRows: [],
+      deliveries: [receipt(901, 1, now - 14 * day - 1), receipt(902, 2, now - 14 * day), receipt(903, 3, now - 14 * day + 1), receipt(904, 4, now - 14 * day - 1), receipt(905, 5, now - 14 * day), receipt(906, 6, now - 14 * day + 1)], feedback: [], payments: [] };
     const { read } = harness(data);
     for (const category of ["over14", "difficulty"]) {
       const input = { category, limit: 10 };
       expect(await read(input)).toEqual(legacyResult(data, input));
-      expect((await read(input)).items.map((p: any) => p.id)).toEqual([1]);
+      expect((await read(input)).items.map((p: any) => p.id)).toEqual(category === "difficulty" ? [4] : [1]);
     }
   });
 

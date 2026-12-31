@@ -5558,8 +5558,8 @@ ${analysisText.replace(/## /g, '<h3 style="color: #191265; margin-top: 20px;">')
     /**
      * Staff operational categories over the same eligible base pool. Default:
      * waitingFrom is strictly older than 14 days, with no active delivered connection.
-     * Difficulty retains every marked eligible profile after sending; delivery
-     * changes its waiting priority, while blocker metadata and send gates remain.
+     * Marked difficulty profiles belong only to difficulty, when available and
+     * never delivered or strictly overdue; saved markers and send gates remain.
      * Recipient-level delivery evidence never counts a failed recipient as delivered.
      */
     getSinglesWithoutMatches: teamProcedure
